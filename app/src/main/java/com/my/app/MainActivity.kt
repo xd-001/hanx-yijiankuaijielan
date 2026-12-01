@@ -352,6 +352,7 @@ class MainActivity : AppCompatActivity() {
         }
         currentPageView = page
         dragging = false
+        animateRunning = false
         dragFromScroll = null
         dragToScroll = null
         dragToContent = null
@@ -424,6 +425,9 @@ class MainActivity : AppCompatActivity() {
     private var dragToScroll: ScrollView? = null
     /** 目标页的「内容 View」——finishPageSwitch / updateNav 要的是它，不是 ScrollView */
     private var dragToContent: View? = null
+
+    /** 点导航切页的动画进行中：防止连点叠影 */
+    private var animateRunning = false
     private var dragDir = 1
     private var dragging = false
 
@@ -531,6 +535,54 @@ class MainActivity : AppCompatActivity() {
         val progress = (abs(dx) / w).coerceIn(0f, 1f)
         from.alpha = 1f - progress * 0.30f
         to.alpha = 0.7f + progress * 0.3f
+    }
+
+    /**
+     * 点导航切页也走过渡：方向按两页在栈里的先后决定，
+     * 复用跟手那套的视觉参数，保证点着切和滑着切观感一致。
+     */
+    private fun animateNavigate(target: View) {
+        val pages = listOf(homePage, appsPage, settingsPage)
+        val from = currentPageView
+        val fromIdx = if (from == null) -1 else pages.indexOf(from)
+        val toIdx = pages.indexOf(target)
+
+        // 二级页、同页、找不到索引：不折腾，直接切
+        if (from == null || fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) {
+            showPage(target)
+            return
+        }
+        if (animateRunning) return
+
+        val dir = if (toIdx > fromIdx) 1 else -1
+        val fromScroll = pageScrolls[from] ?: run { showPage(target); return }
+        val toScroll = pageScrolls[target] ?: run { showPage(target); return }
+
+        if (target === settingsPage) buildSettingsPage()
+        if (target === aboutPage) buildAboutPage()
+
+        for ((content, scroll) in pageScrolls) {
+            if (content !== from && content !== target) scroll.visibility = View.GONE
+        }
+
+        animateRunning = true
+        val w = widthPx()
+        toScroll.visibility = View.VISIBLE
+        toScroll.translationX = dir * w
+        toScroll.alpha = 0.7f
+
+        toScroll.animate().translationX(0f).alpha(1f).setDuration(220).start()
+        fromScroll.animate().translationX(-dir * w).alpha(0f).setDuration(220)
+            .withEndAction {
+                fromScroll.visibility = View.GONE
+                fromScroll.translationX = 0f
+                fromScroll.alpha = 1f
+                toScroll.translationX = 0f
+                toScroll.alpha = 1f
+                animateRunning = false
+                finishPageSwitch(target)
+            }
+            .start()
     }
 
     /** 松手结算：过了 26% 就补完剩余位移，没过就弹回 */
@@ -740,9 +792,9 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpToPx(6f), dpToPx(6f), dpToPx(6f), dpToPx(6f))
             background = roundedBg(alphaOf(palette.card, 242), 28f, palette.divider)
         }
-        navMonitor = navItem("统计") { showPage(homePage) }
-        navApps = navItem("图标") { showPage(appsPage) }
-        navSettings = navItem("设置") { showPage(settingsPage) }
+        navMonitor = navItem("统计") { animateNavigate(homePage) }
+        navApps = navItem("图标") { animateNavigate(appsPage) }
+        navSettings = navItem("设置") { animateNavigate(settingsPage) }
         nav.addView(navMonitor, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         nav.addView(navApps, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         nav.addView(navSettings, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
