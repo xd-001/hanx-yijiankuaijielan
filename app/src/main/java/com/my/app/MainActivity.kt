@@ -354,6 +354,7 @@ class MainActivity : AppCompatActivity() {
         dragging = false
         dragFromScroll = null
         dragToScroll = null
+        dragToContent = null
         for ((content, scroll) in pageScrolls) {
             // 点导航打断滑动动画时，把位移和透明度归零，避免页面歪着
             scroll.animate().cancel()
@@ -421,6 +422,8 @@ class MainActivity : AppCompatActivity() {
     /** 跟手拖拽：手指按住不放时页面跟着走，松手才决定切过去还是弹回 */
     private var dragFromScroll: ScrollView? = null
     private var dragToScroll: ScrollView? = null
+    /** 目标页的「内容 View」——finishPageSwitch / updateNav 要的是它，不是 ScrollView */
+    private var dragToContent: View? = null
     private var dragDir = 1
     private var dragging = false
 
@@ -511,6 +514,7 @@ class MainActivity : AppCompatActivity() {
 
         dragFromScroll = fromScroll
         dragToScroll = toScroll
+        dragToContent = to
         dragDir = dir
         return true
     }
@@ -533,6 +537,7 @@ class MainActivity : AppCompatActivity() {
     private fun settleDrag(pass: Boolean) {
         val from = dragFromScroll ?: return
         val to = dragToScroll ?: return
+        val toContent = dragToContent
         val w = widthPx()
         val dir = dragDir
 
@@ -545,7 +550,7 @@ class MainActivity : AppCompatActivity() {
                     from.alpha = 1f
                     to.translationX = 0f
                     to.alpha = 1f
-                    finishPageSwitch(to)
+                    toContent?.let { finishPageSwitch(it) }
                 }
                 .start()
         } else {
@@ -561,6 +566,7 @@ class MainActivity : AppCompatActivity() {
 
         dragFromScroll = null
         dragToScroll = null
+        dragToContent = null
     }
 
     /** 触摸点是否落在通知栏预览区域内（统计页 / 图标页各一块） */
