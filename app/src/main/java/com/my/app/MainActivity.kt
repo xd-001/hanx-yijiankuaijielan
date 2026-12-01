@@ -3,6 +3,7 @@ package com.my.app
 import android.Manifest
 import android.app.*
 import android.content.ComponentName
+import android.content.ClipData
 import android.content.Context
 import android.net.Uri
 import android.content.Intent
@@ -16,6 +17,7 @@ import android.os.Build
 import android.os.Bundle
 import android.text.TextUtils
 import android.util.TypedValue
+import android.view.DragEvent
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -102,6 +104,9 @@ class MainActivity : AppCompatActivity() {
 
     /** 预览格里每个位置的 ImageView，交换动画要用它算位移 */
     private val previewCells = mutableMapOf<Int, ImageView>()
+
+    /** 正在拖拽预览图标：期间不许翻页，否则手一动就滑走了 */
+    private var previewDragLocked = false
 
     /** 启动页：0 统计 / 1 图标 */
     private var startPage = 0
@@ -448,7 +453,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             MotionEvent.ACTION_MOVE -> {
-                if (!swipeBlocked) {
+                if (!swipeBlocked && !previewDragLocked) {
                     val dx = ev.x - touchDownX
                     val dy = ev.y - touchDownY
 
@@ -2355,7 +2360,7 @@ class MainActivity : AppCompatActivity() {
                 mask.visibility = View.VISIBLE
                 mask.setBackgroundColor(Color.parseColor("#88FF0000"))
             }
-            tvCounter.text = "🚫 点击加入黑名单：已屏蔽 ${tempHiddenPkgs.size} 个"
+            tvCounter.text = "🚫 点击加黑 · 长按卸载：已屏蔽 ${tempHiddenPkgs.size} 个"
         }
 
         gridView.setOnItemLongClickListener { _, _, position, _ ->
@@ -2448,6 +2453,52 @@ class MainActivity : AppCompatActivity() {
                     app?.let { setImageDrawable(it.loadIcon(pm)) }
                     setOnClickListener { onPreviewTap(idx) }
                 }
+
+                // 长按进入拖拽：拿系统拖拽能力，阴影和跟手它是现成的
+                iv.setOnLongClickListener { v ->
+                    if (idx !in selectedApps.indices) return@setOnLongClickListener false
+                    previewDragLocked = true
+                    swapIndex = -1
+                    val data = ClipData.newPlainText("preview_index", idx.toString())
+                    v.startDragAndDrop(data, View.DragShadowBuilder(v), idx, 0)
+                    v.alpha = 0.35f
+                    true
+                }
+
+                // 谁接住就算拖到哪：放大提示，落下后整队重排
+                iv.setOnDragListener { v, event ->
+                    when (event.action) {
+                        DragEvent.ACTION_DRAG_STARTED -> true
+                        DragEvent.ACTION_DRAG_ENTERED -> {
+                            v.scaleX = 1.15f
+                            v.scaleY = 1.15f
+                            true
+                        }
+                        DragEvent.ACTION_DRAG_EXITED -> {
+                            v.scaleX = 1f
+                            v.scaleY = 1f
+                            true
+                        }
+                        DragEvent.ACTION_DROP -> {
+                            v.scaleX = 1f
+                            v.scaleY = 1f
+                            val from = event.localState as? Int
+                            if (from != null && from != idx) moveAppTo(from, idx)
+                            true
+                        }
+                        DragEvent.ACTION_DRAG_ENDED -> {
+                            previewCells.values.forEach {
+                                it.alpha = 1f
+                                it.scaleX = 1f
+                                it.scaleY = 1f
+                            }
+                            previewDragLocked = false
+                            true
+                        }
+                        else -> true
+                    }
+                }
+
                 cell.addView(iv)
                 if (container === previewContainer) previewCells[idx] = iv
             }
@@ -2510,6 +2561,17 @@ class MainActivity : AppCompatActivity() {
                 commitSwap(a, b)
             }
             .start()
+    }
+
+    /** 桌面式拖动排序：把第 from 个抽出来，插到第 to 个的位置，其余依次后移 */
+    private fun moveAppTo(from: Int, to: Int) {
+        if (from !in selectedApps.indices || to !in selectedApps.indices) return
+        if (from == to) return
+        val item = selectedApps.removeAt(from)
+        selectedApps.add(to, item)
+        saveData()
+        refreshUI()
+        Toast.makeText(this, "已移动到第 ${to + 1} 位", Toast.LENGTH_SHORT).show()
     }
 
     /** 真正交换数据并刷新（动画落定后调用） */
