@@ -1787,6 +1787,111 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 可折叠卡片：标题行点一下收起/展开，状态记在 prefs 里。
+     * 内容区做高度动画，展开收起不会「啪」地跳。
+     */
+    private fun collapsibleCard(
+        title: String,
+        key: String,
+        defaultCollapsed: Boolean,
+        onTitleTap: (() -> Unit)? = null,
+        content: View
+    ): LinearLayout {
+        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        var collapsed = prefs.getBoolean("fold_$key", defaultCollapsed)
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(18f), dpToPx(14f), dpToPx(18f), dpToPx(12f))
+            background = roundedBg(palette.card, 20f)
+        }
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleView = TextView(this).apply {
+            text = title
+            textSize = 11f
+            setTextColor(palette.textSecondary)
+        }
+        head.addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val arrow = TextView(this).apply {
+            text = if (collapsed) "⌄" else "⌃"
+            textSize = 12f
+            setTextColor(palette.textTertiary)
+            setPadding(dpToPx(6f), 0, 0, 0)
+        }
+        head.addView(arrow)
+
+        head.setOnClickListener {
+            collapsed = !collapsed
+            prefs.edit().putBoolean("fold_$key", collapsed).apply()
+            arrow.text = if (collapsed) "⌄" else "⌃"
+            toggleFold(content, collapsed)
+            if (!collapsed) onTitleTap?.invoke()
+        }
+        card.addView(head)
+        card.addView(content)
+
+        if (collapsed) content.visibility = View.GONE
+        return card
+    }
+
+    /** 折叠动画：先量出自然高度再过渡，避免直接 GONE 造成跳动 */
+    private fun toggleFold(target: View, toCollapsed: Boolean) {
+        if (toCollapsed) {
+            val h = target.height.takeIf { it > 0 } ?: run {
+                target.visibility = View.GONE
+                return
+            }
+            val lp = target.layoutParams
+            val params = (lp as? LinearLayout.LayoutParams) ?: LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, h
+            )
+            val anim = android.animation.ValueAnimator.ofInt(h, 0).apply {
+                duration = 180
+                addUpdateListener { a ->
+                    params.height = a.animatedValue as Int
+                    target.layoutParams = params
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        params.height = LinearLayout.LayoutParams.WRAP_CONTENT
+                        target.layoutParams = params
+                        target.visibility = View.GONE
+                    }
+                })
+            }
+            target.visibility = View.VISIBLE
+            anim.start()
+        } else {
+            target.visibility = View.VISIBLE
+            target.measure(
+                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            )
+            val targetH = target.measuredHeight
+            val params = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0)
+            target.layoutParams = params
+            android.animation.ValueAnimator.ofInt(0, targetH).apply {
+                duration = 180
+                addUpdateListener { a ->
+                    params.height = a.animatedValue as Int
+                    target.layoutParams = params
+                }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) {
+                        params.height = LinearLayout.LayoutParams.WRAP_CONTENT
+                        target.layoutParams = params
+                    }
+                })
+            }.start()
+        }
+    }
+
     private fun buildHomeDashboard() {
         homePage.removeAllViews()
 
@@ -1912,31 +2017,34 @@ class MainActivity : AppCompatActivity() {
                 .apply { bottomMargin = dpToPx(12f) }
         )
 
-        val previewCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dpToPx(18f), dpToPx(14f), dpToPx(18f), dpToPx(12f))
-            background = roundedBg(palette.card, 20f)
-            setOnClickListener { showPage(appsPage) }
-        }
-        previewCard.addView(TextView(this).apply {
-            text = "通知栏预览"
-            textSize = 11f
-            setTextColor(palette.textSecondary)
-        })
+        // 预览放最上，但默认折叠：既不占第一屏，又能第一时间看到
         previewContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(0, dpToPx(10f), 0, dpToPx(6f))
+            setPadding(0, dpToPx(8f), 0, dpToPx(6f))
         }
-        previewCard.addView(previewContainer)
-        previewCard.addView(TextView(this).apply {
-            text = "点按进入应用页"
-            textSize = 11f
-            setTextColor(palette.textSecondary)
-        })
+        val previewContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(previewContainer)
+            addView(TextView(this@MainActivity).apply {
+                text = "点按进入应用页"
+                textSize = 11f
+                setTextColor(palette.textSecondary)
+            })
+            setOnClickListener { showPage(appsPage) }
+        }
+        val previewCard = collapsibleCard(
+            title = "通知栏预览",
+            key = "preview",
+            defaultCollapsed = true,
+            content = previewContent
+        )
+        // 插到最顶层：预览是「我配了什么」，进页第一眼就该看到
         homePage.addView(
             previewCard,
+            0,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dpToPx(12f) }
         )
 
         // 状态卡最后处理：顶部放进第 0 位；底部回到悬浮层（用户更喜欢钉在导航上方那种）
