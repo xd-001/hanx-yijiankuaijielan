@@ -47,7 +47,7 @@ object NotifyCore {
     const val PAGE_ROW = 1
     const val PAGE_EXPAND = 2   // 展开全部：最多 4 行 40 格，不翻页
 
-    private const val MAX_EXPAND = 30       // 展开模式最多 3 行（行高已压到 32dp）
+    private const val MAX_EXPAND = 30       // 上限 30 个：3 行 × 10 格
     private const val PAGE_SIZE = 19        // 整页翻：20 格留 1 格给页码键
     private const val ROW_FIRST_COUNT = 10  // 只翻第二行：第一行固定 10 个
     private const val ROW_SECOND_COUNT = 9  // 第二行 9 个 + 页码键占第 20 格
@@ -277,32 +277,9 @@ object NotifyCore {
         val pkgs = orderedPackages(context, prefs)
         val paging = isPagingEnabled(context)
 
-        // 分页结果：(本页显示的包, 总页数, 当前页, 是否显示页码键)
-        // 整页翻 = 每页 19 个；只翻第二行 = 第一行固定 10 + 第二行翻 9
-        val view: PageView = if (pkgs.isEmpty()) {
-            PageView(emptyList(), 1, 0, false)
-        } else if (paging && getPagingMode(context) == PAGE_EXPAND) {
-            // 展开全部：按列数把 40 个槽位铺满，不翻页
-            PageView(pkgs.take(MAX_EXPAND), 1, 0, false)
-        } else if (!paging) {
-            // 每页也放到 40：通知布局有四行，翻页模式下不该被 20 卡住
-            PageView(pkgs.take(MAX_EXPAND), 1, 0, false)
-        } else if (getPagingMode(context) == PAGE_ROW) {
-            val head = pkgs.take(ROW_FIRST_COUNT)          // 第一行：定死，始终显示
-            val tail = pkgs.drop(ROW_FIRST_COUNT)          // 第二行起：按分页翻
-            val cap = ROW_SECOND_COUNT
-            val totalPages = maxOf(1, (tail.size + cap - 1) / cap)
-            val page = currentPage(prefs) % totalPages
-            val sub = if (tail.isEmpty()) emptyList()
-                      else tail.subList(page * cap, minOf((page + 1) * cap, tail.size))
-            PageView(head + sub, totalPages, page, totalPages > 1)
-        } else {
-            val cap = PAGE_SIZE
-            val totalPages = maxOf(1, (pkgs.size + cap - 1) / cap)
-            val page = currentPage(prefs) % totalPages
-            val sub = pkgs.subList(page * cap, minOf((page + 1) * cap, pkgs.size))
-            PageView(sub, totalPages, page, totalPages > 1)
-        }
+        // 不再翻页：一屏最多 30 个，按「尽量均匀」铺成 1~3 行
+        val view: PageView = PageView(pkgs.take(MAX_EXPAND), 1, 0, false)
+
         val pagePkgs = view.items
         val totalPages = view.totalPages
         val page = view.page
@@ -343,16 +320,15 @@ object NotifyCore {
         val totalSlots = view.items.size
         val usedCols = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getInt("columns", 10).coerceIn(1, 10)
-        // 每行放几个：
-        //   1~10 个   → 一行排完
-        //   11~20 个  → 均匀分两行
-        //   21~30 个  → 每行 10 个，三行封顶
-        val perRow = when {
-            totalSlots <= 10 -> maxOf(1, totalSlots)
-            totalSlots <= 20 -> (totalSlots + 1) / 2
-            else -> 10
+        // 行数与每行数量：按「尽量均匀」来分，别让最后一行只孤零零一个
+        //   21 个 → 7+7+7     25 个 → 9+8+8     30 个 → 10+10+10
+        val usedRows = when {
+            totalSlots <= 10 -> 1
+            totalSlots <= 20 -> 2
+            else -> 3
         }
-        // 不设上限：布局有 4 行，能铺几行由系统给的高度决定
+        val perRow = maxOf(1, (totalSlots + usedRows - 1) / usedRows)
+        // 三行 × 10 格是布局的物理上限
         val realCapacity = 30
 
         for (i in pagePkgs.indices) {

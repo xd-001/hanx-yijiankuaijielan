@@ -21,8 +21,8 @@ android {
         minSdk 26
         targetSdk 30 
         // 必须大于手机上已安装的版本，否则覆盖安装会被系统拒绝
-        versionCode 67
-        versionName "2.1.1"
+        versionCode 68
+        versionName "2.2.0"
         resConfigs "zh"
     }
 

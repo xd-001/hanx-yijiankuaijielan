@@ -267,7 +267,6 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) }
         appsPage.addView(appsOption("排序方式", sortModeLabel()) { showSortModeDialog() }, optParams)
-        appsPage.addView(appsOption("翻页", pagingLabel()) { showPagingDialog() }, optParams)
         appsPage.addView(appsOption("点击震动", vibrateLabel()) { showVibrateDialog() }, optParams)
         appsPage.addView(appsOption("隐藏系统应用", if (hideSystemApps) "开" else "关") { toggleHideSystem() }, optParams)
         appsPage.addView(appsOption("已添加的位置", arrayOf("保持现状", "置顶", "置底")[addedPosition]) { showAddedPositionDialog() }, optParams)
@@ -1129,13 +1128,6 @@ class MainActivity : AppCompatActivity() {
         return row
     }
 
-    private fun pagingLabel(): String = when {
-        NotifyCore.isPagingEnabled(this) && NotifyCore.getPagingMode(this) == NotifyCore.PAGE_EXPAND -> "展开全部"
-        !NotifyCore.isPagingEnabled(this) -> "关闭"
-        NotifyCore.getPagingMode(this) == NotifyCore.PAGE_ROW -> "只翻第二行"
-        else -> "整页翻"
-    }
-
     private fun vibrateLabel(): String = when (NotifyCore.getVibrateMode(this)) {
         NotifyCore.VIBRATE_OFF -> "关闭"
         NotifyCore.VIBRATE_STRONG -> "强"
@@ -1174,35 +1166,6 @@ class MainActivity : AppCompatActivity() {
         showChoiceDialog("排序方式", opts, NotifyCore.getSortMode(this)) { which ->
             getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
                 .putInt("sort_mode", which).apply()
-            NotifyCore.scheduleRefresh(this)
-            recreateKeepingPage()
-        }
-    }
-
-    private fun showPagingDialog() {
-        val opts = arrayOf(
-            "关闭（20 格全用）",
-            "整页翻（每页 19 个）",
-            "只翻第二行（第一行 10 个不动）",
-            "展开全部（最多 4 行 40 个）"
-        )
-        val cur = when {
-            !NotifyCore.isPagingEnabled(this) -> 0
-            NotifyCore.getPagingMode(this) == NotifyCore.PAGE_ROW -> 2
-            NotifyCore.getPagingMode(this) == NotifyCore.PAGE_EXPAND -> 3
-            else -> 1
-        }
-        showChoiceDialog("翻页", opts, cur) { which ->
-            val mode = when (which) {
-                2 -> NotifyCore.PAGE_ROW
-                3 -> NotifyCore.PAGE_EXPAND
-                else -> NotifyCore.PAGE_WHOLE
-            }
-            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                .putBoolean("paging_enabled", which != 0)
-                .putInt("paging_mode", mode)
-                .putInt("current_page", 0)
-                .apply()
             NotifyCore.scheduleRefresh(this)
             recreateKeepingPage()
         }
