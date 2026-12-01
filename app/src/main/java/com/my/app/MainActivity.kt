@@ -61,6 +61,10 @@ class MainActivity : AppCompatActivity() {
     /** 占比环形图与它的图例 */
     private var donutView: DonutChartView? = null
     private var donutLegend: LinearLayout? = null
+    /** 占比图的呈现方式：0 环形、1 柱形 */
+    private var chartMode = 0
+    private var barBox: LinearLayout? = null
+    private var chartToggle: TextView? = null
     private lateinit var tvRankTitle: TextView
     private lateinit var navMonitor: TextView
     private lateinit var navApps: TextView
@@ -139,6 +143,7 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         
         columnsPerRow = prefs.getInt("columns", 6)
+        chartMode = prefs.getInt("chart_mode", 0)
         val savedApps = prefs.getString("selected_apps", "") ?: ""
         if (savedApps.isNotEmpty()) {
             selectedApps.addAll(savedApps.split(","))
@@ -1862,11 +1867,21 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textPrimary)
         }
         rankHead.addView(tvRankTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        rankHead.addView(TextView(this).apply {
-            text = "点行看单曲线"
-            textSize = 10f
-            setTextColor(palette.textTertiary)
-        })
+        chartToggle = TextView(this).apply {
+            text = if (chartMode == 0) "环形" else "柱形"
+            textSize = 11f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(palette.accent)
+            setPadding(dpToPx(10f), dpToPx(4f), 0, dpToPx(4f))
+            setOnClickListener {
+                chartMode = if (chartMode == 0) 1 else 0
+                saveData()
+                text = if (chartMode == 0) "环形" else "柱形"
+                renderChartMode()
+                updateRank()
+            }
+        }
+        rankHead.addView(chartToggle)
         rankCard.addView(rankHead)
 
         // 占比环形图：一眼看清这几个 App 谁占大头
@@ -1883,6 +1898,12 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = dpToPx(6f) }
         )
+        barBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dpToPx(4f), 0, dpToPx(6f))
+        }
+        rankCard.addView(barBox)
         rankContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         rankCard.addView(rankContainer)
         homePage.addView(
@@ -2087,6 +2108,9 @@ class MainActivity : AppCompatActivity() {
         val legend = donutLegend ?: return
         legend.removeAllViews()
 
+        updateBars(list)
+        renderChartMode()
+
         val total = list.sumOf { it.second }
         val head = list.take(5)
         val restSum = list.drop(5).sumOf { it.second }
@@ -2114,6 +2138,81 @@ class MainActivity : AppCompatActivity() {
         if (restSum > 0) {
             val pct = if (total > 0) restSum * 100f / total else 0f
             legend.addView(legendRow(colors.last(), "其他 ${list.size - head.size} 个", restSum, pct))
+        }
+    }
+
+    /** 环形 / 柱形互斥显示 */
+    private fun renderChartMode() {
+        val ring = chartMode == 0
+        donutView?.visibility = if (ring) View.VISIBLE else View.GONE
+        donutLegend?.visibility = if (ring) View.VISIBLE else View.GONE
+        barBox?.visibility = if (ring) View.GONE else View.VISIBLE
+    }
+
+    /** 柱状版：每个应用一条横条，长度按次数占比，比环形更容易横向比较 */
+    private fun updateBars(list: List<Pair<String, Int>>) {
+        val box = barBox ?: return
+        box.removeAllViews()
+        if (list.isEmpty()) return
+
+        val total = list.sumOf { it.second }.coerceAtLeast(1)
+        val top = list.take(8)
+        val max = top.firstOrNull()?.second?.coerceAtLeast(1) ?: 1
+        val colors = donutColors(top.size)
+        val pm = packageManager
+
+        fun nameOf(pkg: String): String = try {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) {
+            pkg
+        }
+
+        top.forEachIndexed { i, item ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dpToPx(4f), 0, dpToPx(4f))
+            }
+            // 名称 + 次数
+            val head = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            head.addView(TextView(this).apply {
+                text = nameOf(item.first)
+                textSize = 11f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(palette.textSecondary)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            head.addView(TextView(this).apply {
+                text = "${item.second} · ${String.format(java.util.Locale.getDefault(), "%.0f", item.second * 100f / total)}%"
+                textSize = 11f
+                setTextColor(palette.textTertiary)
+                setPadding(dpToPx(6f), 0, 0, 0)
+            })
+            row.addView(head)
+
+            // 横条：外层是轨道，内层按比例铺
+            val track = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                weightSum = max.toFloat()
+                background = roundedBg(palette.track, 5f)
+            }
+            val filled = View(this).apply { background = roundedBg(colors[i % colors.size], 5f) }
+            track.addView(
+                filled,
+                LinearLayout.LayoutParams(0, dpToPx(7f), item.second.toFloat())
+            )
+            track.addView(
+                View(this),
+                LinearLayout.LayoutParams(0, dpToPx(7f), (max - item.second).coerceAtLeast(0).toFloat())
+            )
+            row.addView(
+                track,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(7f))
+                    .apply { topMargin = dpToPx(4f) }
+            )
+            box.addView(row)
         }
     }
 
@@ -2856,6 +2955,7 @@ class MainActivity : AppCompatActivity() {
             // 【P2】icon_type 不再写入新值；旧值原样保留，兼容老备份
             .putString("selected_apps", selectedApps.joinToString(","))
             .putString("hidden_apps", hiddenApps.joinToString(","))
+            .putInt("chart_mode", chartMode)
             .apply()
         // 【P1】保存后自动刷新通知（带 400ms 去抖，SeekBar 拖动不会刷爆）
         NotifyCore.scheduleRefresh(this)
@@ -3068,6 +3168,7 @@ class MainActivity : AppCompatActivity() {
         // 同步内存状态，否则界面还显示旧列表
         val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         columnsPerRow = prefs.getInt("columns", 6)
+        chartMode = prefs.getInt("chart_mode", 0)
         fun splitPref(key: String) = (prefs.getString(key, "") ?: "")
             .split(",").filter { it.isNotEmpty() }
         selectedApps.clear(); selectedApps.addAll(splitPref("selected_apps"))
