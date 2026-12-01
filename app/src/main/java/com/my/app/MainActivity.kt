@@ -67,6 +67,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var bottomNav: LinearLayout
     private lateinit var rootFrame: FrameLayout
+    /** 「每行显示几个图标」滑块：拖它的时候不能被当成翻页手势 */
+    private var columnSeekBar: SeekBar? = null
     private lateinit var statusFloat: FrameLayout
     private var navHidden = false
 
@@ -256,6 +258,7 @@ class MainActivity : AppCompatActivity() {
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
             })
         }
+        columnSeekBar = seekBar
         appsPage.addView(seekBar)
 
         val optParams = LinearLayout.LayoutParams(
@@ -419,6 +422,8 @@ class MainActivity : AppCompatActivity() {
     private var touchDownY = 0f
     private var touchDownAt = 0L
     private var swipeConsumed = false
+    /** 本次触摸起手在滑块上：拖动滑块不该被当成翻页 */
+    private var swipeBlocked = false
 
     /**
      * 左右滑切页。判定放在 ACTION_UP：位移够大就切页并把这次事件吞掉，
@@ -431,10 +436,12 @@ class MainActivity : AppCompatActivity() {
                 touchDownY = ev.y
                 touchDownAt = ev.eventTime
                 swipeConsumed = false
+                // 落在「每行显示几个图标」滑块上时，本次触摸只归它，不参与翻页
+                swipeBlocked = isOnColumnSeekBar(ev.rawX, ev.rawY)
             }
             MotionEvent.ACTION_MOVE -> {
                 // 滑动过程中就判，不用等抬手 —— 之前等 UP 导致手感发钝
-                if (!swipeConsumed) {
+                if (!swipeConsumed && !swipeBlocked) {
                     val dx = ev.x - touchDownX
                     val dy = ev.y - touchDownY
                     val horizontal = abs(dx) > dpToPx(40f) && abs(dx) > abs(dy) * 1.2f
@@ -445,7 +452,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             MotionEvent.ACTION_UP -> {
-                if (!swipeConsumed) {
+                if (!swipeConsumed && !swipeBlocked) {
                     val dx = ev.x - touchDownX
                     val dy = ev.y - touchDownY
                     val horizontal = abs(dx) > dpToPx(40f) && abs(dx) > abs(dy) * 1.2f
@@ -473,6 +480,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun currentView(): View? = currentPageView
+
+    /** 触摸点是否落在「每行显示几个图标」滑块上（含周围一点余量） */
+    private fun isOnColumnSeekBar(rawX: Float, rawY: Float): Boolean {
+        val bar = columnSeekBar ?: return false
+        if (!bar.isShown) return false
+        val loc = IntArray(2)
+        bar.getLocationOnScreen(loc)
+        val pad = dpToPx(10f)
+        return rawX >= loc[0] - pad && rawX <= loc[0] + bar.width + pad &&
+            rawY >= loc[1] - pad && rawY <= loc[1] + bar.height + pad
+    }
 
     /**
      * 翻页动画：新页从来向滑入并淡入，旧页反向滑出。
@@ -678,7 +696,6 @@ class MainActivity : AppCompatActivity() {
         settingsRow("导入使用记录", "合并或覆盖") { startImportUsage() }
         settingsRow("导出配置", "文件 + 剪贴板") { exportConfig() }
         settingsRow("导入配置", "选文件或粘贴") { showImportDialog() }
-        settingsRow("清理已卸载应用", "") { pruneNow() }
 
         settingsGroup("其他")
         settingsRow("使用说明", "自启 / 锁任务 / 白名单") { showPage(guidePage) }
@@ -2362,16 +2379,19 @@ class MainActivity : AppCompatActivity() {
 
         val cols = columnsPerRow.coerceIn(1, 10)
         val rows = (previewApps.size + cols - 1) / cols
+        // 均匀铺开：12 个且 10 列时，两行各 6 个，而不是上 10 下 2
+        val perRow = if (rows <= 1) previewApps.size
+                     else minOf(cols, (previewApps.size + rows - 1) / rows)
         val rowHeight = dpToPx(40f)
         val gap = dpToPx(3f)
 
         for (r in 0 until rows) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                weightSum = cols.toFloat()
+                weightSum = perRow.toFloat()
             }
-            for (c in 0 until cols) {
-                val idx = r * cols + c
+            for (c in 0 until perRow) {
+                val idx = r * perRow + c
                 val cell = FrameLayout(this)
                 row.addView(
                     cell,
