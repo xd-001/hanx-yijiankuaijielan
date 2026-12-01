@@ -342,16 +342,17 @@ object NotifyCore {
         val totalSlots = view.items.size
         val usedCols = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getInt("columns", 10).coerceIn(1, 10)
-        val maxRows = 2
-        val capacity = usedCols * maxRows
-        // 装不下就按两行均分，宁可每行比设置多，也不能把应用弄丢；
-        // 装得下就尊重用户设置的每行数量
-        val perRow = if (totalSlots > capacity) {
-            minOf(10, (totalSlots + maxRows - 1) / maxRows)
-        } else {
-            usedCols
+        // 每行放几个：
+        //   1~10 个   → 一行排完
+        //   11~20 个  → 均匀分两行
+        //   21~40 个  → 每行 10 个，最多四行（布局本身就是 4 行）
+        val perRow = when {
+            totalSlots <= 10 -> maxOf(1, totalSlots)
+            totalSlots <= 20 -> (totalSlots + 1) / 2
+            else -> 10
         }
-        val realCapacity = perRow * maxRows
+        // 不设上限：布局有 4 行，能铺几行由系统给的高度决定
+        val realCapacity = 40
 
         for (i in pagePkgs.indices) {
             val pkg = pagePkgs[i]
