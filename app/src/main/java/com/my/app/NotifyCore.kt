@@ -337,13 +337,21 @@ object NotifyCore {
         }
 
         val pm = context.packageManager
-        // 与预览同一套「均匀铺开」算法：12 个应用 → 每行 6 个，而不是上 10 下 2
+        // 通知的硬约束：最多 2 行（再高会被系统裁掉曲线和下面几行）。
+        // 每行按用户设置走，但一屏最多 columns * 2 个。
         val totalSlots = view.items.size
         val usedCols = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getInt("columns", 6).coerceIn(1, 10)
-        val usedRows = ((totalSlots + usedCols - 1) / usedCols).coerceAtLeast(1)
-        val perRow = if (usedRows <= 1) totalSlots
-                     else minOf(usedCols, (totalSlots + usedRows - 1) / usedRows)
+            .getInt("columns", 10).coerceIn(1, 10)
+        val maxRows = 2
+        val capacity = usedCols * maxRows
+        // 装不下就按两行均分，宁可每行比设置多，也不能把应用弄丢；
+        // 装得下就尊重用户设置的每行数量
+        val perRow = if (totalSlots > capacity) {
+            minOf(10, (totalSlots + maxRows - 1) / maxRows)
+        } else {
+            usedCols
+        }
+        val realCapacity = perRow * maxRows
 
         for (i in pagePkgs.indices) {
             val pkg = pagePkgs[i]
@@ -358,12 +366,26 @@ object NotifyCore {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            // 只铺满两行，超出部分这个通知放不下
+            if (i >= realCapacity) break
+
             try {
                 // 【新增】走 1MB 上限的 LruCache，翻页/自愈重建时不再重复解码
                 val bitmap = appIconBitmap(context, pkg)
-                val slotRow = i / perRow
-                val slotCol = i % perRow
-                val slotIndex = slotRow * 10 + slotCol
+                // 满列（每行 10 个）时就用线性槽位，跟老版本行为一致，避免映射出岔子；
+                // 只有「装不满整行」时才按 perRow 均匀铺
+                val slotRow: Int
+                val slotCol: Int
+                val slotIndex: Int
+                if (perRow >= 10) {
+                    slotIndex = i
+                    slotRow = i / 10
+                    slotCol = i % 10
+                } else {
+                    slotRow = i / perRow
+                    slotCol = i % perRow
+                    slotIndex = slotRow * 10 + slotCol
+                }
                 val resId = context.resources.getIdentifier("icon$slotIndex", "id", context.packageName)
                 val rowId = context.resources.getIdentifier("row$slotRow", "id", context.packageName)
                 if (resId != 0 && rowId != 0 && slotRow <= 3) {
