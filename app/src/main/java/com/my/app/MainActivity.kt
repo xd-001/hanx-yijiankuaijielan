@@ -1869,9 +1869,14 @@ class MainActivity : AppCompatActivity() {
             anim.start()
         } else {
             target.visibility = View.VISIBLE
+            val boxWidth = if (::rootFrame.isInitialized && rootFrame.width > 0) {
+                rootFrame.width
+            } else {
+                resources.displayMetrics.widthPixels
+            }
             target.measure(
-                MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                View.MeasureSpec.makeMeasureSpec(boxWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
             )
             val targetH = target.measuredHeight
             val params = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0)
