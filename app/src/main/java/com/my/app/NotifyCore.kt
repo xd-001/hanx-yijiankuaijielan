@@ -302,7 +302,13 @@ object NotifyCore {
             .setCategory(Notification.CATEGORY_SERVICE)
             .setSortKey("0000")
 
-        val remoteViews = RemoteViews(context.packageName, R.layout.layout_notification)
+        // 超过 20 个要占三行，换紧凑版，图标小一圈才不挤
+        val layoutId = if (pagePkgs.size > 20) {
+            R.layout.layout_notification_compact
+        } else {
+            R.layout.layout_notification
+        }
+        val remoteViews = RemoteViews(context.packageName, layoutId)
 
         // 先清空两行 + 全部 20 个槽位，防止残留
         for (r in 0..1) {
