@@ -2586,7 +2586,13 @@ class MainActivity : AppCompatActivity() {
 
         val pm = packageManager
         val sdf = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault())
-        val tv = TextView(this).apply { textSize = 13f; setPadding(30, 16, 30, 16) }
+        // 这里必须显式给颜色：控件的 context 是 Activity（浅色主题），
+        // 但会被塞进深色弹窗，不设颜色就是黑字压黑底
+        val tv = TextView(this).apply {
+            textSize = 13f
+            setPadding(30, 16, 30, 16)
+            setTextColor(palette.textPrimary)
+        }
 
         fun renderRecords() {
             val limit = limitValues[selectedIndex]
