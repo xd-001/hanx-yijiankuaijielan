@@ -1,0 +1,108 @@
+package com.my.app
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.util.TypedValue
+import android.view.View
+
+/**
+ * 环形占比图：中间放总次数，外面按各应用占比分色。
+ * 不引第三方图表库，自己画，省得为一个图多背几 MB。
+ */
+class DonutChartView(context: Context) : View(context) {
+
+    data class Slice(val value: Int, val color: Int)
+
+    private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+    }
+    private val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+    }
+    private val rect = RectF()
+
+    private var slices: List<Slice> = emptyList()
+    private var centerValue = ""
+    private var centerLabel = ""
+    private var trackColor = Color.parseColor("#2A2A2E")
+    private var primaryColor = Color.WHITE
+    private var secondaryColor = Color.GRAY
+
+    fun setColors(track: Int, primary: Int, secondary: Int) {
+        trackColor = track
+        primaryColor = primary
+        secondaryColor = secondary
+        invalidate()
+    }
+
+    fun setData(list: List<Slice>, value: String, label: String) {
+        slices = list.filter { it.value > 0 }
+        centerValue = value
+        centerLabel = label
+        invalidate()
+    }
+
+    private fun dp(v: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        setMeasuredDimension(measuredWidth, dp(190f).toInt())
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val total = slices.sumOf { it.value }
+        val cx = width / 2f
+        val cy = height / 2f
+        val stroke = dp(20f)
+        val radius = minOf(cx, cy) - stroke / 2f - dp(6f)
+
+        // 底环：没数据时也能看出这是个图
+        arcPaint.style = Paint.Style.STROKE
+        arcPaint.strokeWidth = stroke
+        arcPaint.color = trackColor
+        canvas.drawCircle(cx, cy, radius, arcPaint)
+
+        rect.set(cx - radius, cy - radius, cx + radius, cy + radius)
+
+        if (total > 0) {
+            var start = -90f
+            arcPaint.strokeCap = Paint.Cap.BUTT
+            for (s in slices) {
+                val sweep = s.value.toFloat() / total * 360f
+                arcPaint.color = s.color
+                // 2 度缝隙，几段颜色挨着时能看出分界
+                val gap = if (sweep > 6f) 2f else 0f
+                canvas.drawArc(rect, start + gap / 2f, sweep - gap, false, arcPaint)
+                start += sweep
+            }
+        }
+
+        // 中心数字
+        textPaint.color = primaryColor
+        textPaint.textSize = dp(26f)
+        textPaint.isFakeBoldText = true
+        canvas.drawText(
+            centerValue,
+            cx,
+            cy + textPaint.textSize * 0.36f,
+            textPaint
+        )
+
+        // 中心小字
+        subPaint.color = secondaryColor
+        subPaint.textSize = dp(11f)
+        canvas.drawText(
+            centerLabel,
+            cx,
+            cy + textPaint.textSize * 0.36f + dp(16f),
+            subPaint
+        )
+    }
+}

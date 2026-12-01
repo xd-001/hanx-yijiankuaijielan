@@ -58,6 +58,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var segMonth: TextView
     private lateinit var segAll: TextView
     private lateinit var rankContainer: LinearLayout
+    /** 占比环形图与它的图例 */
+    private var donutView: DonutChartView? = null
+    private var donutLegend: LinearLayout? = null
     private lateinit var tvRankTitle: TextView
     private lateinit var navMonitor: TextView
     private lateinit var navApps: TextView
@@ -1865,6 +1868,21 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textTertiary)
         })
         rankCard.addView(rankHead)
+
+        // 占比环形图：一眼看清这几个 App 谁占大头
+        donutView = DonutChartView(this).apply {
+            setColors(palette.track, palette.textPrimary, palette.textTertiary)
+        }
+        rankCard.addView(
+            donutView,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(190f))
+        )
+        donutLegend = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        rankCard.addView(
+            donutLegend,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dpToPx(6f) }
+        )
         rankContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         rankCard.addView(rankContainer)
         homePage.addView(
@@ -2049,6 +2067,83 @@ class MainActivity : AppCompatActivity() {
         updateRank()
     }
 
+    /** 环形图取色：以当前主题色为起点，色相错开，保证相邻扇区能分清 */
+    private fun donutColors(count: Int): List<Int> {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(palette.accent, hsv)
+        val out = ArrayList<Int>(count)
+        for (i in 0 until count) {
+            val h = (hsv[0] + i * 46f) % 360f
+            val sat = (hsv[1] * 0.85f).coerceIn(0.35f, 0.95f)
+            val v = (hsv[2] * 0.95f).coerceIn(0.45f, 1f)
+            out.add(android.graphics.Color.HSVToColor(floatArrayOf(h, sat, v)))
+        }
+        return out
+    }
+
+    /** 把排行数据喂给环形图 + 图例（前 5 个单独分色，其余合并成「其他」） */
+    private fun updateDonut(list: List<Pair<String, Int>>) {
+        val view = donutView ?: return
+        val legend = donutLegend ?: return
+        legend.removeAllViews()
+
+        val total = list.sumOf { it.second }
+        val head = list.take(5)
+        val restSum = list.drop(5).sumOf { it.second }
+
+        val colors = donutColors(head.size + 1)
+        val slices = ArrayList<DonutChartView.Slice>(head.size + 1)
+        head.forEachIndexed { i, item ->
+            slices.add(DonutChartView.Slice(item.second, colors[i]))
+        }
+        if (restSum > 0) slices.add(DonutChartView.Slice(restSum, colors.last()))
+
+        view.setData(slices, "$total", "次")
+
+        val pm = packageManager
+        fun nameOf(pkg: String): String = try {
+            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) {
+            pkg
+        }
+
+        head.forEachIndexed { i, item ->
+            val pct = if (total > 0) item.second * 100f / total else 0f
+            legend.addView(legendRow(colors[i], nameOf(item.first), item.second, pct))
+        }
+        if (restSum > 0) {
+            val pct = if (total > 0) restSum * 100f / total else 0f
+            legend.addView(legendRow(colors.last(), "其他 ${list.size - head.size} 个", restSum, pct))
+        }
+    }
+
+    /** 图例一行：小色点 + 名称 + 次数 + 百分比 */
+    private fun legendRow(color: Int, name: String, count: Int, pct: Float): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dpToPx(3f), 0, dpToPx(3f))
+        }
+        val dot = View(this).apply {
+            background = roundedBg(color, 4f)
+        }
+        row.addView(dot, LinearLayout.LayoutParams(dpToPx(8f), dpToPx(8f)).apply { rightMargin = dpToPx(6f) })
+        row.addView(TextView(this).apply {
+            text = name
+            textSize = 11f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(palette.textSecondary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(TextView(this).apply {
+            text = "$count · ${String.format(java.util.Locale.getDefault(), "%.0f", pct)}%"
+            textSize = 11f
+            setTextColor(palette.textTertiary)
+            setPadding(dpToPx(8f), 0, 0, 0)
+        })
+        return row
+    }
+
     /** 曲线下方的「按应用查看」排行：每个 App 各自的次数，点行看单条曲线 */
     private fun updateRank() {
         if (!::rankContainer.isInitialized) return
@@ -2056,6 +2151,8 @@ class MainActivity : AppCompatActivity() {
 
         val list = NotifyCore.countsByPackageSince(this, rangeStart())
         if (list.isEmpty()) {
+            donutView?.setData(emptyList(), "0", "次")
+            donutLegend?.removeAllViews()
             rankContainer.addView(TextView(this).apply {
                 text = "这段还没有记录，点一下通知栏图标就记着了"
                 textSize = 12f
@@ -2064,6 +2161,8 @@ class MainActivity : AppCompatActivity() {
             })
             return
         }
+
+        updateDonut(list)
 
         val max = list.first().second.coerceAtLeast(1)
         val limit = if (rankExpanded) list.size else minOf(RANK_COLLAPSED, list.size)
