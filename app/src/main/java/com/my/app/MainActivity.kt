@@ -382,7 +382,7 @@ class MainActivity : AppCompatActivity() {
                 statusFloat.translationY = 0f
             }
         }
-        rootScroll.scrollTo(0, 0)
+        // 不重置滚动：每页有自己的滚动条，切回来应该停在原处
         updateNav(page)
         if (page === homePage) {
             updateStatus()
@@ -622,7 +622,7 @@ class MainActivity : AppCompatActivity() {
                 statusFloat.translationY = 0f
             }
         }
-        rootScroll.scrollTo(0, 0)
+        // 不重置滚动：每页有自己的滚动条，切回来应该停在原处
         updateNav(page)
         if (page === homePage) {
             updateStatus()
