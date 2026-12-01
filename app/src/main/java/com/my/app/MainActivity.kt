@@ -2497,15 +2497,18 @@ class MainActivity : AppCompatActivity() {
     private fun fillPreview(container: LinearLayout) {
         val pm = packageManager
         container.removeAllViews()
-        val previewApps = selectedApps.take(20)
+        // 与通知栏保持同一套规则：最多 30 个，按数量决定 1~3 行，行内均匀铺满
+        val previewApps = selectedApps.take(30)
         if (previewApps.isEmpty()) return
 
-        val cols = columnsPerRow.coerceIn(1, 10)
-        val rows = (previewApps.size + cols - 1) / cols
-        // 均匀铺开：12 个且 10 列时，两行各 6 个，而不是上 10 下 2
-        val perRow = if (rows <= 1) previewApps.size
-                     else minOf(cols, (previewApps.size + rows - 1) / rows)
-        val rowHeight = dpToPx(40f)
+        val rows = when {
+            previewApps.size <= 10 -> 1
+            previewApps.size <= 20 -> 2
+            else -> 3
+        }
+        val perRow = maxOf(1, (previewApps.size + rows - 1) / rows)
+        // 三行时把行高压一点，跟通知栏紧凑版观感一致
+        val rowHeight = dpToPx(if (rows >= 3) 32f else 40f)
         val gap = dpToPx(3f)
 
         for (r in 0 until rows) {
