@@ -65,6 +65,8 @@ class MainActivity : AppCompatActivity() {
     private var chartMode = 0
     private var barBox: LinearLayout? = null
     private var barCard: LinearLayout? = null
+    /** 柱状默认显示条数，点「展开全部」后放开 */
+    private var barsLimit = 8
     /** 饼图卡（原来的 rankCard 现在只装占比） */
     private var pieCard: LinearLayout? = null
     private var chartToggle: TextView? = null
@@ -2029,7 +2031,7 @@ class MainActivity : AppCompatActivity() {
         val barCardInner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(barBox)
-            addView(rankContainer)
+            // 排行明细已并入柱状（柱状自带名称+次数+百分比+图标），不再单列一份
         }
         barCard = collapsibleCard(
             title = "按应用排名",
@@ -2290,7 +2292,7 @@ class MainActivity : AppCompatActivity() {
         if (list.isEmpty()) return
 
         val total = list.sumOf { it.second }.coerceAtLeast(1)
-        val top = list.take(8)
+        val top = list.take(minOf(barsLimit, list.size))
         val max = top.firstOrNull()?.second?.coerceAtLeast(1) ?: 1
         val colors = donutColors(top.size)
         val pm = packageManager
@@ -2310,6 +2312,18 @@ class MainActivity : AppCompatActivity() {
             val head = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+            }
+            // 应用图标：一眼认出是哪个 App，比纯文字快得多
+            val appIcon = try {
+                pm.getApplicationIcon(item.first)
+            } catch (e: Exception) {
+                null
+            }
+            if (appIcon != null) {
+                head.addView(ImageView(this).apply {
+                    setImageDrawable(appIcon)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                }, LinearLayout.LayoutParams(dpToPx(16f), dpToPx(16f)).apply { rightMargin = dpToPx(6f) })
             }
             head.addView(TextView(this).apply {
                 text = nameOf(item.first)
@@ -2399,18 +2413,17 @@ class MainActivity : AppCompatActivity() {
 
         val max = list.first().second.coerceAtLeast(1)
         val limit = if (rankExpanded) list.size else minOf(RANK_COLLAPSED, list.size)
-        for (item in list.take(limit)) {
-            rankContainer.addView(rankRow(item.first, item.second, max))
-        }
-        if (list.size > RANK_COLLAPSED) {
-            rankContainer.addView(TextView(this).apply {
-                text = if (rankExpanded) "收起" else "展开全部 ${list.size} 个"
+        // 明细由柱状图承担（带图标与百分比），这里不再重复铺
+        // 柱状默认 8 条，多了给个展开入口（明细已经合并进柱状，不再另铺列表）
+        if (list.size > 8 && barsLimit <= 8) {
+            barBox?.addView(TextView(this).apply {
+                text = "展开全部 ${list.size} 个"
                 textSize = 11f
                 gravity = Gravity.CENTER
                 setTextColor(palette.accent)
-                setPadding(0, dpToPx(9f), 0, dpToPx(3f))
+                setPadding(0, dpToPx(8f), 0, 0)
                 setOnClickListener {
-                    rankExpanded = !rankExpanded
+                    barsLimit = Int.MAX_VALUE
                     updateRank()
                 }
             })
