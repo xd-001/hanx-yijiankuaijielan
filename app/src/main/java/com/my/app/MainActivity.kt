@@ -142,8 +142,15 @@ class MainActivity : AppCompatActivity() {
             hiddenApps.addAll(savedHidden.split(","))
         }
 
-        rootScroll = ScrollView(this)
-        val pageHost = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        rootScroll = ScrollView(this).apply {
+            // 拖动翻页时相邻页要能溢出显示，别被裁成一条
+            clipChildren = false
+            clipToPadding = false
+        }
+        val pageHost = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+        }
         val homeBottomPad = if (statusPosition == STATUS_BOTTOM) 196 else 118
         homePage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, dpToPx(homeBottomPad.toFloat())) }
         val pageBottomPad = dpToPx(if (statusPosition == STATUS_BOTTOM) 210f else 110f)
@@ -571,9 +578,11 @@ class MainActivity : AppCompatActivity() {
 
     /** 触摸点是否落在通知栏预览区域内（统计页 / 图标页各一块） */
     private fun isOnPreviewArea(rawX: Float, rawY: Float): Boolean {
-        for (container in listOf(::previewContainer, ::appsPreviewContainer)) {
-            if (!container.isInitialized) continue
-            val view = container.get()
+        val views = ArrayList<View>(2)
+        if (::previewContainer.isInitialized) views.add(previewContainer)
+        if (::appsPreviewContainer.isInitialized) views.add(appsPreviewContainer)
+
+        for (view in views) {
             if (!view.isShown) continue
             val loc = IntArray(2)
             view.getLocationOnScreen(loc)
