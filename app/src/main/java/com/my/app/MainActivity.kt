@@ -100,6 +100,9 @@ class MainActivity : AppCompatActivity() {
     /** 预览里第一次点中的格子；再点另一个就交换 */
     private var swapIndex = -1
 
+    /** 预览格里每个位置的 ImageView，交换动画要用它算位移 */
+    private val previewCells = mutableMapOf<Int, ImageView>()
+
     /** 启动页：0 统计 / 1 图标 */
     private var startPage = 0
 
@@ -2430,7 +2433,7 @@ class MainActivity : AppCompatActivity() {
                 if (idx >= previewApps.size) continue
 
                 val app = allApps.find { it.activityInfo.packageName == previewApps[idx] }
-                cell.addView(ImageView(this).apply {
+                val iv = ImageView(this).apply {
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT
@@ -2444,7 +2447,9 @@ class MainActivity : AppCompatActivity() {
                     clipToOutline = true
                     app?.let { setImageDrawable(it.loadIcon(pm)) }
                     setOnClickListener { onPreviewTap(idx) }
-                })
+                }
+                cell.addView(iv)
+                if (container === previewContainer) previewCells[idx] = iv
             }
             container.addView(
                 row,
@@ -2475,10 +2480,44 @@ class MainActivity : AppCompatActivity() {
             swapIndex = -1
             return
         }
-        val tmp = selectedApps[swapIndex]
-        selectedApps[swapIndex] = selectedApps[index]
-        selectedApps[index] = tmp
+
+        val a = swapIndex
+        val b = index
         swapIndex = -1
+
+        val va = previewCells[a]
+        val vb = previewCells[b]
+        if (va == null || vb == null) {
+            commitSwap(a, b)
+            return
+        }
+
+        // 两个格子先飞到对方的位置，落定后再换数据
+        val locA = IntArray(2)
+        val locB = IntArray(2)
+        va.getLocationOnScreen(locA)
+        vb.getLocationOnScreen(locB)
+        val dx = (locB[0] - locA[0]).toFloat()
+        val dy = (locB[1] - locA[1]).toFloat()
+
+        va.animate().translationX(dx).translationY(dy).setDuration(180).start()
+        vb.animate().translationX(-dx).translationY(-dy).setDuration(180)
+            .withEndAction {
+                va.translationX = 0f
+                va.translationY = 0f
+                vb.translationX = 0f
+                vb.translationY = 0f
+                commitSwap(a, b)
+            }
+            .start()
+    }
+
+    /** 真正交换数据并刷新（动画落定后调用） */
+    private fun commitSwap(a: Int, b: Int) {
+        if (a !in selectedApps.indices || b !in selectedApps.indices) return
+        val tmp = selectedApps[a]
+        selectedApps[a] = selectedApps[b]
+        selectedApps[b] = tmp
         saveData()
         refreshUI()
         Toast.makeText(this, "已交换位置", Toast.LENGTH_SHORT).show()
