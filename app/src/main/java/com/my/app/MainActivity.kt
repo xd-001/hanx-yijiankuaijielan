@@ -64,6 +64,9 @@ class MainActivity : AppCompatActivity() {
     /** 占比图的呈现方式：0 环形、1 柱形 */
     private var chartMode = 0
     private var barBox: LinearLayout? = null
+    private var barCard: LinearLayout? = null
+    /** 饼图卡（原来的 rankCard 现在只装占比） */
+    private var pieCard: LinearLayout? = null
     private var chartToggle: TextView? = null
     private lateinit var tvRankTitle: TextView
     private lateinit var navMonitor: TextView
@@ -1965,13 +1968,14 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpToPx(18f), dpToPx(14f), dpToPx(18f), dpToPx(8f))
             background = roundedBg(palette.card, 20f)
         }
+        pieCard = rankCard
         val rankHead = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dpToPx(4f))
         }
         tvRankTitle = TextView(this).apply {
-            text = "按应用查看"
+            text = "使用占比"
             textSize = 12f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(palette.textPrimary)
@@ -2008,16 +2012,33 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = dpToPx(6f) }
         )
-        barBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(0, dpToPx(4f), 0, dpToPx(6f))
-        }
-        rankCard.addView(barBox)
-        rankContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        rankCard.addView(rankContainer)
+        // 饼图卡插到第 1 位（第 0 位是折叠的预览）：预览 → 占比 → 趋势 → 排名
         homePage.addView(
             rankCard,
+            1,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dpToPx(12f) }
+        )
+
+        // 排名卡：柱状 + 明细，跟饼图分成两张
+        barBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dpToPx(4f), 0, dpToPx(6f))
+        }
+        rankContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val barCardInner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(barBox)
+            addView(rankContainer)
+        }
+        barCard = collapsibleCard(
+            title = "按应用排名",
+            key = "bars",
+            defaultCollapsed = false,
+            content = barCardInner
+        )
+        homePage.addView(
+            barCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = dpToPx(12f) }
         )
@@ -2196,7 +2217,7 @@ class MainActivity : AppCompatActivity() {
             2 -> "近 30 天"
             else -> "累计"
         }
-        if (::tvRankTitle.isInitialized) tvRankTitle.text = "按应用查看 · ${rangeLabel()}"
+        if (::tvRankTitle.isInitialized) tvRankTitle.text = "使用占比 · ${rangeLabel()}"
         chartView.setData(values, axisLabelsFor(chartRange))
         updateRank()
     }
@@ -2255,15 +2276,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 环形 / 柱形互斥显示 */
+    /** 环形和柱形现在是两张卡，切换只影响谁显示 */
     private fun renderChartMode() {
         val ring = chartMode == 0
-        donutView?.visibility = if (ring) View.VISIBLE else View.GONE
-        donutLegend?.visibility = if (ring) View.VISIBLE else View.GONE
-        barBox?.visibility = if (ring) View.GONE else View.VISIBLE
-        // 柱形本身就是排行，下面那份重复的藏起来；环形模式才需要排行（它能点行看单曲线）
-        if (::rankContainer.isInitialized) {
-            rankContainer.visibility = if (ring) View.VISIBLE else View.GONE
-        }
+        pieCard?.visibility = if (ring) View.VISIBLE else View.GONE
+        barCard?.visibility = if (ring) View.GONE else View.VISIBLE
     }
 
     /** 柱状版：每个应用一条横条，长度按次数占比，比环形更容易横向比较 */
