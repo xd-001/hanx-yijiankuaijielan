@@ -285,7 +285,8 @@ object NotifyCore {
             // 展开全部：按列数把 40 个槽位铺满，不翻页
             PageView(pkgs.take(MAX_EXPAND), 1, 0, false)
         } else if (!paging) {
-            PageView(pkgs.take(20), 1, 0, false)
+            // 每页也放到 40：通知布局有四行，翻页模式下不该被 20 卡住
+            PageView(pkgs.take(MAX_EXPAND), 1, 0, false)
         } else if (getPagingMode(context) == PAGE_ROW) {
             val head = pkgs.take(ROW_FIRST_COUNT)          // 第一行：定死，始终显示
             val tail = pkgs.drop(ROW_FIRST_COUNT)          // 第二行起：按分页翻
