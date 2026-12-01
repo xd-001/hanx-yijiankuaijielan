@@ -449,7 +449,10 @@ class MainActivity : AppCompatActivity() {
                 touchDownAt = ev.eventTime
                 swipeConsumed = false
                 dragging = false
-                swipeBlocked = isOnColumnSeekBar(ev.rawX, ev.rawY)
+                // 滑块、通知栏预览区都不参与翻页：
+                // 预览区要留给长按拖拽和点选交换，否则手指一歪就切成翻页
+                swipeBlocked = isOnColumnSeekBar(ev.rawX, ev.rawY) ||
+                    isOnPreviewArea(ev.rawX, ev.rawY)
             }
 
             MotionEvent.ACTION_MOVE -> {
@@ -564,6 +567,21 @@ class MainActivity : AppCompatActivity() {
 
         dragFrom = null
         dragTo = null
+    }
+
+    /** 触摸点是否落在通知栏预览区域内（统计页 / 图标页各一块） */
+    private fun isOnPreviewArea(rawX: Float, rawY: Float): Boolean {
+        for (container in listOf(::previewContainer, ::appsPreviewContainer)) {
+            if (!container.isInitialized) continue
+            val view = container.get()
+            if (!view.isShown) continue
+            val loc = IntArray(2)
+            view.getLocationOnScreen(loc)
+            if (rawX >= loc[0] && rawX <= loc[0] + view.width &&
+                rawY >= loc[1] && rawY <= loc[1] + view.height
+            ) return true
+        }
+        return false
     }
 
     /** 触摸点是否落在「每行显示几个图标」滑块上（含周围一点余量） */
