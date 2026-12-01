@@ -2147,6 +2147,10 @@ class MainActivity : AppCompatActivity() {
         donutView?.visibility = if (ring) View.VISIBLE else View.GONE
         donutLegend?.visibility = if (ring) View.VISIBLE else View.GONE
         barBox?.visibility = if (ring) View.GONE else View.VISIBLE
+        // 柱形本身就是排行，下面那份重复的藏起来；环形模式才需要排行（它能点行看单曲线）
+        if (::rankContainer.isInitialized) {
+            rankContainer.visibility = if (ring) View.VISIBLE else View.GONE
+        }
     }
 
     /** 柱状版：每个应用一条横条，长度按次数占比，比环形更容易横向比较 */
