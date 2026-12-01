@@ -47,7 +47,7 @@ object NotifyCore {
     const val PAGE_ROW = 1
     const val PAGE_EXPAND = 2   // 展开全部：最多 4 行 40 格，不翻页
 
-    private const val MAX_EXPAND = 40       // 展开模式最多 4 行
+    private const val MAX_EXPAND = 30       // 展开模式最多 3 行（行高已压到 32dp）
     private const val PAGE_SIZE = 19        // 整页翻：20 格留 1 格给页码键
     private const val ROW_FIRST_COUNT = 10  // 只翻第二行：第一行固定 10 个
     private const val ROW_SECOND_COUNT = 9  // 第二行 9 个 + 页码键占第 20 格
@@ -346,14 +346,14 @@ object NotifyCore {
         // 每行放几个：
         //   1~10 个   → 一行排完
         //   11~20 个  → 均匀分两行
-        //   21~40 个  → 每行 10 个，最多四行（布局本身就是 4 行）
+        //   21~30 个  → 每行 10 个，三行封顶
         val perRow = when {
             totalSlots <= 10 -> maxOf(1, totalSlots)
             totalSlots <= 20 -> (totalSlots + 1) / 2
             else -> 10
         }
         // 不设上限：布局有 4 行，能铺几行由系统给的高度决定
-        val realCapacity = 40
+        val realCapacity = 30
 
         for (i in pagePkgs.indices) {
             val pkg = pagePkgs[i]
