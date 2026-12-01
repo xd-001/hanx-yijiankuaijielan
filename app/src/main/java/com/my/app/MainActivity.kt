@@ -37,7 +37,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var previewContainer: LinearLayout
     private lateinit var appsPreviewContainer: LinearLayout
     private lateinit var selectedListContainer: LinearLayout
+    /** 永远指向「当前页那条」滚动条，外围代码照旧用它 */
     private lateinit var rootScroll: ScrollView
+    private lateinit var pageStack: FrameLayout
+    /** 页面内容 → 它自己的滚动容器 */
+    private val pageScrolls = LinkedHashMap<View, ScrollView>()
     private lateinit var homePage: LinearLayout
     private lateinit var appsPage: LinearLayout
     private lateinit var settingsPage: LinearLayout
@@ -142,32 +146,30 @@ class MainActivity : AppCompatActivity() {
             hiddenApps.addAll(savedHidden.split(","))
         }
 
-        rootScroll = ScrollView(this).apply {
-            // 拖动翻页时相邻页要能溢出显示，别被裁成一条
-            clipChildren = false
-            clipToPadding = false
-        }
-        val pageHost = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            clipChildren = false
-        }
         val homeBottomPad = if (statusPosition == STATUS_BOTTOM) 196 else 118
         homePage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, dpToPx(homeBottomPad.toFloat())) }
         val pageBottomPad = dpToPx(if (statusPosition == STATUS_BOTTOM) 210f else 110f)
-        appsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, pageBottomPad); visibility = View.GONE }
-        settingsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, pageBottomPad); visibility = View.GONE }
-        aboutPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, 110); visibility = View.GONE }
-        guidePage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, 110); visibility = View.GONE }
-        pageHost.addView(homePage)
-        pageHost.addView(appsPage)
-        pageHost.addView(settingsPage)
-        pageHost.addView(aboutPage)
-        pageHost.addView(guidePage)
-        rootScroll.addView(pageHost)
+        appsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, pageBottomPad) }
+        settingsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, pageBottomPad) }
+        aboutPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, 110) }
+        guidePage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, 110) }
+
+        // 【2.0】每页各自一条滚动，重叠摆放：
+        // 拖动时相邻页能真正并排出现，而不是被纵向堆叠挤成一片黑
+        pageStack = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+        }
+        pageScrolls[homePage] = attachPage(homePage, visible = true)
+        pageScrolls[appsPage] = attachPage(appsPage, visible = false)
+        pageScrolls[settingsPage] = attachPage(settingsPage, visible = false)
+        pageScrolls[aboutPage] = attachPage(aboutPage, visible = false)
+        pageScrolls[guidePage] = attachPage(guidePage, visible = false)
+        rootScroll = pageScrolls[homePage]!!
 
         rootFrame = FrameLayout(this).apply { setBackgroundColor(palette.bg) }
         rootFrame.addView(
-            rootScroll,
+            pageStack,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
         bottomNav = buildBottomNav()
@@ -202,25 +204,6 @@ class MainActivity : AppCompatActivity() {
         // 调 window.insetsController 会 NPE（1.3.0 的崩溃就是这么来的）
         applySystemBars()
 
-        // 往下翻内容时导航自动收起，往上滑回来时再浮出来
-        rootScroll.setOnScrollChangeListener { _, _, y, _, oldY ->
-            if (!::bottomNav.isInitialized) return@setOnScrollChangeListener
-            val dy = y - oldY
-            if (dy > 8 && y > dpToPx(120f) && !navHidden) {
-                navHidden = true
-                val drop = (bottomNav.height + dpToPx(40f)).toFloat()
-                bottomNav.animate().translationY(drop).setDuration(180).start()
-                if (statusFloat.visibility == View.VISIBLE) {
-                    statusFloat.animate().translationY(drop).setDuration(180).start()
-                }
-            } else if (dy < -8 && navHidden) {
-                navHidden = false
-                bottomNav.animate().translationY(0f).setDuration(180).start()
-                if (statusFloat.visibility == View.VISIBLE) {
-                    statusFloat.animate().translationY(0f).setDuration(180).start()
-                }
-            }
-        }
 
         buildHomeDashboard()
         buildSettingsPage()
@@ -369,16 +352,17 @@ class MainActivity : AppCompatActivity() {
         }
         currentPageView = page
         dragging = false
-        dragFrom = null
-        dragTo = null
-        val pages = listOf(homePage, appsPage, settingsPage, aboutPage, guidePage)
-        for (p in pages) {
+        dragFromScroll = null
+        dragToScroll = null
+        for ((content, scroll) in pageScrolls) {
             // 点导航打断滑动动画时，把位移和透明度归零，避免页面歪着
-            p.animate().cancel()
-            p.translationX = 0f
-            p.alpha = 1f
-            p.visibility = if (p === page) View.VISIBLE else View.GONE
+            scroll.animate().cancel()
+            scroll.translationX = 0f
+            scroll.alpha = 1f
+            scroll.visibility = if (content === page) View.VISIBLE else View.GONE
         }
+        // rootScroll 始终指向当前页那条，外围代码不用改
+        pageScrolls[page]?.let { rootScroll = it }
         if (page === settingsPage) buildSettingsPage()   // 每次进入重建，右侧数值保持最新
         if (page === aboutPage) buildAboutPage()
         if (page === guidePage) buildGuidePage()
@@ -435,8 +419,8 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     /** 跟手拖拽：手指按住不放时页面跟着走，松手才决定切过去还是弹回 */
-    private var dragFrom: View? = null
-    private var dragTo: View? = null
+    private var dragFromScroll: ScrollView? = null
+    private var dragToScroll: ScrollView? = null
     private var dragDir = 1
     private var dragging = false
 
@@ -514,24 +498,27 @@ class MainActivity : AppCompatActivity() {
         if (to === settingsPage) buildSettingsPage()
         if (to === aboutPage) buildAboutPage()
 
-        for (p in listOf(homePage, appsPage, settingsPage, aboutPage, guidePage)) {
-            if (p !== from && p !== to) p.visibility = View.GONE
+        val fromScroll = pageScrolls[from] ?: return false
+        val toScroll = pageScrolls[to] ?: return false
+
+        for ((content, scroll) in pageScrolls) {
+            if (content !== from && content !== to) scroll.visibility = View.GONE
         }
 
-        to.visibility = View.VISIBLE
-        to.translationX = dir * widthPx()
-        to.alpha = 0.7f
+        toScroll.visibility = View.VISIBLE
+        toScroll.translationX = dir * widthPx()
+        toScroll.alpha = 0.7f
 
-        dragFrom = from
-        dragTo = to
+        dragFromScroll = fromScroll
+        dragToScroll = toScroll
         dragDir = dir
         return true
     }
 
     /** 手指移动时实时位移：当前页跟着走，邻页从边上带进来 */
     private fun updateDrag(dx: Float) {
-        val from = dragFrom ?: return
-        val to = dragTo ?: return
+        val from = dragFromScroll ?: return
+        val to = dragToScroll ?: return
         val w = widthPx()
 
         from.translationX = dx
@@ -544,8 +531,8 @@ class MainActivity : AppCompatActivity() {
 
     /** 松手结算：过了 26% 就补完剩余位移，没过就弹回 */
     private fun settleDrag(pass: Boolean) {
-        val from = dragFrom ?: return
-        val to = dragTo ?: return
+        val from = dragFromScroll ?: return
+        val to = dragToScroll ?: return
         val w = widthPx()
         val dir = dragDir
 
@@ -572,8 +559,8 @@ class MainActivity : AppCompatActivity() {
             from.animate().translationX(0f).alpha(1f).setDuration(160).start()
         }
 
-        dragFrom = null
-        dragTo = null
+        dragFromScroll = null
+        dragToScroll = null
     }
 
     /** 触摸点是否落在通知栏预览区域内（统计页 / 图标页各一块） */
@@ -606,6 +593,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 滑动切页的收尾：只同步状态，不重建内容（内容已在动画前备好） */
     private fun finishPageSwitch(page: View) {
+        pageScrolls[page]?.let { rootScroll = it }
         currentPageIndex = when (page) {
             appsPage -> 1
             settingsPage -> 2
@@ -689,6 +677,55 @@ class MainActivity : AppCompatActivity() {
             setColor(color)
             if (strokeColor != null) setStroke(dpToPx(1f), strokeColor)
         }
+
+    /** 把一页内容包进独立 ScrollView，叠进 pageStack */
+    private fun attachPage(page: View, visible: Boolean): ScrollView {
+        val scroll = ScrollView(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            addView(
+                page,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+            this.visibility = if (visible) View.VISIBLE else View.GONE
+        }
+        pageStack.addView(
+            scroll,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        attachNavAutoHide(scroll)
+        return scroll
+    }
+
+    /** 往下滑收导航、往回滑露导航（每页各自监听） */
+    private fun attachNavAutoHide(scroll: ScrollView) {
+        scroll.setOnScrollChangeListener { _, _, y, _, oldY ->
+            if (!::bottomNav.isInitialized) return@setOnScrollChangeListener
+            val dy = y - oldY
+            if (dy > 8 && y > dpToPx(120f) && !navHidden) {
+                navHidden = true
+                val drop = (bottomNav.height + dpToPx(40f)).toFloat()
+                bottomNav.animate().translationY(drop).setDuration(180).start()
+                if (statusFloat.visibility == View.VISIBLE) {
+                    statusFloat.animate().translationY(drop).setDuration(180).start()
+                }
+            } else if (dy < -8 && navHidden) {
+                navHidden = false
+                bottomNav.animate().translationY(0f).setDuration(180).start()
+                if (statusFloat.visibility == View.VISIBLE) {
+                    statusFloat.animate().translationY(0f).setDuration(180).start()
+                }
+            }
+        }
+    }
 
     private fun buildBottomNav(): LinearLayout {
         val nav = LinearLayout(this).apply {
