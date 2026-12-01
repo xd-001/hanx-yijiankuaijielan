@@ -1982,21 +1982,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textPrimary)
         }
         rankHead.addView(tvRankTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        chartToggle = TextView(this).apply {
-            text = if (chartMode == 0) "环形" else "柱形"
-            textSize = 11f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(palette.accent)
-            setPadding(dpToPx(10f), dpToPx(4f), 0, dpToPx(4f))
-            setOnClickListener {
-                chartMode = if (chartMode == 0) 1 else 0
-                saveData()
-                text = if (chartMode == 0) "环形" else "柱形"
-                renderChartMode()
-                updateRank()
-            }
-        }
-        rankHead.addView(chartToggle)
+
         rankCard.addView(rankHead)
 
         // 占比环形图：一眼看清这几个 App 谁占大头
@@ -2277,11 +2263,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 环形 / 柱形互斥显示 */
-    /** 环形和柱形现在是两张卡，切换只影响谁显示 */
+    /** 环形和柱形共存：两张卡都留着，各自可折叠，不再互斥 */
     private fun renderChartMode() {
-        val ring = chartMode == 0
-        pieCard?.visibility = if (ring) View.VISIBLE else View.GONE
-        barCard?.visibility = if (ring) View.GONE else View.VISIBLE
+        pieCard?.visibility = View.VISIBLE
+        barCard?.visibility = View.VISIBLE
     }
 
     /** 柱状版：每个应用一条横条，长度按次数占比，比环形更容易横向比较 */
