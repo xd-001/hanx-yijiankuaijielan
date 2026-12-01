@@ -337,6 +337,14 @@ object NotifyCore {
         }
 
         val pm = context.packageManager
+        // 与预览同一套「均匀铺开」算法：12 个应用 → 每行 6 个，而不是上 10 下 2
+        val totalSlots = view.items.size
+        val usedCols = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt("columns", 6).coerceIn(1, 10)
+        val usedRows = ((totalSlots + usedCols - 1) / usedCols).coerceAtLeast(1)
+        val perRow = if (usedRows <= 1) totalSlots
+                     else minOf(usedCols, (totalSlots + usedRows - 1) / usedRows)
+
         for (i in pagePkgs.indices) {
             val pkg = pagePkgs[i]
             val launchIntent = pm.getLaunchIntentForPackage(pkg) ?: continue
@@ -353,9 +361,12 @@ object NotifyCore {
             try {
                 // 【新增】走 1MB 上限的 LruCache，翻页/自愈重建时不再重复解码
                 val bitmap = appIconBitmap(context, pkg)
-                val resId = context.resources.getIdentifier("icon$i", "id", context.packageName)
-                val rowId = context.resources.getIdentifier("row${i / 10}", "id", context.packageName)
-                if (resId != 0 && rowId != 0 && i / 10 <= 3) {
+                val slotRow = i / perRow
+                val slotCol = i % perRow
+                val slotIndex = slotRow * 10 + slotCol
+                val resId = context.resources.getIdentifier("icon$slotIndex", "id", context.packageName)
+                val rowId = context.resources.getIdentifier("row$slotRow", "id", context.packageName)
+                if (resId != 0 && rowId != 0 && slotRow <= 3) {
                     remoteViews.setViewVisibility(rowId, android.view.View.VISIBLE)
                     remoteViews.setImageViewBitmap(resId, bitmap)
                     remoteViews.setViewVisibility(resId, android.view.View.VISIBLE)
@@ -452,6 +463,13 @@ object NotifyCore {
             refreshPending = false
             refreshNotification(context.applicationContext)
         }, 400)
+    }
+
+    /** 立即刷新，并撤掉排队中的那次（滑块松手时用，保证通知栏马上跟上） */
+    fun refreshNow(context: Context) {
+        refreshHandler.removeCallbacksAndMessages(null)
+        refreshPending = false
+        refreshNotification(context.applicationContext)
     }
 
     // ---------- 看门狗（自愈核心） ----------

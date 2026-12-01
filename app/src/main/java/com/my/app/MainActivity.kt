@@ -255,7 +255,10 @@ class MainActivity : AppCompatActivity() {
                     refreshUI()
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    // 松手这一刻立刻推一次，别等防抖，否则通知栏看着像没反应
+                    NotifyCore.refreshNow(this@MainActivity)
+                }
             })
         }
         columnSeekBar = seekBar
@@ -350,7 +353,9 @@ class MainActivity : AppCompatActivity() {
             else -> 0
         }
         currentPageView = page
-        pageAnimating = false
+        dragging = false
+        dragFrom = null
+        dragTo = null
         val pages = listOf(homePage, appsPage, settingsPage, aboutPage, guidePage)
         for (p in pages) {
             // 点导航打断滑动动画时，把位移和透明度归零，避免页面歪着
@@ -414,10 +419,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     @Deprecated("Deprecated in Java")
-    /** 翻页动画进行中：期间不再接受新的滑动，避免连划叠影 */
-    private var pageAnimating = false
+    /** 跟手拖拽：手指按住不放时页面跟着走，松手才决定切过去还是弹回 */
+    private var dragFrom: View? = null
+    private var dragTo: View? = null
+    private var dragDir = 1
+    private var dragging = false
 
-    // 横向滑动的起点与时间，用于在抬手瞬间判定是「翻页」还是「点了一下」
+    // 横向滑动的起点与时间，用于判定是「翻页」还是「点了一下」
     private var touchDownX = 0f
     private var touchDownY = 0f
     private var touchDownAt = 0L
@@ -425,10 +433,6 @@ class MainActivity : AppCompatActivity() {
     /** 本次触摸起手在滑块上：拖动滑块不该被当成翻页 */
     private var swipeBlocked = false
 
-    /**
-     * 左右滑切页。判定放在 ACTION_UP：位移够大就切页并把这次事件吞掉，
-     * 否则子 View 仍会收到 UP 而误触发点击（之前用 GestureDetector 就踩了这个坑）。
-     */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -436,50 +440,123 @@ class MainActivity : AppCompatActivity() {
                 touchDownY = ev.y
                 touchDownAt = ev.eventTime
                 swipeConsumed = false
-                // 落在「每行显示几个图标」滑块上时，本次触摸只归它，不参与翻页
+                dragging = false
                 swipeBlocked = isOnColumnSeekBar(ev.rawX, ev.rawY)
             }
+
             MotionEvent.ACTION_MOVE -> {
-                // 滑动过程中就判，不用等抬手 —— 之前等 UP 导致手感发钝
-                if (!swipeConsumed && !swipeBlocked) {
+                if (!swipeBlocked) {
                     val dx = ev.x - touchDownX
                     val dy = ev.y - touchDownY
-                    val horizontal = abs(dx) > dpToPx(40f) && abs(dx) > abs(dy) * 1.2f
-                    if (horizontal && trySwipePage(if (dx < 0) 1 else -1)) {
-                        swipeConsumed = true
-                        return true
+
+                    if (!dragging && abs(dx) > dpToPx(14f) && abs(dx) > abs(dy) * 1.2f) {
+                        if (beginDrag(if (dx < 0) 1 else -1)) {
+                            dragging = true
+                            swipeConsumed = true
+                        }
+                    }
+                    if (dragging) {
+                        updateDrag(dx)
+                        return true   // 跟手期间独吞事件，页面不跟着滚
                     }
                 }
             }
-            MotionEvent.ACTION_UP -> {
-                if (!swipeConsumed && !swipeBlocked) {
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (dragging) {
                     val dx = ev.x - touchDownX
-                    val dy = ev.y - touchDownY
-                    val horizontal = abs(dx) > dpToPx(40f) && abs(dx) > abs(dy) * 1.2f
-                    if (horizontal && trySwipePage(if (dx < 0) 1 else -1)) {
-                        swipeConsumed = true
-                        return true   // 吞掉这次抬手，防止穿透成点击
-                    }
+                    val pass = abs(dx) > widthPx() * 0.26f
+                    settleDrag(pass)
+                    dragging = false
+                    return true       // 吞掉抬手，避免穿透成点击
                 }
             }
-            MotionEvent.ACTION_CANCEL -> swipeConsumed = false
         }
         return super.dispatchTouchEvent(ev)
     }
 
-    /** dir: 1 = 往左滑（下一页），-1 = 往右滑（上一页） */
-    private fun trySwipePage(dir: Int): Boolean {
-        if (pageAnimating) return false
+    private fun widthPx(): Float {
+        val w = if (::rootFrame.isInitialized && rootFrame.width > 0) rootFrame.width
+                else resources.displayMetrics.widthPixels
+        return w.toFloat()
+    }
+
+    /** 准备跟手：把相邻页摆到屏幕外并显示出来 */
+    private fun beginDrag(dir: Int): Boolean {
         val pages = listOf(homePage, appsPage, settingsPage)
-        val idx = pages.indexOfFirst { it === currentView() }
+        val idx = pages.indexOfFirst { it === currentPageView }
         if (idx < 0) return false
         val target = idx + dir
         if (target !in pages.indices) return false
-        animatePageSwitch(pages[idx], pages[target], dir)
+
+        val from = pages[idx]
+        val to = pages[target]
+
+        // 目标页内容先备好，滑入时不会露旧内容
+        if (to === settingsPage) buildSettingsPage()
+        if (to === aboutPage) buildAboutPage()
+
+        for (p in listOf(homePage, appsPage, settingsPage, aboutPage, guidePage)) {
+            if (p !== from && p !== to) p.visibility = View.GONE
+        }
+
+        to.visibility = View.VISIBLE
+        to.translationX = dir * widthPx()
+        to.alpha = 0.7f
+
+        dragFrom = from
+        dragTo = to
+        dragDir = dir
         return true
     }
 
-    private fun currentView(): View? = currentPageView
+    /** 手指移动时实时位移：当前页跟着走，邻页从边上带进来 */
+    private fun updateDrag(dx: Float) {
+        val from = dragFrom ?: return
+        val to = dragTo ?: return
+        val w = widthPx()
+
+        from.translationX = dx
+        to.translationX = dragDir * w + dx
+
+        val progress = (abs(dx) / w).coerceIn(0f, 1f)
+        from.alpha = 1f - progress * 0.30f
+        to.alpha = 0.7f + progress * 0.3f
+    }
+
+    /** 松手结算：过了 26% 就补完剩余位移，没过就弹回 */
+    private fun settleDrag(pass: Boolean) {
+        val from = dragFrom ?: return
+        val to = dragTo ?: return
+        val w = widthPx()
+        val dir = dragDir
+
+        if (pass) {
+            to.animate().translationX(0f).alpha(1f).setDuration(160).start()
+            from.animate().translationX(-dir * w).alpha(0f).setDuration(160)
+                .withEndAction {
+                    from.visibility = View.GONE
+                    from.translationX = 0f
+                    from.alpha = 1f
+                    to.translationX = 0f
+                    to.alpha = 1f
+                    finishPageSwitch(to)
+                }
+                .start()
+        } else {
+            to.animate().translationX(dir * w).alpha(0.7f).setDuration(160)
+                .withEndAction {
+                    to.visibility = View.GONE
+                    to.translationX = 0f
+                    to.alpha = 1f
+                }
+                .start()
+            from.animate().translationX(0f).alpha(1f).setDuration(160).start()
+        }
+
+        dragFrom = null
+        dragTo = null
+    }
 
     /** 触摸点是否落在「每行显示几个图标」滑块上（含周围一点余量） */
     private fun isOnColumnSeekBar(rawX: Float, rawY: Float): Boolean {
@@ -490,53 +567,6 @@ class MainActivity : AppCompatActivity() {
         val pad = dpToPx(10f)
         return rawX >= loc[0] - pad && rawX <= loc[0] + bar.width + pad &&
             rawY >= loc[1] - pad && rawY <= loc[1] + bar.height + pad
-    }
-
-    /**
-     * 翻页动画：新页从来向滑入并淡入，旧页反向滑出。
-     * 内容在动画开始前就备好（设置页会重建），否则滑到一半会露出旧内容。
-     */
-    private fun animatePageSwitch(from: View, to: View, dir: Int) {
-        pageAnimating = true
-
-        if (to === settingsPage) buildSettingsPage()
-        if (to === aboutPage) buildAboutPage()
-
-        val width = (if (::rootFrame.isInitialized && rootFrame.width > 0) {
-            rootFrame.width
-        } else {
-            resources.displayMetrics.widthPixels
-        }).toFloat()
-        val offset = width * 0.26f
-
-        // 除 from/to 之外的页面先藏好，否则滑入时会看到叠三层
-        for (p in listOf(homePage, appsPage, settingsPage, aboutPage, guidePage)) {
-            if (p !== from && p !== to) p.visibility = View.GONE
-        }
-
-        // 先把目标页摆到屏幕外、半透明，再滑进来
-        to.visibility = View.VISIBLE
-        to.translationX = dir * offset
-        to.alpha = 0.25f
-
-        to.animate()
-            .translationX(0f).alpha(1f)
-            .setDuration(220)
-            .start()
-
-        from.animate()
-            .translationX(-dir * offset).alpha(0f)
-            .setDuration(220)
-            .withEndAction {
-                from.visibility = View.GONE
-                from.translationX = 0f
-                from.alpha = 1f
-                to.translationX = 0f
-                to.alpha = 1f
-                pageAnimating = false
-                finishPageSwitch(to)
-            }
-            .start()
     }
 
     /** 滑动切页的收尾：只同步状态，不重建内容（内容已在动画前备好） */
