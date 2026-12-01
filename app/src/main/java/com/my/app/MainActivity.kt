@@ -1952,16 +1952,15 @@ class MainActivity : AppCompatActivity() {
             setColors(palette.accent, palette.accentSoft, palette.textTertiary)
         }
         chartCard.addView(chartView)
+        // 档位并进曲线卡内部：独立添加会被后面的卡片插队挤到别处去
+        chartCard.addView(
+            seg,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(36f))
+                .apply { topMargin = dpToPx(10f) }
+        )
         homePage.addView(
             chartCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = dpToPx(10f) }
-        )
-
-        // 时间档位放在曲线下面：换档时手不用往上够，眼睛也不用往回跳
-        homePage.addView(
-            seg,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(36f))
                 .apply { bottomMargin = dpToPx(12f) }
         )
 
