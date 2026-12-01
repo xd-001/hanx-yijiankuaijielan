@@ -66,6 +66,7 @@ class MainActivity : AppCompatActivity() {
     private val REQ_IMPORT_USAGE = 3002
 
     private lateinit var bottomNav: LinearLayout
+    private lateinit var rootFrame: FrameLayout
     private lateinit var statusFloat: FrameLayout
     private var navHidden = false
 
@@ -147,7 +148,7 @@ class MainActivity : AppCompatActivity() {
         pageHost.addView(guidePage)
         rootScroll.addView(pageHost)
 
-        val rootFrame = FrameLayout(this).apply { setBackgroundColor(palette.bg) }
+        rootFrame = FrameLayout(this).apply { setBackgroundColor(palette.bg) }
         rootFrame.addView(
             rootScroll,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -346,8 +347,15 @@ class MainActivity : AppCompatActivity() {
             else -> 0
         }
         currentPageView = page
+        pageAnimating = false
         val pages = listOf(homePage, appsPage, settingsPage, aboutPage, guidePage)
-        for (p in pages) p.visibility = if (p === page) View.VISIBLE else View.GONE
+        for (p in pages) {
+            // 点导航打断滑动动画时，把位移和透明度归零，避免页面歪着
+            p.animate().cancel()
+            p.translationX = 0f
+            p.alpha = 1f
+            p.visibility = if (p === page) View.VISIBLE else View.GONE
+        }
         if (page === settingsPage) buildSettingsPage()   // 每次进入重建，右侧数值保持最新
         if (page === aboutPage) buildAboutPage()
         if (page === guidePage) buildGuidePage()
@@ -403,6 +411,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     @Deprecated("Deprecated in Java")
+    /** 翻页动画进行中：期间不再接受新的滑动，避免连划叠影 */
+    private var pageAnimating = false
+
     // 横向滑动的起点与时间，用于在抬手瞬间判定是「翻页」还是「点了一下」
     private var touchDownX = 0f
     private var touchDownY = 0f
@@ -451,13 +462,95 @@ class MainActivity : AppCompatActivity() {
 
     /** dir: 1 = 往左滑（下一页），-1 = 往右滑（上一页） */
     private fun trySwipePage(dir: Int): Boolean {
+        if (pageAnimating) return false
         val pages = listOf(homePage, appsPage, settingsPage)
-        val idx = pages.indexOfFirst { it === currentPageView }
+        val idx = pages.indexOfFirst { it === currentView() }
         if (idx < 0) return false
         val target = idx + dir
         if (target !in pages.indices) return false
-        showPage(pages[target])
+        animatePageSwitch(pages[idx], pages[target], dir)
         return true
+    }
+
+    private fun currentView(): View? = currentPageView
+
+    /**
+     * 翻页动画：新页从来向滑入并淡入，旧页反向滑出。
+     * 内容在动画开始前就备好（设置页会重建），否则滑到一半会露出旧内容。
+     */
+    private fun animatePageSwitch(from: View, to: View, dir: Int) {
+        pageAnimating = true
+
+        if (to === settingsPage) buildSettingsPage()
+        if (to === aboutPage) buildAboutPage()
+
+        val width = (if (::rootFrame.isInitialized && rootFrame.width > 0) {
+            rootFrame.width
+        } else {
+            resources.displayMetrics.widthPixels
+        }).toFloat()
+        val offset = width * 0.26f
+
+        // 除 from/to 之外的页面先藏好，否则滑入时会看到叠三层
+        for (p in listOf(homePage, appsPage, settingsPage, aboutPage, guidePage)) {
+            if (p !== from && p !== to) p.visibility = View.GONE
+        }
+
+        // 先把目标页摆到屏幕外、半透明，再滑进来
+        to.visibility = View.VISIBLE
+        to.translationX = dir * offset
+        to.alpha = 0.25f
+
+        to.animate()
+            .translationX(0f).alpha(1f)
+            .setDuration(220)
+            .start()
+
+        from.animate()
+            .translationX(-dir * offset).alpha(0f)
+            .setDuration(220)
+            .withEndAction {
+                from.visibility = View.GONE
+                from.translationX = 0f
+                from.alpha = 1f
+                to.translationX = 0f
+                to.alpha = 1f
+                pageAnimating = false
+                finishPageSwitch(to)
+            }
+            .start()
+    }
+
+    /** 滑动切页的收尾：只同步状态，不重建内容（内容已在动画前备好） */
+    private fun finishPageSwitch(page: View) {
+        currentPageIndex = when (page) {
+            appsPage -> 1
+            settingsPage -> 2
+            aboutPage -> 3
+            guidePage -> 4
+            else -> 0
+        }
+        currentPageView = page
+        if (::statusFloat.isInitialized) {
+            val mainPages = page === homePage || page === appsPage || page === settingsPage
+            statusFloat.visibility =
+                if (mainPages && statusPosition == STATUS_BOTTOM) View.VISIBLE else View.GONE
+        }
+        if (::bottomNav.isInitialized) {
+            navHidden = false
+            bottomNav.animate().cancel()
+            bottomNav.translationY = 0f
+            if (::statusFloat.isInitialized) {
+                statusFloat.animate().cancel()
+                statusFloat.translationY = 0f
+            }
+        }
+        rootScroll.scrollTo(0, 0)
+        updateNav(page)
+        if (page === homePage) {
+            updateStatus()
+            updateDashboard()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
