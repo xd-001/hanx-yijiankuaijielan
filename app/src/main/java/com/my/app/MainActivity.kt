@@ -1130,7 +1130,7 @@ class MainActivity : AppCompatActivity() {
     /** 应用页里的配置行：和设置页同一套观感，但挂在应用页下 */
     /** 就地更新选项行右侧的值（不重建整页，避免闪一下） */
     private fun setOptionValue(row: View?, value: String) {
-        (row?.getChildAt(1) as? TextView)?.text = value
+        ((row as? ViewGroup)?.getChildAt(1) as? TextView)?.text = value
     }
 
     private fun appsOption(title: String, value: String, onClick: () -> Unit): View {
