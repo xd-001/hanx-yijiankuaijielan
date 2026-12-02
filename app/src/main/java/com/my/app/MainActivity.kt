@@ -70,6 +70,11 @@ class MainActivity : AppCompatActivity() {
     private var widgetAlpha = 80
     /** 设置页里的插件外观预览 */
     private var widgetPreview: LinearLayout? = null
+    /** 环形图各扇区对应的包名，点击时用来定位 */
+    private var donutPkgs: List<String?> = emptyList()
+    /** 折线当前聚焦的应用，null = 全部 */
+    private var selectedPkg: String? = null
+    private var tvChartTitle: TextView? = null
     /** 图标页里「隐藏系统应用」「常用靠右」两行，切换后要就地改值文字 */
     private var hideSystemRow: View? = null
     private var freqReverseRow: View? = null
@@ -2085,11 +2090,12 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpToPx(18f), dpToPx(16f), dpToPx(18f), dpToPx(8f))
             background = roundedBg(palette.card, 20f)
         }
-        chartCard.addView(TextView(this).apply {
+        tvChartTitle = TextView(this).apply {
             text = "打开次数"
             textSize = 11f
             setTextColor(palette.textSecondary)
-        })
+        }
+        chartCard.addView(tvChartTitle)
         val numRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
         tvChartNumber = TextView(this).apply {
             text = "0"
@@ -2147,6 +2153,15 @@ class MainActivity : AppCompatActivity() {
         // 占比环形图：一眼看清这几个 App 谁占大头
         donutView = DonutChartView(this).apply {
             setColors(palette.track, palette.textPrimary, palette.textTertiary)
+        }
+        donutView?.onSliceClick = { index ->
+            val pkg = donutPkgs.getOrNull(index)
+            if (pkg != null) {
+                selectAppForChart(pkg)
+            } else if (index == donutPkgs.size) {
+                // 点「其他」回到全部
+                selectAppForChart(null)
+            }
         }
         rankCard.addView(
             donutView,
@@ -2211,6 +2226,11 @@ class MainActivity : AppCompatActivity() {
             defaultCollapsed = true,
             content = previewContent
         )
+        // 折叠状态下点不到内容，用长按标题补一条「直达应用页」的通道
+        (previewCard.getChildAt(0) as? View)?.setOnLongClickListener {
+            showPage(appsPage)
+            true
+        }
         // 插到最顶层：预览是「我配了什么」，进页第一眼就该看到
         homePage.addView(
             previewCard,
@@ -2334,25 +2354,15 @@ class MainActivity : AppCompatActivity() {
         val start = NotifyCore.dayStart(now)
 
         val values: List<Int>
-        val total: Int
+        val focus = selectedPkg
         when (chartRange) {
-            0 -> {
-                total = NotifyCore.countSince(this, start)
-                values = NotifyCore.seriesHourly(this, 12)
-            }
-            1 -> {
-                total = NotifyCore.countSince(this, start - 6 * 86_400_000L)
-                values = NotifyCore.seriesDaily(this, 7)
-            }
-            2 -> {
-                total = NotifyCore.countSince(this, start - 29 * 86_400_000L)
-                values = NotifyCore.seriesDaily(this, 30)
-            }
-            else -> {
-                total = NotifyCore.countSince(this, 0L)
-                values = NotifyCore.seriesMonthly(this, 12)
-            }
+            0 -> values = NotifyCore.seriesHourly(this, 12, focus)
+            1 -> values = NotifyCore.seriesDaily(this, 7, focus)
+            2 -> values = NotifyCore.seriesDaily(this, 30, focus)
+            else -> values = NotifyCore.seriesMonthly(this, 12, focus)
         }
+        // 聚焦某个应用时，总数就是这条曲线的总和，跟图对得上
+        val total = values.sum()
         tvChartNumber.text = total.toString()
         tvChartDelta.text = when (chartRange) {
             0 -> {
@@ -2366,6 +2376,32 @@ class MainActivity : AppCompatActivity() {
         if (::tvRankTitle.isInitialized) tvRankTitle.text = "使用占比 · ${rangeLabel()}"
         chartView.setData(values, axisLabelsFor(chartRange))
         updateRank()
+    }
+
+    /**
+     * 让折线图聚焦到某个应用（传 null 回到全部）。
+     * 饼图、柱状图点一下都走这里，三张图就串起来了。
+     */
+    private fun selectAppForChart(pkg: String?) {
+        selectedPkg = pkg
+        tvChartTitle?.text = if (pkg == null) {
+            "打开次数"
+        } else {
+            val name = try {
+                packageManager.getApplicationLabel(
+                    packageManager.getApplicationInfo(pkg, 0)
+                ).toString()
+            } catch (e: Exception) {
+                pkg
+            }
+            "打开次数 · $name"
+        }
+        updateChart()
+        Toast.makeText(
+            this,
+            if (pkg == null) "已回到全部应用" else "点柱状或扇区可切换，再点中间数字回全部",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     /** 环形图取色：以当前主题色为起点，色相错开，保证相邻扇区能分清 */
@@ -2397,10 +2433,16 @@ class MainActivity : AppCompatActivity() {
 
         val colors = donutColors(head.size + 1)
         val slices = ArrayList<DonutChartView.Slice>(head.size + 1)
+        val pkgs = ArrayList<String?>(head.size + 1)
         head.forEachIndexed { i, item ->
             slices.add(DonutChartView.Slice(item.second, colors[i]))
+            pkgs.add(item.first)
         }
-        if (restSum > 0) slices.add(DonutChartView.Slice(restSum, colors.last()))
+        if (restSum > 0) {
+            slices.add(DonutChartView.Slice(restSum, colors.last()))
+            pkgs.add(null)   // null 代表「其他」
+        }
+        donutPkgs = pkgs
 
         view.setData(slices, "$total", "次")
 
@@ -2482,6 +2524,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dpToPx(6f), 0, 0, 0)
             })
             row.addView(head)
+            row.setOnClickListener { selectAppForChart(item.first) }
 
             // 横条：外层是轨道，内层按比例铺
             val track = LinearLayout(this).apply {

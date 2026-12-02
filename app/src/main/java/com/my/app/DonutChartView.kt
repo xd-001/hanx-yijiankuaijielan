@@ -28,6 +28,12 @@ class DonutChartView(context: Context) : View(context) {
     private val rect = RectF()
 
     private var slices: List<Slice> = emptyList()
+    /** 每个扇区的 [起始角, 扫过角]，供点击命中判断 */
+    private var arcs: List<Pair<Float, Float>> = emptyList()
+    /** 点中某个扇区时回调，参数是它在 slices 里的下标 */
+    var onSliceClick: ((Int) -> Unit)? = null
+    private var lastRadius = 0f
+    private var lastStroke = 0f
     private var centerValue = ""
     private var centerLabel = ""
     private var trackColor = Color.parseColor("#2A2A2E")
@@ -56,6 +62,33 @@ class DonutChartView(context: Context) : View(context) {
         setMeasuredDimension(measuredWidth, dp(190f).toInt())
     }
 
+    override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.action != android.view.MotionEvent.ACTION_DOWN) return true
+        if (arcs.isEmpty()) return true
+        val cx = width / 2f
+        val cy = height / 2f
+        val dx = event.x - cx
+        val dy = event.y - cy
+        val dist = kotlin.math.hypot(dx, dy)
+        // 只在环带上响应，点中心数字不算
+        val inner = lastRadius - lastStroke / 2f - dp(6f)
+        val outer = lastRadius + lastStroke / 2f + dp(6f)
+        if (dist < inner || dist > outer) return true
+
+        var deg = Math.toDegrees(kotlin.math.atan2(dy, dx).toDouble()).toFloat() + 90f
+        if (deg < 0) deg += 360f
+        for ((i, arc) in arcs.withIndex()) {
+            val start = (arc.first + 90f + 360f) % 360f
+            val sweep = arc.second
+            val delta = (deg - start + 360f) % 360f
+            if (delta <= sweep) {
+                onSliceClick?.invoke(i)
+                return true
+            }
+        }
+        return true
+    }
+
     override fun onDraw(canvas: Canvas) {
         val total = slices.sumOf { it.value }
         val cx = width / 2f
@@ -71,8 +104,12 @@ class DonutChartView(context: Context) : View(context) {
 
         rect.set(cx - radius, cy - radius, cx + radius, cy + radius)
 
+        lastRadius = radius
+        lastStroke = stroke
+
         if (total > 0) {
             var start = -90f
+            val built = ArrayList<Pair<Float, Float>>(slices.size)
             arcPaint.strokeCap = Paint.Cap.BUTT
             for (s in slices) {
                 val sweep = s.value.toFloat() / total * 360f
@@ -80,8 +117,12 @@ class DonutChartView(context: Context) : View(context) {
                 // 2 度缝隙，几段颜色挨着时能看出分界
                 val gap = if (sweep > 6f) 2f else 0f
                 canvas.drawArc(rect, start + gap / 2f, sweep - gap, false, arcPaint)
+                built.add(start to sweep)
                 start += sweep
             }
+            arcs = built
+        } else {
+            arcs = emptyList()
         }
 
         // 中心数字
