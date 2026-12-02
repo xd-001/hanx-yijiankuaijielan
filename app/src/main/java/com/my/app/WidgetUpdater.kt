@@ -78,8 +78,21 @@ object WidgetUpdater {
             }
         }
 
-        val curveId = if (wide) R.id.wc_curve else R.id.wt_curve
-        rv.setImageViewBitmap(curveId, curveBitmap(context, if (wide) 600 else 260, if (wide) 76 else 96))
+        // 底板：按用户设置选白/黑 + 透明度档（RemoteViews 不能动态改 shape，只能预置档位切换）
+        val prefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val darkBg = prefs.getBoolean("widget_bg_dark", false)
+        val level = prefs.getInt("widget_bg_alpha", 80).coerceIn(0, 100)
+        val bucket = when {
+            level < 10 -> 0
+            level < 30 -> 20
+            level < 50 -> 40
+            level < 70 -> 60
+            level < 88 -> 80
+            else -> 95
+        }
+        val bgName = "widget_bg_" + (if (darkBg) "black_" else "white_") + bucket
+        val bgId = context.resources.getIdentifier(bgName, "drawable", context.packageName)
+        if (bgId != 0) rv.setInt(R.id.widget_root, "setBackgroundResource", bgId)
 
         return rv
     }
@@ -101,7 +114,7 @@ object WidgetUpdater {
         null
     }
 
-    /** 近 7 天折线：插件里画不了交互图表，先渲染成图贴上 */
+
     private fun curveBitmap(context: Context, w: Int, h: Int): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)

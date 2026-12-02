@@ -65,6 +65,9 @@ class MainActivity : AppCompatActivity() {
     private var chartMode = 0
     /** 频率排序反向：最常用的排到最右边（右手拇指好够） */
     private var freqReverse = false
+    /** 桌面插件底板：深色底 / 白底 + 不透明度 0~95 */
+    private var widgetBgDark = false
+    private var widgetAlpha = 80
     /** 图标页里「隐藏系统应用」「常用靠右」两行，切换后要就地改值文字 */
     private var hideSystemRow: View? = null
     private var freqReverseRow: View? = null
@@ -154,6 +157,8 @@ class MainActivity : AppCompatActivity() {
         columnsPerRow = prefs.getInt("columns", 6)
         chartMode = prefs.getInt("chart_mode", 0)
         freqReverse = prefs.getBoolean("freq_reverse", false)
+        widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
+        widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         val savedApps = prefs.getString("selected_apps", "") ?: ""
         if (savedApps.isNotEmpty()) {
             selectedApps.addAll(savedApps.split(","))
@@ -853,6 +858,40 @@ class MainActivity : AppCompatActivity() {
             STYLE_BUTTON -> "仅按钮"
             else -> "完整卡片"
         }) { showStatusStyleDialog() }
+        settingsRow("插件背景色", if (widgetBgDark) "黑" else "白") { showWidgetBgDialog() }
+
+        // 透明度滑条：设置页没有内置滑条行，这里单独拼一条
+        settingsGroupBox?.let { box ->
+            val alphaBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dpToPx(12f), 0, dpToPx(4f))
+            }
+            val label = TextView(this).apply {
+                text = "插件透明度 $widgetAlpha%"
+                textSize = 13f
+                setTextColor(palette.textPrimary)
+            }
+            val seek = SeekBar(this).apply {
+                max = 95
+                progress = widgetAlpha
+            }
+            seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    widgetAlpha = progress
+                    label.text = "插件透明度 $progress%"
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    saveData()
+                    WidgetUpdater.refreshAll(this@MainActivity)
+                }
+            })
+            alphaBox.addView(label)
+            alphaBox.addView(seek)
+            box.addView(alphaBox)
+        }
+
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
         settingsRow("跟随系统夜间", if (AppTheme.isFollowingNight(this)) "开" else "关") { toggleFollowNight() }
         if (AppTheme.isFollowingNight(this)) {
@@ -1614,6 +1653,17 @@ class MainActivity : AppCompatActivity() {
         } else {
             android.app.AlertDialog.Builder(this, R.style.AppDialogLight)
         }
+
+    /** 插件底板黑白切换 */
+    private fun showWidgetBgDialog() {
+        showChoiceDialog("插件背景色", arrayOf("白色", "黑色"), if (widgetBgDark) 1 else 0) { which ->
+            widgetBgDark = which == 1
+            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                .putBoolean("widget_bg_dark", widgetBgDark).apply()
+            WidgetUpdater.refreshAll(this)
+            buildSettingsPage()
+        }
+    }
 
     private fun showIconDialog() {
         val current = AppIcon.current(this)
@@ -3061,6 +3111,8 @@ class MainActivity : AppCompatActivity() {
             .putString("hidden_apps", hiddenApps.joinToString(","))
             .putInt("chart_mode", chartMode)
             .putBoolean("freq_reverse", freqReverse)
+            .putBoolean("widget_bg_dark", widgetBgDark)
+            .putInt("widget_bg_alpha", widgetAlpha)
             .apply()
         // 【P1】保存后自动刷新通知（带 400ms 去抖，SeekBar 拖动不会刷爆）
         NotifyCore.scheduleRefresh(this)
@@ -3275,6 +3327,8 @@ class MainActivity : AppCompatActivity() {
         columnsPerRow = prefs.getInt("columns", 6)
         chartMode = prefs.getInt("chart_mode", 0)
         freqReverse = prefs.getBoolean("freq_reverse", false)
+        widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
+        widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         fun splitPref(key: String) = (prefs.getString(key, "") ?: "")
             .split(",").filter { it.isNotEmpty() }
         selectedApps.clear(); selectedApps.addAll(splitPref("selected_apps"))
