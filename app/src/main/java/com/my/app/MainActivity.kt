@@ -2534,26 +2534,7 @@ class MainActivity : AppCompatActivity() {
         barCard = barCardLocal
         enableCardReorder(barCardLocal, 3)
 
-        }
-        val previewCard = collapsibleCard(
-            title = "通知栏预览",
-            key = "preview",
-            defaultCollapsed = true,
-            content = previewContent
-        )
-
-        // 按用户定的顺序把四张卡排进去
-        val cardRefs = arrayOf(previewCard, rankCard, chartCard, barCardLocal)
-        for (id in cardOrder) {
-            val card = cardRefs.getOrNull(id) ?: continue
-            homePage.addView(
-                card,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                    .apply { bottomMargin = dpToPx(12f) }
-            )
-        }
-
-        // 预览放最上，但默认折叠：既不占第一屏，又能第一时间看到
+        // 预览卡：放最上、默认折叠
         previewContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -2568,13 +2549,30 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(palette.textSecondary)
             })
             setOnClickListener { showPage(appsPage) }
+        }
+        val previewCard = collapsibleCard(
+            title = "通知栏预览",
+            key = "preview",
+            defaultCollapsed = true,
+            content = previewContent
+        )
+        enableCardReorder(previewCard, 0)
         // 折叠状态下点不到内容，用长按标题补一条「直达应用页」的通道
         (previewCard.getChildAt(0) as? View)?.setOnLongClickListener {
             showPage(appsPage)
             true
         }
-        // 插到最顶层：预览是「我配了什么」，进页第一眼就该看到
-        enableCardReorder(previewCard, 0)
+
+        // 按用户定的顺序把四张卡排进去
+        val cardRefs = arrayOf(previewCard, rankCard, chartCard, barCardLocal)
+        for (id in cardOrder) {
+            val card = cardRefs.getOrNull(id) ?: continue
+            homePage.addView(
+                card,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dpToPx(12f) }
+            )
+        }
 
         // 状态卡最后处理：顶部放进第 0 位；底部回到悬浮层（用户更喜欢钉在导航上方那种）
         val statusParams = LinearLayout.LayoutParams(
