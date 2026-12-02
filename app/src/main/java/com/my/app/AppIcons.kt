@@ -1,0 +1,111 @@
+package com.my.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import java.io.File
+
+/**
+ * 图标覆盖层。
+ *
+ * 三种来源：借用别的 App 的图标、相册选图、恢复系统图标。
+ * 存的是「包名 → 来源」，实际加载时再取。
+ * 相册选图会落盘到 filesDir/icons，文件名用包名的哈希，避免包名里的点号出问题。
+ */
+object AppIcons {
+
+    private const val PREFS = "QuickPrefs"
+    private const val KEY_PREFIX = "icon_src_"
+    private const val BORROW_TAG = "borrow:"
+    private const val FILE_TAG = "file:"
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** 记下「借谁家的图标」 */
+    fun saveBorrowed(context: Context, targetPkg: String, sourcePkg: String) {
+        prefs(context).edit().putString(KEY_PREFIX + targetPkg, BORROW_TAG + sourcePkg).apply()
+    }
+
+    /** 记下「用本地这张图」 */
+    fun saveFromFile(context: Context, targetPkg: String, uri: Uri): Boolean {
+        return runCatching {
+            val bmp = loadBitmap(context, uri) ?: return false
+            val dir = File(context.filesDir, "icons").apply { mkdirs() }
+            val file = File(dir, targetPkg.hashCode().toString() + ".png")
+            file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            prefs(context).edit().putString(KEY_PREFIX + targetPkg, FILE_TAG + file.absolutePath).apply()
+            true
+        }.getOrDefault(false)
+    }
+
+    /** 清掉这个应用的覆盖，回到系统图标 */
+    fun clear(context: Context, pkg: String) {
+        val p = prefs(context)
+        val old = p.getString(KEY_PREFIX + pkg, null)
+        if (old != null && old.startsWith(FILE_TAG)) {
+            runCatching { File(old.removePrefix(FILE_TAG)).delete() }
+        }
+        p.edit().remove(KEY_PREFIX + pkg).apply()
+    }
+
+    /**
+     * 取这个应用「应该显示的图标」。
+     * 有覆盖就用覆盖，没有就返回 null（调用方回落到系统图标）。
+     */
+    fun drawable(context: Context, pkg: String): Drawable? {
+        val src = prefs(context).getString(KEY_PREFIX + pkg, null) ?: return null
+        return runCatching {
+            when {
+                src.startsWith(BORROW_TAG) -> {
+                    val from = src.removePrefix(BORROW_TAG)
+                    context.packageManager.getApplicationIcon(from)
+                }
+                src.startsWith(FILE_TAG) -> {
+                    val file = File(src.removePrefix(FILE_TAG))
+                    if (!file.exists()) null else BitmapDrawable(context.resources, BitmapFactory.decodeFile(file.absolutePath))
+                }
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    /** 取图标并统一转成 Bitmap（通知栏 RemoteViews 需要位图） */
+    fun bitmap(context: Context, pkg: String, size: Int = 64): Bitmap? {
+        val d = drawable(context, pkg) ?: runCatching {
+            context.packageManager.getApplicationIcon(pkg)
+        }.getOrNull() ?: return null
+        return runCatching {
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            d.setBounds(0, 0, size, size)
+            d.draw(canvas)
+            bmp
+        }.getOrNull()
+    }
+
+    private fun loadBitmap(context: Context, uri: Uri): Bitmap? {
+        // 先量一下原图尺寸，避免超大图直接把内存打爆
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        }
+        var sample = 1
+        while (opts.outWidth / sample > 256 || opts.outHeight / sample > 256) {
+            sample *= 2
+        }
+        val real = BitmapFactory.Options().apply { inSampleSize = sample }
+        val raw = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, real)
+        } ?: return null
+        // 居中裁成正方形，图标才不会是扁的
+        val side = minOf(raw.width, raw.height)
+        val x = (raw.width - side) / 2
+        val y = (raw.height - side) / 2
+        return Bitmap.createBitmap(raw, x, y, side, side)
+    }
+}

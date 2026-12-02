@@ -62,17 +62,10 @@ class LaunchProxyActivity : Activity() {
         // 2. 打开记录（隐私最小化）
         NotifyCore.recordOpen(this, pkg)
 
-        // 3. 启动目标 App
-        val launchIntent = packageManager.getLaunchIntentForPackage(pkg)
-        if (launchIntent != null) {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            try {
-                startActivity(launchIntent)
-            } catch (e: Exception) {
-                Toast.makeText(this, "应用启动失败", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            Toast.makeText(this, "应用已卸载", Toast.LENGTH_SHORT).show()
+        // 3. 启动目标 App（可能是分身，交给 AppCloner 判断）
+        val ok = runCatching { AppCloner.launch(this, pkg) }.getOrDefault(false)
+        if (!ok) {
+            Toast.makeText(this, "应用启动失败或已卸载", Toast.LENGTH_SHORT).show()
         }
 
         finish()

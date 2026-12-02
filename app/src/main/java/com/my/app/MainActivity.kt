@@ -81,6 +81,16 @@ class MainActivity : AppCompatActivity() {
     /** 桌面插件布局：每行几个、几行（系统不给拖尺寸，只能这里定） */
     private var widgetCols = 8
     private var widgetRows = 2
+    /** 桌面槽位：下标是槽位号，值是包名（null 表示空位） */
+    private val widgetSlots = arrayOfNulls<String>(30)
+    /** 统计页四张卡的顺序：0 预览 / 1 占比 / 2 趋势 / 3 排名 */
+    private var cardOrder = intArrayOf(0, 1, 2, 3)
+    /** 相册选图时记住要改哪个应用的图标 */
+    private var pendingIconPkg: String? = null
+
+    companion object {
+        private const val REQ_PICK_ICON = 4201
+    }
     private var tvChartTitle: TextView? = null
     /** 图标页里「隐藏系统应用」「常用靠右」两行，切换后要就地改值文字 */
     private var hideSystemRow: View? = null
@@ -175,6 +185,12 @@ class MainActivity : AppCompatActivity() {
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 8).coerceIn(4, 10)
         widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
+        val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
+        val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..3 }
+        if (parsed.size == 4) cardOrder = parsed.toIntArray()
+        for (i in widgetSlots.indices) {
+            widgetSlots[i] = prefs.getString("widget_slot_$i", null)
+        }
         val savedApps = prefs.getString("selected_apps", "") ?: ""
         if (savedApps.isNotEmpty()) {
             selectedApps.addAll(savedApps.split(","))
@@ -734,6 +750,25 @@ class MainActivity : AppCompatActivity() {
         restoreScrollY = if (::rootScroll.isInitialized) rootScroll.scrollY else 0
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_ICON && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            val pkg = pendingIconPkg ?: return
+            val ok = AppIcons.saveFromFile(this, pkg, uri)
+            pendingIconPkg = null
+            if (ok) {
+                NotifyCore.invalidateIconCache()
+                NotifyCore.refreshNow(this)
+                WidgetUpdater.refreshAll(this)
+                buildDesktopPage()
+                Toast.makeText(this, "图标已换成你选的图", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "这张图读不出来，换一张试试", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     override fun onBackPressed() {
         // 注意：2.0 之后页面装在各自的 ScrollView 里，页面自身的 visibility 恒为 VISIBLE，
         // 只能用 currentPageView 判断，否则永远命中第一个分支，返回键就再也退不出去了
@@ -863,6 +898,37 @@ class MainActivity : AppCompatActivity() {
     private var settingsGroupBox: LinearLayout? = null
 
     /**
+     * 给统计页的卡片挂上「长按调整顺序」。
+     *
+     * 没做真拖拽：这个页面本身支持左右滑动切页，再加拖拽手势很容易误触，
+     * 长按弹菜单反而更稳。
+     */
+    private fun enableCardReorder(card: View, cardId: Int) {
+        card.setOnLongClickListener {
+            val names = arrayOf("通知栏预览", "使用占比", "打开次数", "按应用排名")
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("调整「${names[cardId]}」的位置")
+                .setItems(arrayOf("移到最前", "上移一位", "下移一位", "移到最末")) { _, which ->
+                    val idx = cardOrder.indexOf(cardId)
+                    if (idx < 0) return@setItems
+                    val list = cardOrder.toMutableList()
+                    when (which) {
+                        0 -> { list.removeAt(idx); list.add(0, cardId) }
+                        1 -> if (idx > 0) { list.removeAt(idx); list.add(idx - 1, cardId) }
+                        2 -> if (idx < list.size - 1) { list.removeAt(idx); list.add(idx + 1, cardId) }
+                        else -> { list.removeAt(idx); list.add(cardId) }
+                    }
+                    cardOrder = list.toIntArray()
+                    saveData()
+                    buildHomeDashboard()
+                    showPage(homePage)
+                }
+                .show()
+            true
+        }
+    }
+
+    /**
      * 桌面文件夹页。
      *
      * 为什么要有这页：ColorOS 对我们这种第三方插件不给缩放把手，
@@ -963,7 +1029,8 @@ class MainActivity : AppCompatActivity() {
         val ordered = NotifyCore.orderedForDisplay(this)
         val slotBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (i in 0 until capacity) {
-            val pkg = ordered.getOrNull(i)
+            // 映射优先；没单独指定过的位置，按当前排序结果兜底
+            val pkg = widgetSlots.getOrNull(i) ?: ordered.getOrNull(i)
             slotBox.addView(desktopSlotRow(i, pkg))
         }
         desktopPage.addView(slotBox)
@@ -990,7 +1057,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (pkg != null) {
             try {
-                icon.setImageDrawable(packageManager.getApplicationIcon(pkg))
+                icon.setImageDrawable(AppIcons.drawable(this@MainActivity, pkg) ?: packageManager.getApplicationIcon(pkg))
             } catch (e: Exception) {
                 // 应用被卸载，留空
             }
@@ -1022,12 +1089,108 @@ class MainActivity : AppCompatActivity() {
             .setTitle("第 ${index + 1} 格")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> Toast.makeText(this, "换应用：待接入", Toast.LENGTH_SHORT).show()
-                    1 -> Toast.makeText(this, "换图标：待接入", Toast.LENGTH_SHORT).show()
-                    else -> Toast.makeText(this, "清空：待接入", Toast.LENGTH_SHORT).show()
+                    0 -> showPickAppDialog(index)
+                    1 -> showIconSourceDialog(currentPkg)
+                    else -> {
+                        widgetSlots[index] = null
+                        saveData()
+                        WidgetUpdater.refreshAll(this)
+                        buildDesktopPage()
+                    }
                 }
             }
             .show()
+    }
+
+    /** 从已选应用里挑一个放进这个槽位 */
+    private fun showPickAppDialog(index: Int) {
+        val apps = selectedApps
+        if (apps.isEmpty()) {
+            Toast.makeText(this, "还没有已选的应用，先去图标页勾选", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // 开了分身的应用，额外列一条「（分身）」，存成 pkg@999
+        val ids = ArrayList<String>(apps.size * 2)
+        val labels = ArrayList<String>(apps.size * 2)
+        for (pkg in apps) {
+            ids.add(pkg)
+            labels.add(appLabelOf(pkg))
+            if (AppCloner.hasClone(this, pkg)) {
+                ids.add(AppCloner.cloneId(pkg))
+                labels.add(appLabelOf(pkg) + "（分身）")
+            }
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("放到第 ${index + 1} 格")
+            .setItems(labels.toTypedArray()) { _, which ->
+                widgetSlots[index] = ids[which]
+                saveData()
+                WidgetUpdater.refreshAll(this)
+                buildDesktopPage()
+            }
+            .show()
+    }
+
+    /** 换图标的三个来源 */
+    private fun showIconSourceDialog(pkg: String?) {
+        if (pkg == null) {
+            Toast.makeText(this, "这一格还是空的，先选个应用", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val items = arrayOf("借用其他 App 的图标", "从相册选一张", "恢复系统图标")
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("换图标：${appLabelOf(pkg)}")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showBorrowIconDialog(pkg)
+                    1 -> pickIconFromGallery(pkg)
+                    else -> {
+                        AppIcons.clear(this, pkg)
+                        NotifyCore.invalidateIconCache()
+                        NotifyCore.refreshNow(this)
+                        WidgetUpdater.refreshAll(this)
+                        buildDesktopPage()
+                        Toast.makeText(this, "已恢复系统图标", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .show()
+    }
+
+    /** 借用：列出所有已装应用，挑一个图标给目标应用套上 */
+    private fun showBorrowIconDialog(targetPkg: String) {
+        val pm = packageManager
+        val all = pm.getInstalledApplications(0)
+            .filter { it.packageName != targetPkg && pm.getLaunchIntentForPackage(it.packageName) != null }
+            .map { it.packageName to pm.getApplicationLabel(it).toString() }
+            .sortedBy { it.second }
+        if (all.isEmpty()) {
+            Toast.makeText(this, "没有可借用的应用", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = all.map { it.second }.toTypedArray()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("借哪个应用的图标")
+            .setItems(labels) { _, which ->
+                AppIcons.saveBorrowed(this, targetPkg, all[which].first)
+                NotifyCore.invalidateIconCache()
+                NotifyCore.refreshNow(this)
+                WidgetUpdater.refreshAll(this)
+                buildDesktopPage()
+                Toast.makeText(this, "图标已替换", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    /** 相册选图：选完裁成方形存本地 */
+    private fun pickIconFromGallery(targetPkg: String) {
+        pendingIconPkg = targetPkg
+        val intent = Intent(Intent.ACTION_PICK).apply {
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivityForResult(intent, REQ_PICK_ICON) }
+            .onFailure { Toast.makeText(this, "没有可用的相册", Toast.LENGTH_SHORT).show() }
     }
 
     private fun buildSettingsPage() {
@@ -1615,7 +1778,7 @@ class MainActivity : AppCompatActivity() {
         }
         head.addView(ImageView(this).apply {
             try {
-                setImageDrawable(packageManager.getApplicationIcon(packageName))
+                setImageDrawable(AppIcons.drawable(this@MainActivity, packageName) ?: packageManager.getApplicationIcon(packageName))
             } catch (e: Exception) {
                 // 图标读不到就不显示，不影响其它内容
             }
@@ -1891,7 +2054,7 @@ class MainActivity : AppCompatActivity() {
                 val pkg = apps.getOrNull(idx)
                 if (pkg != null) {
                     try {
-                        cell.setImageDrawable(pm.getApplicationIcon(pkg))
+                        cell.setImageDrawable(AppIcons.drawable(this@MainActivity, pkg) ?: pm.getApplicationIcon(pkg))
                     } catch (e: Exception) {
                         cell.visibility = View.INVISIBLE
                     }
@@ -2307,11 +2470,7 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(36f))
                 .apply { topMargin = dpToPx(10f) }
         )
-        homePage.addView(
-            chartCard,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = dpToPx(12f) }
-        )
+        enableCardReorder(chartCard, 2)
 
         val rankCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2359,12 +2518,7 @@ class MainActivity : AppCompatActivity() {
                 .apply { bottomMargin = dpToPx(6f) }
         )
         // 饼图卡插到第 1 位（第 0 位是折叠的预览）：预览 → 占比 → 趋势 → 排名
-        homePage.addView(
-            rankCard,
-            1,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = dpToPx(12f) }
-        )
+        enableCardReorder(rankCard, 1)
 
         // 排名卡：柱状 + 明细，跟饼图分成两张
         barBox = LinearLayout(this).apply {
@@ -2383,11 +2537,18 @@ class MainActivity : AppCompatActivity() {
             defaultCollapsed = false,
             content = barCardInner
         )
-        homePage.addView(
-            barCard,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = dpToPx(12f) }
-        )
+        enableCardReorder(barCard, 3)
+
+        // 按用户定的顺序把四张卡排进去
+        val cardRefs = arrayOf(previewCard, rankCard, chartCard, barCard)
+        for (id in cardOrder) {
+            val card = cardRefs.getOrNull(id) ?: continue
+            homePage.addView(
+                card,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dpToPx(12f) }
+            )
+        }
 
         // 预览放最上，但默认折叠：既不占第一屏，又能第一时间看到
         previewContainer = LinearLayout(this).apply {
@@ -2417,12 +2578,7 @@ class MainActivity : AppCompatActivity() {
             true
         }
         // 插到最顶层：预览是「我配了什么」，进页第一眼就该看到
-        homePage.addView(
-            previewCard,
-            0,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = dpToPx(12f) }
-        )
+        enableCardReorder(previewCard, 0)
 
         // 状态卡最后处理：顶部放进第 0 位；底部回到悬浮层（用户更喜欢钉在导航上方那种）
         val statusParams = LinearLayout.LayoutParams(
@@ -2686,7 +2842,7 @@ class MainActivity : AppCompatActivity() {
             }
             // 应用图标：一眼认出是哪个 App，比纯文字快得多
             val appIcon = try {
-                pm.getApplicationIcon(item.first)
+                AppIcons.drawable(this@MainActivity, item.first) ?: pm.getApplicationIcon(item.first)
             } catch (e: Exception) {
                 null
             }
@@ -3433,6 +3589,13 @@ class MainActivity : AppCompatActivity() {
             .putInt("widget_bg_alpha", widgetAlpha)
             .putInt("widget_cols", widgetCols)
             .putInt("widget_rows", widgetRows)
+            .putString("card_order", cardOrder.joinToString(","))
+            .also { ed ->
+                for (i in widgetSlots.indices) {
+                    val v = widgetSlots[i]
+                    if (v == null) ed.remove("widget_slot_$i") else ed.putString("widget_slot_$i", v)
+                }
+            }
             .apply()
         // 【P1】保存后自动刷新通知（带 400ms 去抖，SeekBar 拖动不会刷爆）
         NotifyCore.scheduleRefresh(this)
@@ -3651,6 +3814,12 @@ class MainActivity : AppCompatActivity() {
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 8).coerceIn(4, 10)
         widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
+        val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
+        val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..3 }
+        if (parsed.size == 4) cardOrder = parsed.toIntArray()
+        for (i in widgetSlots.indices) {
+            widgetSlots[i] = prefs.getString("widget_slot_$i", null)
+        }
         fun splitPref(key: String) = (prefs.getString(key, "") ?: "")
             .split(",").filter { it.isNotEmpty() }
         selectedApps.clear(); selectedApps.addAll(splitPref("selected_apps"))

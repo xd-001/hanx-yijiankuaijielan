@@ -64,9 +64,8 @@ class WidgetClickReceiver : BroadcastReceiver() {
     }
 
     private fun launchApp(context: Context, pkg: String) {
-        val launch = context.packageManager.getLaunchIntentForPackage(pkg) ?: return
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launch)
+        // pkg 可能是「包名@999」形式的分身，统一交给 AppCloner
+        runCatching { AppCloner.launch(context, pkg) }
     }
 
     /** 给某个格子生成点击用的 PendingIntent（带包名和槽位信息） */

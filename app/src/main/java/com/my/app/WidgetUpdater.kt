@@ -129,7 +129,8 @@ object WidgetUpdater {
             .split(",").filter { it.isNotEmpty() }
 
     private fun iconBitmap(context: Context, pkg: String): Bitmap? = try {
-        val drawable = context.packageManager.getApplicationIcon(pkg)
+        // 自定义图标优先（借用 / 相册）
+        val drawable = AppIcons.drawable(context, pkg) ?: context.packageManager.getApplicationIcon(pkg)
         val size = 64
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)

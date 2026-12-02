@@ -107,8 +107,12 @@ object NotifyCore {
     /** 取图标：命中缓存直接返回，未命中解码一次后缓存。异常由调用方 try-catch 兜底。 */
     private fun appIconBitmap(context: Context, pkg: String): Bitmap {
         iconCache[pkg]?.let { return it }
-        val pm = context.packageManager
-        val bitmap = drawableToBitmap(pm.getApplicationInfo(pkg, 0).loadIcon(pm))
+        // 有自定义图标（借用/相册）就先用它
+        val custom = AppIcons.bitmap(context, pkg)
+        val bitmap = custom ?: run {
+            val pm = context.packageManager
+            drawableToBitmap(pm.getApplicationInfo(pkg, 0).loadIcon(pm))
+        }
         iconCache.put(pkg, bitmap)
         return bitmap
     }
@@ -456,6 +460,11 @@ object NotifyCore {
     }
 
     /** 强制重建通知（配置变更后调用） */
+    /** 换过图标后清掉位图缓存，下次重建才会用新图 */
+    fun invalidateIconCache() {
+        iconCache.evictAll()
+    }
+
     fun refreshNotification(context: Context) {
         if (isStoppedByUser(context)) return
         if (!isNotificationAlive(context)) {
