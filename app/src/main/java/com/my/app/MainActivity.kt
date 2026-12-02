@@ -982,7 +982,8 @@ class MainActivity : AppCompatActivity() {
                     if (!fromUser) return
                     widgetAlpha = progress
                     alphaLabel.text = "底板透明度 $progress%"
-                    desktopPreview.let { applyWidgetPreviewBg(it) }
+                    // 预览对象在后面才创建，这里用字段（可能还是 null，忽略即可）
+                    widgetPreview?.let { applyWidgetPreviewBg(it) }
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {
