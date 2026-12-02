@@ -63,13 +63,14 @@ class MainActivity : AppCompatActivity() {
     private var donutLegend: LinearLayout? = null
     /** 占比图的呈现方式：0 环形、1 柱形 */
     private var chartMode = 0
+    /** 频率排序反向：最常用的排到最右边（右手拇指好够） */
+    private var freqReverse = false
     private var barBox: LinearLayout? = null
     private var barCard: LinearLayout? = null
     /** 柱状默认显示条数，点「展开全部」后放开 */
     private var barsLimit = 8
     /** 饼图卡（原来的 rankCard 现在只装占比） */
     private var pieCard: LinearLayout? = null
-    private var chartToggle: TextView? = null
     private lateinit var tvRankTitle: TextView
     private lateinit var navMonitor: TextView
     private lateinit var navApps: TextView
@@ -149,6 +150,7 @@ class MainActivity : AppCompatActivity() {
         
         columnsPerRow = prefs.getInt("columns", 6)
         chartMode = prefs.getInt("chart_mode", 0)
+        freqReverse = prefs.getBoolean("freq_reverse", false)
         val savedApps = prefs.getString("selected_apps", "") ?: ""
         if (savedApps.isNotEmpty()) {
             selectedApps.addAll(savedApps.split(","))
@@ -280,6 +282,7 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) }
         appsPage.addView(appsOption("排序方式", sortModeLabel()) { showSortModeDialog() }, optParams)
+        appsPage.addView(appsOption("常用靠右", if (freqReverse) "开" else "关") { toggleFreqReverse() }, optParams)
         appsPage.addView(appsOption("点击震动", vibrateLabel()) { showVibrateDialog() }, optParams)
         appsPage.addView(appsOption("隐藏系统应用", if (hideSystemApps) "开" else "关") { toggleHideSystem() }, optParams)
         appsPage.addView(appsOption("已添加的位置", arrayOf("保持现状", "置顶", "置底")[addedPosition]) { showAddedPositionDialog() }, optParams)
@@ -1169,6 +1172,18 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** 常用靠右开关：反向后高频应用贴右边 */
+    private fun toggleFreqReverse() {
+        freqReverse = !freqReverse
+        saveData()
+        refreshUI()
+        Toast.makeText(
+            this,
+            if (freqReverse) "最常用的已排到右边" else "最常用的回到左边",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
     private fun showSortModeDialog() {
         val opts = arrayOf(
             "全部自己排（手动队列顺序）",
@@ -1397,13 +1412,7 @@ class MainActivity : AppCompatActivity() {
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 setTextColor(palette.textPrimary)
             })
-            titleRow.addView(TextView(this).apply {
-                text = entry.date
-                textSize = 10f
-                setTextColor(palette.textTertiary)
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = dpToPx(8f)
-            })
+            // 不显示发布日 —— 更新频繁时一排日期看着太扎眼
             block.addView(titleRow)
 
             for (item in entry.items) {
@@ -2414,56 +2423,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun rankRow(pkg: String, count: Int, max: Int): LinearLayout {
-        val pm = packageManager
-        val label = try {
-            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-        } catch (e: Exception) { pkg }
-        val icon = try { pm.getApplicationIcon(pkg) } catch (e: Exception) { null }
-
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dpToPx(9f), 0, dpToPx(9f))
-            setOnClickListener { showAppUsageDialog(pkg, label) }
-        }
-        row.addView(ImageView(this).apply {
-            setImageDrawable(icon)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }, LinearLayout.LayoutParams(dpToPx(20f), dpToPx(20f)))
-
-        row.addView(TextView(this).apply {
-            text = label
-            textSize = 12f
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setTextColor(palette.textPrimary)
-            setPadding(dpToPx(8f), 0, dpToPx(6f), 0)
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-
-        val ratio = (count.toFloat() / max).coerceIn(0.06f, 1f)
-        val barWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = roundedBg(palette.cardSoft, 2f)
-        }
-        barWrap.addView(View(this).apply { setBackgroundColor(palette.accent) },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, ratio))
-        barWrap.addView(View(this),
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f - ratio))
-        row.addView(barWrap, LinearLayout.LayoutParams(dpToPx(54f), dpToPx(4f)))
-
-        row.addView(TextView(this).apply {
-            text = count.toString()
-            textSize = 12f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            gravity = Gravity.END
-            setTextColor(palette.textPrimary)
-        }, LinearLayout.LayoutParams(dpToPx(40f), LinearLayout.LayoutParams.WRAP_CONTENT))
-
-        return row
-    }
-
-    /** 单个 App 的打开次数详情：今日/7天/30天/累计 + 最近 14 天曲线 */
     private fun showAppUsageDialog(pkg: String, label: String) {
         val base = NotifyCore.dayStart(System.currentTimeMillis())
         val today = NotifyCore.countSince(this, base, pkg)
@@ -2826,8 +2785,10 @@ class MainActivity : AppCompatActivity() {
     private fun fillPreview(container: LinearLayout) {
         val pm = packageManager
         container.removeAllViews()
-        // 与通知栏保持同一套规则：最多 30 个，按数量决定 1~3 行，行内均匀铺满
-        val previewApps = selectedApps.take(30)
+        // 与通知栏共用同一份排序结果（C 方案）：自动排序时按频率，
+        // 手动排序时按你拖的顺序，两边永远长得一样
+        val ordered = NotifyCore.orderedForDisplay(this)
+        val previewApps = ordered.take(30)
         if (previewApps.isEmpty()) return
 
         val rows = when {
@@ -3087,6 +3048,7 @@ class MainActivity : AppCompatActivity() {
             .putString("selected_apps", selectedApps.joinToString(","))
             .putString("hidden_apps", hiddenApps.joinToString(","))
             .putInt("chart_mode", chartMode)
+            .putBoolean("freq_reverse", freqReverse)
             .apply()
         // 【P1】保存后自动刷新通知（带 400ms 去抖，SeekBar 拖动不会刷爆）
         NotifyCore.scheduleRefresh(this)
@@ -3300,6 +3262,7 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         columnsPerRow = prefs.getInt("columns", 6)
         chartMode = prefs.getInt("chart_mode", 0)
+        freqReverse = prefs.getBoolean("freq_reverse", false)
         fun splitPref(key: String) = (prefs.getString(key, "") ?: "")
             .split(",").filter { it.isNotEmpty() }
         selectedApps.clear(); selectedApps.addAll(splitPref("selected_apps"))

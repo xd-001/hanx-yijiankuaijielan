@@ -229,17 +229,22 @@ object NotifyCore {
         val pkgs = if (savedApps.isNotEmpty()) savedApps.split(",") else emptyList()
         if (pkgs.isEmpty()) return pkgs
 
+        // 常用靠右：右手拇指够左边费劲，让高频应用贴着右边
+        val reverseFreq = prefs.getBoolean("freq_reverse", false)
+
         return when (getSortMode(context)) {
             SORT_FREQ_ALL -> {
                 val counts = getOpenCounts(context)
-                pkgs.sortedByDescending { counts[it] ?: 0 }
+                val sorted = pkgs.sortedByDescending { counts[it] ?: 0 }
+                if (reverseFreq) sorted.reversed() else sorted
             }
             SORT_HYBRID -> {
                 val head = pkgs.take(ROW_FIRST_COUNT)              // 第一行定死
                 val tail = pkgs.drop(ROW_FIRST_COUNT)              // 其余按频率
                 if (tail.isEmpty()) head else {
                     val counts = getOpenCounts(context)
-                    head + tail.sortedByDescending { counts[it] ?: 0 }
+                    val sortedTail = tail.sortedByDescending { counts[it] ?: 0 }
+                    head + if (reverseFreq) sortedTail.reversed() else sortedTail
                 }
             }
             SORT_PINNED -> {
@@ -738,6 +743,12 @@ object NotifyCore {
     }
 
     /** 按应用汇总次数，降序。sinceMs <= 0 表示全部时间 */
+    /** 预览与通知栏共用同一份排序结果，避免两边长得不一样 */
+    fun orderedForDisplay(context: Context): List<String> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return orderedPackages(context, prefs)
+    }
+
     fun countsByPackageSince(context: Context, sinceMs: Long): List<Pair<String, Int>> {
         val from = if (sinceMs <= 0L) "" else dayKey(sinceMs)
         val acc = mutableMapOf<String, Int>()
