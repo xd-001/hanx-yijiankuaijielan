@@ -32,6 +32,8 @@ class DonutChartView(context: Context) : View(context) {
     private var arcs: List<Pair<Float, Float>> = emptyList()
     /** 点中某个扇区时回调，参数是它在 slices 里的下标 */
     var onSliceClick: ((Int) -> Unit)? = null
+    /** 点中间那块（数字）时回调，用来「回到全部」 */
+    var onCenterClick: (() -> Unit)? = null
     private var lastRadius = 0f
     private var lastStroke = 0f
     private var centerValue = ""
@@ -73,7 +75,12 @@ class DonutChartView(context: Context) : View(context) {
         // 只在环带上响应，点中心数字不算
         val inner = lastRadius - lastStroke / 2f - dp(6f)
         val outer = lastRadius + lastStroke / 2f + dp(6f)
-        if (dist < inner || dist > outer) return true
+        // 中心区域：点数字 = 回到全部
+        if (dist < inner) {
+            onCenterClick?.invoke()
+            return true
+        }
+        if (dist > outer) return true
 
         var deg = Math.toDegrees(kotlin.math.atan2(dy, dx).toDouble()).toFloat() + 90f
         if (deg < 0) deg += 360f

@@ -2338,6 +2338,7 @@ class MainActivity : AppCompatActivity() {
         donutView = DonutChartView(this).apply {
             setColors(palette.track, palette.textPrimary, palette.textTertiary)
         }
+        donutView?.onCenterClick = { selectAppForChart(null) }
         donutView?.onSliceClick = { index ->
             val pkg = donutPkgs.getOrNull(index)
             if (pkg != null) {
