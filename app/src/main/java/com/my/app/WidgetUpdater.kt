@@ -84,17 +84,11 @@ object WidgetUpdater {
             rv.setImageViewBitmap(id, bmp)
             rv.setViewVisibility(id, View.VISIBLE)
 
-            val launch = pm.getLaunchIntentForPackage(pkg)
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                val pi = PendingIntent.getActivity(
-                    context,
-                    pkg.hashCode(),
-                    launch,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                rv.setOnClickPendingIntent(id, pi)
-            }
+            // 点击先发给 receiver：它负责闪一下高亮，再启动 App
+            val pi = WidgetClickReceiver().clickIntent(
+                context, pkg, slotIndex, appWidgetId, wide
+            )
+            rv.setOnClickPendingIntent(id, pi)
         }
 
         // 底板：按用户设置选白/黑 + 透明度档（RemoteViews 不能动态改 shape，只能预置档位切换）
