@@ -21,8 +21,11 @@ import android.widget.RemoteViews
  */
 object WidgetUpdater {
 
-    private const val WIDE_SLOTS = 16   // 8 列 × 2 行
-    private const val TALL_SLOTS = 8    // 2 列 × 4 行
+    private const val SLOT_POOL = 30        // 3 行 × 10 格
+    private const val MAX_COLS = 10
+    private const val MAX_ROWS = 3
+    /** 单个格子一格的理想尺寸（dp），用来把插件实际宽高换算成行列数 */
+    private const val CELL_DP = 46
 
     /** 主应用里改了列表 / 颜色后调用，刷新所有已放置的插件 */
     fun refreshAll(context: Context) {
@@ -33,32 +36,48 @@ object WidgetUpdater {
         )
         for ((cls, wide) in pairs) {
             val ids = mgr.getAppWidgetIds(ComponentName(context, cls))
-            if (ids.isEmpty()) continue
-            val rv = runCatching { build(context, wide) }.getOrNull() ?: continue
             for (id in ids) {
+                // 每个实例尺寸可能不同，必须按 id 分别构建
+                val rv = runCatching { build(context, id, wide) }.getOrNull() ?: continue
                 runCatching { mgr.updateAppWidget(id, rv) }
             }
         }
     }
 
-    fun build(context: Context, wide: Boolean): RemoteViews {
+    fun build(context: Context, appWidgetId: Int, wide: Boolean): RemoteViews {
         val layoutRes = if (wide) R.layout.widget_quick_wide else R.layout.widget_quick_tall
         val rv = RemoteViews(context.packageName, layoutRes)
-        val slots = if (wide) WIDE_SLOTS else TALL_SLOTS
-        val prefix = if (wide) "wc" else "wt"
+        val slots = SLOT_POOL
+        val prefix = "wc"
+
+        // 按这个实例的实际尺寸换算能放几列几行
+        val (cols, rows) = measureGrid(context, appWidgetId)
+        val capacity = cols * rows
         val res = context.resources
         val pkgName = context.packageName
         val pm = context.packageManager
 
-        val apps = selectedApps(context).take(slots)
+        val apps = selectedApps(context).take(capacity)
 
+        // 行容器：超出 rows 的行整行藏掉
+        for (r in 0 until MAX_ROWS) {
+            val rowId = res.getIdentifier("${prefix}_row$r", "id", pkgName)
+            if (rowId != 0) rv.setViewVisibility(rowId, if (r < rows) View.VISIBLE else View.GONE)
+        }
+
+        // 先把 30 个格子全部藏掉，再按行列放可见的
         for (i in 0 until slots) {
             val id = res.getIdentifier("$prefix$i", "id", pkgName)
             if (id != 0) rv.setViewVisibility(id, View.GONE)
         }
 
         for (i in apps.indices) {
-            val id = res.getIdentifier("$prefix$i", "id", pkgName)
+            val row = i / cols
+            val col = i % cols
+            if (row >= rows) break
+            // 槽位池是 10 列布局，按「每行实际列数」映射到对应格
+            val slotIndex = row * MAX_COLS + col
+            val id = res.getIdentifier("$prefix$slotIndex", "id", pkgName)
             if (id == 0) continue
             val pkg = apps[i]
             val bmp = iconBitmap(context, pkg) ?: continue
@@ -95,6 +114,22 @@ object WidgetUpdater {
         if (bgId != 0) rv.setInt(R.id.widget_root, "setBackgroundResource", bgId)
 
         return rv
+    }
+
+    /**
+     * 把插件的实际宽高换算成「能放几列几行」。
+     * 系统给的是 dp，除以单格理想尺寸即可；故意留一点余量，避免拉出半格。
+     */
+    private fun measureGrid(context: Context, appWidgetId: Int): Pair<Int, Int> {
+        val mgr = AppWidgetManager.getInstance(context)
+        val opts = runCatching { mgr.getAppWidgetOptions(appWidgetId) }.getOrNull()
+        val minW = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) ?: 250
+        val minH = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110) ?: 110
+        val usableW = (minW - 12).coerceAtLeast(CELL_DP.toInt())
+        val usableH = (minH - 12).coerceAtLeast(CELL_DP.toInt())
+        val cols = (usableW / CELL_DP).toInt().coerceIn(3, MAX_COLS)
+        val rows = (usableH / CELL_DP).toInt().coerceIn(1, MAX_ROWS)
+        return cols to rows
     }
 
     private fun selectedApps(context: Context): List<String> =
