@@ -2396,7 +2396,7 @@ class MainActivity : AppCompatActivity() {
             }
             "打开次数 · $name"
         }
-        updateChart()
+        updateDashboard()
         Toast.makeText(
             this,
             if (pkg == null) "已回到全部应用" else "点柱状或扇区可切换，再点中间数字回全部",
