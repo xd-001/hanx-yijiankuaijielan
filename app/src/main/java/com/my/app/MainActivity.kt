@@ -89,6 +89,8 @@ class MainActivity : AppCompatActivity() {
     /** 相册选图时记住要改哪个应用的图标 */
     private var pendingIconPkg: String? = null
     private var tvChartTitle: TextView? = null
+    /** 拖动中的槽位下标（桌面页预览用） */
+    private var dragFromIndex = -1
     /** 图标页里「隐藏系统应用」「常用靠右」两行，切换后要就地改值文字 */
     private var hideSystemRow: View? = null
     private var freqReverseRow: View? = null
@@ -936,8 +938,66 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dpToPx(14f))
         })
 
-        // 布局预览
-        desktopPage.addView(buildWidgetPreview())
+        // 外观：背景色 + 透明度（从设置页搬过来的）
+        desktopPage.addView(TextView(this).apply {
+            text = "外观"
+            textSize = 12f
+            setTextColor(palette.textSecondary)
+            setPadding(0, dpToPx(4f), 0, dpToPx(6f))
+        })
+        val bgRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(14f), dpToPx(12f), dpToPx(14f), dpToPx(12f))
+            background = roundedBg(palette.card, 12f)
+            setOnClickListener { showWidgetBgDialog() }
+        }
+        bgRow.addView(TextView(this).apply {
+            text = "底板颜色"
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        bgRow.addView(TextView(this).apply {
+            text = if (widgetBgDark) "黑" else "白"
+            textSize = 12f
+            setTextColor(palette.textSecondary)
+        })
+        desktopPage.addView(bgRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(8f) })
+
+        val alphaLabel = TextView(this).apply {
+            text = "底板透明度 $widgetAlpha%"
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+            setPadding(dpToPx(14f), dpToPx(10f), 0, dpToPx(2f))
+        }
+        desktopPage.addView(alphaLabel)
+        desktopPage.addView(SeekBar(this).apply {
+            max = 95
+            progress = widgetAlpha
+            setPadding(dpToPx(6f), 0, dpToPx(6f), 0)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    widgetAlpha = progress
+                    alphaLabel.text = "底板透明度 $progress%"
+                    desktopPreview.let { applyWidgetPreviewBg(it) }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    saveData()
+                    WidgetUpdater.refreshAll(this@MainActivity)
+                }
+            })
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(8f) })
+
+        // 布局预览（挂到字段上，调透明度时能实时刷）
+        val desktopPreview = buildWidgetPreview()
+        widgetPreview = desktopPreview
+        desktopPage.addView(desktopPreview)
 
         // 每行几个
         val colBox = LinearLayout(this).apply {
@@ -1015,7 +1075,13 @@ class MainActivity : AppCompatActivity() {
         for (i in 0 until capacity) {
             // 映射优先；没单独指定过的位置，按当前排序结果兜底
             val pkg = widgetSlots.getOrNull(i) ?: ordered.getOrNull(i)
-            slotBox.addView(desktopSlotRow(i, pkg))
+            slotBox.addView(
+                desktopSlotRow(i, pkg),
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dpToPx(6f) }
+            )
         }
         desktopPage.addView(slotBox)
     }
@@ -1199,58 +1265,6 @@ class MainActivity : AppCompatActivity() {
             STYLE_BUTTON -> "仅按钮"
             else -> "完整卡片"
         }) { showStatusStyleDialog() }
-        settingsRow("插件背景色", if (widgetBgDark) "黑" else "白") { showWidgetBgDialog() }
-
-        // 透明度滑条：设置页没有内置滑条行，这里单独拼一条
-        settingsGroupBox?.let { box ->
-            val alphaBox = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, dpToPx(12f), 0, dpToPx(4f))
-            }
-            val label = TextView(this).apply {
-                text = "插件透明度 $widgetAlpha%"
-                textSize = 13f
-                setTextColor(palette.textPrimary)
-            }
-            val seek = SeekBar(this).apply {
-                max = 95
-                progress = widgetAlpha
-            }
-            seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    widgetAlpha = progress
-                    label.text = "插件透明度 $progress%"
-                    refreshWidgetPreview()
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {
-                    saveData()
-                    WidgetUpdater.refreshAll(this@MainActivity)
-                }
-            })
-            alphaBox.addView(label)
-            alphaBox.addView(seek)
-            box.addView(alphaBox)
-        }
-
-        // 插件外观实时预览：调完不用跑回桌面看
-        settingsGroupBox?.let { box ->
-            val previewWrap = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, dpToPx(6f), 0, dpToPx(12f))
-            }
-            widgetPreview = buildWidgetPreview()
-            previewWrap.addView(widgetPreview)
-            previewWrap.addView(TextView(this).apply {
-                text = "预览（实际效果以桌面为准）"
-                textSize = 10f
-                setTextColor(palette.textTertiary)
-                setPadding(0, dpToPx(6f), 0, 0)
-            })
-            box.addView(previewWrap)
-        }
-
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
         settingsRow("跟随系统夜间", if (AppTheme.isFollowingNight(this)) "开" else "关") { toggleFollowNight() }
         if (AppTheme.isFollowingNight(this)) {
@@ -1262,7 +1276,6 @@ class MainActivity : AppCompatActivity() {
 
         settingsGroup("运行")
         settingsRow("掉线自检", watchdogLabel()) { showWatchdogDialog() }
-        settingsRow("编辑应用与排序", "${selectedApps.size} 个应用") { showPage(appsPage) }
 
         settingsGroup("启动页")
         settingsRow("打开时进入", if (startPage == 1) "图标" else "统计") { showStartPageDialog() }
@@ -2062,6 +2075,21 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     cell.visibility = View.INVISIBLE
                 }
+                // 长按拖动 = 和另一格交换（只改插件槽位，不动通知栏顺序）
+                cell.tag = idx
+                cell.setOnLongClickListener {
+                    dragFromIndex = idx
+                    android.view.View.DragShadowBuilder(it).let { shadow ->
+                        it.startDragAndDrop(null, shadow, null, 0)
+                    }
+                    true
+                }
+                cell.setOnDragListener { _, event ->
+                    if (event.action == android.view.DragEvent.ACTION_DROP) {
+                        swapWidgetSlots(dragFromIndex, idx)
+                        true
+                    } else false
+                }
                 rowBox.addView(
                     cell,
                     LinearLayout.LayoutParams(0, dpToPx(34f), 1f)
@@ -2074,6 +2102,26 @@ class MainActivity : AppCompatActivity() {
             )
         }
         return box
+    }
+
+    /** 交换两个插件槽位（只影响桌面插件，不动通知栏的 selected_apps） */
+    private fun swapWidgetSlots(from: Int, to: Int) {
+        if (from < 0 || to < 0 || from == to) return
+        if (from >= widgetSlots.size || to >= widgetSlots.size) return
+        // 没单独指定过的位置，先按当前显示顺序固化下来，再交换
+        val ordered = NotifyCore.orderedForDisplay(this)
+        val capacity = widgetCols * widgetRows
+        for (i in 0 until capacity) {
+            if (widgetSlots[i] == null) {
+                widgetSlots[i] = ordered.getOrNull(i)
+            }
+        }
+        val tmp = widgetSlots[from]
+        widgetSlots[from] = widgetSlots[to]
+        widgetSlots[to] = tmp
+        saveData()
+        WidgetUpdater.refreshAll(this)
+        buildDesktopPage()
     }
 
     /** 按当前的底色/透明度给预览套底板 */
@@ -2726,6 +2774,63 @@ class MainActivity : AppCompatActivity() {
         if (::tvRankTitle.isInitialized) tvRankTitle.text = "使用占比 · ${rangeLabel()}"
         chartView.setData(values, axisLabelsFor(chartRange))
         updateRank()
+    }
+
+    /**
+     * 点柱状某一行 → 弹出这个应用的打开记录。
+     * 一屏看全：多少次、什么时候开的、最近几条，再给个「看趋势」的出口。
+     */
+    private fun showAppRecordsDialog(pkg: String) {
+        val records = NotifyCore.getOpenRecords(this)
+            .filter { it.first == pkg }
+            .sortedByDescending { it.second }
+        val total = records.size
+        val name = appLabelOf(pkg)
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(20f), dpToPx(8f), dpToPx(20f), 0)
+        }
+        box.addView(TextView(this).apply {
+            text = "$name · 打开 $total 次"
+            textSize = 14f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(palette.textPrimary)
+            setPadding(0, 0, 0, dpToPx(8f))
+        })
+
+        if (records.isEmpty()) {
+            box.addView(TextView(this).apply {
+                text = "还没有记录"
+                textSize = 12f
+                setTextColor(palette.textTertiary)
+            })
+        } else {
+            val fmt = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+            for (r in records.take(12)) {
+                box.addView(TextView(this).apply {
+                    text = fmt.format(java.util.Date(r.second))
+                    textSize = 12f
+                    setTextColor(palette.textSecondary)
+                    setPadding(0, dpToPx(4f), 0, dpToPx(4f))
+                })
+            }
+            if (total > 12) {
+                box.addView(TextView(this).apply {
+                    text = "…… 还有 ${total - 12} 条"
+                    textSize = 11f
+                    setTextColor(palette.textTertiary)
+                    setPadding(0, dpToPx(4f), 0, 0)
+                })
+            }
+        }
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("打开记录")
+            .setView(box)
+            .setPositiveButton("看趋势") { _, _ -> selectAppForChart(pkg) }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     /**
