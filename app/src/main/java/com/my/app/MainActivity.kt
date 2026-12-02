@@ -61,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var segSeven: TextView
     private lateinit var segMonth: TextView
     private lateinit var segAll: TextView
+    private lateinit var seg24h: TextView
     private lateinit var rankContainer: LinearLayout
     /** 占比环形图与它的图例 */
     private var donutView: DonutChartView? = null
@@ -551,7 +552,8 @@ class MainActivity : AppCompatActivity() {
 
     /** 准备跟手：把相邻页摆到屏幕外并显示出来 */
     private fun beginDrag(dir: Int): Boolean {
-        val pages = listOf(homePage, appsPage, settingsPage)
+        // 桌面页必须在这个列表里，否则左右滑会直接跳过它
+        val pages = listOf(homePage, appsPage, desktopPage, settingsPage)
         val idx = pages.indexOfFirst { it === currentPageView }
         if (idx < 0) return false
         val target = idx + dir
@@ -562,6 +564,7 @@ class MainActivity : AppCompatActivity() {
 
         // 目标页内容先备好，滑入时不会露旧内容
         if (to === settingsPage) buildSettingsPage()
+        if (to === desktopPage) buildDesktopPage()
         if (to === aboutPage) buildAboutPage()
 
         val fromScroll = pageScrolls[from] ?: return false
@@ -883,7 +886,9 @@ class MainActivity : AppCompatActivity() {
      * 长按弹菜单反而更稳。
      */
     private fun enableCardReorder(card: View, cardId: Int) {
-        card.setOnLongClickListener {
+        // 只给第一行（标题）挂长按：整张卡挂会在横向滑动时误触发
+        val head = (card as? android.view.ViewGroup)?.getChildAt(0) ?: card
+        head.setOnLongClickListener {
             val names = arrayOf("通知栏预览", "使用占比", "打开次数", "按应用排名")
             androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("调整「${names[cardId]}」的位置")
@@ -1030,7 +1035,9 @@ class MainActivity : AppCompatActivity() {
             text = "${index + 1}"
             textSize = 11f
             setTextColor(palette.textTertiary)
-        }, LinearLayout.LayoutParams(dpToPx(26f), LinearLayout.LayoutParams.WRAP_CONTENT))
+        }, LinearLayout.LayoutParams(dpToPx(30f), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = dpToPx(6f)
+        })
         val icon = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
@@ -2419,10 +2426,12 @@ class MainActivity : AppCompatActivity() {
             background = roundedBg(palette.track, 18f)
         }
         segToday = segmentItem("今日", 0)
+        seg24h = segmentItem("24 小时", 4)
         segSeven = segmentItem("7 天", 1)
         segMonth = segmentItem("一个月", 2)
         segAll = segmentItem("全部", 3)
         seg.addView(segToday, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        seg.addView(seg24h, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         seg.addView(segSeven, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         seg.addView(segMonth, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         seg.addView(segAll, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
@@ -2668,9 +2677,11 @@ class MainActivity : AppCompatActivity() {
 
     /** 当前时间档对应的起点：0=今日 1=7天 2=30天 3=全部（0 表示不限） */
     private fun rangeStart(): Long {
-        val start = NotifyCore.dayStart(System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val start = NotifyCore.dayStart(now)
         return when (chartRange) {
             0 -> start
+            4 -> now - 24 * 3_600_000L   // 滚动 24 小时，不是自然日
             1 -> start - 6 * 86_400_000L
             2 -> start - 29 * 86_400_000L
             else -> 0L
@@ -2679,6 +2690,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun rangeLabel(): String = when (chartRange) {
         0 -> "今日"
+        4 -> "近 24 小时"
         1 -> "7 天"
         2 -> "30 天"
         else -> "全部"
@@ -2693,6 +2705,7 @@ class MainActivity : AppCompatActivity() {
         val focus = selectedPkg
         when (chartRange) {
             0 -> values = NotifyCore.seriesHourly(this, 12, focus)
+            4 -> values = NotifyCore.seriesHourly(this, 24, focus)   // 滚动 24 小时
             1 -> values = NotifyCore.seriesDaily(this, 7, focus)
             2 -> values = NotifyCore.seriesDaily(this, 30, focus)
             else -> values = NotifyCore.seriesMonthly(this, 12, focus)
@@ -2701,6 +2714,7 @@ class MainActivity : AppCompatActivity() {
         val total = values.sum()
         tvChartNumber.text = total.toString()
         tvChartDelta.text = when (chartRange) {
+            4 -> "滚动 24 小时"
             0 -> {
                 val diff = todayOpenCount() - yesterdayOpenCount()
                 if (diff >= 0) "较昨日 +$diff" else "较昨日 $diff"
@@ -2860,7 +2874,10 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dpToPx(6f), 0, 0, 0)
             })
             row.addView(head)
-            row.setOnClickListener { selectAppForChart(item.first) }
+            row.setOnClickListener {
+                // 再点一次同一个 = 回到全部，省得非得去点环形图中间
+                selectAppForChart(if (selectedPkg == item.first) null else item.first)
+            }
 
             // 横条：外层是轨道，内层按比例铺
             val track = LinearLayout(this).apply {

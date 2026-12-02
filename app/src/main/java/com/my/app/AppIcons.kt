@@ -75,7 +75,7 @@ object AppIcons {
     }
 
     /** 取图标并统一转成 Bitmap（通知栏 RemoteViews 需要位图） */
-    fun bitmap(context: Context, pkg: String, size: Int = 64): Bitmap? {
+    fun bitmap(context: Context, pkg: String, size: Int = 96): Bitmap? {
         val d = drawable(context, pkg) ?: runCatching {
             context.packageManager.getApplicationIcon(pkg)
         }.getOrNull() ?: return null
