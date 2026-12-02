@@ -68,6 +68,8 @@ class MainActivity : AppCompatActivity() {
     /** 桌面插件底板：深色底 / 白底 + 不透明度 0~95 */
     private var widgetBgDark = false
     private var widgetAlpha = 80
+    /** 设置页里的插件外观预览 */
+    private var widgetPreview: LinearLayout? = null
     /** 图标页里「隐藏系统应用」「常用靠右」两行，切换后要就地改值文字 */
     private var hideSystemRow: View? = null
     private var freqReverseRow: View? = null
@@ -880,6 +882,7 @@ class MainActivity : AppCompatActivity() {
                     if (!fromUser) return
                     widgetAlpha = progress
                     label.text = "插件透明度 $progress%"
+                    refreshWidgetPreview()
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {
@@ -890,6 +893,23 @@ class MainActivity : AppCompatActivity() {
             alphaBox.addView(label)
             alphaBox.addView(seek)
             box.addView(alphaBox)
+        }
+
+        // 插件外观实时预览：调完不用跑回桌面看
+        settingsGroupBox?.let { box ->
+            val previewWrap = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dpToPx(6f), 0, dpToPx(12f))
+            }
+            widgetPreview = buildWidgetPreview()
+            previewWrap.addView(widgetPreview)
+            previewWrap.addView(TextView(this).apply {
+                text = "预览（实际效果以桌面为准）"
+                textSize = 10f
+                setTextColor(palette.textTertiary)
+                setPadding(0, dpToPx(6f), 0, 0)
+            })
+            box.addView(previewWrap)
         }
 
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
@@ -1653,6 +1673,74 @@ class MainActivity : AppCompatActivity() {
         } else {
             android.app.AlertDialog.Builder(this, R.style.AppDialogLight)
         }
+
+    /**
+     * 设置页里的插件外观预览：按当前底色 + 透明度画一个迷你版。
+     * 比例按真实插件缩小，图标取前 16 个已选应用。
+     */
+    private fun buildWidgetPreview(): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(5f), dpToPx(5f), dpToPx(5f), dpToPx(5f))
+            clipToOutline = true
+            applyWidgetPreviewBg(this)
+        }
+        val apps = NotifyCore.orderedForDisplay(this).take(16)
+        val pm = packageManager
+        for (row in 0 until 2) {
+            val rowBox = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            for (col in 0 until 8) {
+                val idx = row * 8 + col
+                val cell = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setPadding(dpToPx(2f), dpToPx(2f), dpToPx(2f), dpToPx(2f))
+                }
+                val pkg = apps.getOrNull(idx)
+                if (pkg != null) {
+                    try {
+                        cell.setImageDrawable(pm.getApplicationIcon(pkg))
+                    } catch (e: Exception) {
+                        cell.visibility = View.INVISIBLE
+                    }
+                } else {
+                    cell.visibility = View.INVISIBLE
+                }
+                rowBox.addView(
+                    cell,
+                    LinearLayout.LayoutParams(0, dpToPx(34f), 1f)
+                )
+            }
+            box.addView(
+                rowBox,
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(34f))
+                    .apply { if (row == 0) bottomMargin = dpToPx(2f) }
+            )
+        }
+        return box
+    }
+
+    /** 按当前的底色/透明度给预览套底板 */
+    private fun applyWidgetPreviewBg(target: LinearLayout) {
+        val bucket = when {
+            widgetAlpha < 10 -> 0
+            widgetAlpha < 30 -> 20
+            widgetAlpha < 50 -> 40
+            widgetAlpha < 70 -> 60
+            widgetAlpha < 88 -> 80
+            else -> 95
+        }
+        val name = "widget_bg_" + (if (widgetBgDark) "black_" else "white_") + bucket
+        val id = resources.getIdentifier(name, "drawable", packageName)
+        if (id != 0) target.setBackgroundResource(id)
+    }
+
+    /** 调整底板参数后刷新预览 */
+    private fun refreshWidgetPreview() {
+        widgetPreview?.let { applyWidgetPreviewBg(it) }
+    }
 
     /** 插件底板黑白切换 */
     private fun showWidgetBgDialog() {
