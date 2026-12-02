@@ -65,6 +65,9 @@ class MainActivity : AppCompatActivity() {
     private var chartMode = 0
     /** 频率排序反向：最常用的排到最右边（右手拇指好够） */
     private var freqReverse = false
+    /** 图标页里「隐藏系统应用」「常用靠右」两行，切换后要就地改值文字 */
+    private var hideSystemRow: View? = null
+    private var freqReverseRow: View? = null
     private var barBox: LinearLayout? = null
     private var barCard: LinearLayout? = null
     /** 柱状默认显示条数，点「展开全部」后放开 */
@@ -282,9 +285,11 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) }
         appsPage.addView(appsOption("排序方式", sortModeLabel()) { showSortModeDialog() }, optParams)
-        appsPage.addView(appsOption("常用靠右", if (freqReverse) "开" else "关") { toggleFreqReverse() }, optParams)
+        freqReverseRow = appsOption("常用靠右", if (freqReverse) "开" else "关") { toggleFreqReverse() }
+        appsPage.addView(freqReverseRow, optParams)
         appsPage.addView(appsOption("点击震动", vibrateLabel()) { showVibrateDialog() }, optParams)
-        appsPage.addView(appsOption("隐藏系统应用", if (hideSystemApps) "开" else "关") { toggleHideSystem() }, optParams)
+        hideSystemRow = appsOption("隐藏系统应用", if (hideSystemApps) "开" else "关") { toggleHideSystem() }
+        appsPage.addView(hideSystemRow, optParams)
         appsPage.addView(appsOption("已添加的位置", arrayOf("保持现状", "置顶", "置底")[addedPosition]) { showAddedPositionDialog() }, optParams)
 
         val btnHideApps = Button(this).apply {
@@ -1123,6 +1128,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 应用页里的配置行：和设置页同一套观感，但挂在应用页下 */
+    /** 就地更新选项行右侧的值（不重建整页，避免闪一下） */
+    private fun setOptionValue(row: View?, value: String) {
+        (row?.getChildAt(1) as? TextView)?.text = value
+    }
+
     private fun appsOption(title: String, value: String, onClick: () -> Unit): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1177,6 +1187,7 @@ class MainActivity : AppCompatActivity() {
         freqReverse = !freqReverse
         saveData()
         refreshUI()
+        setOptionValue(freqReverseRow, if (freqReverse) "开" else "关")
         Toast.makeText(
             this,
             if (freqReverse) "最常用的已排到右边" else "最常用的回到左边",
@@ -2657,7 +2668,8 @@ class MainActivity : AppCompatActivity() {
         hideSystemApps = !hideSystemApps
         getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
             .putBoolean("hide_system_apps", hideSystemApps).apply()
-        buildSettingsPage()
+        // 这个开关在图标页，之前误刷了设置页，导致标签一直不动
+        setOptionValue(hideSystemRow, if (hideSystemApps) "开" else "关")
         Toast.makeText(
             this,
             if (hideSystemApps) "多选列表已隐藏系统应用" else "已显示全部应用",
