@@ -87,10 +87,6 @@ class MainActivity : AppCompatActivity() {
     private var cardOrder = intArrayOf(0, 1, 2, 3)
     /** 相册选图时记住要改哪个应用的图标 */
     private var pendingIconPkg: String? = null
-
-    companion object {
-        private const val REQ_PICK_ICON = 4201
-    }
     private var tvChartTitle: TextView? = null
     /** 图标页里「隐藏系统应用」「常用靠右」两行，切换后要就地改值文字 */
     private var hideSystemRow: View? = null
@@ -126,6 +122,8 @@ class MainActivity : AppCompatActivity() {
         // 重建 Activity 时跨实例传递「回到哪一页、滚到哪」
         private var restorePageIndex = -1
         private var restoreScrollY = 0
+        /** 相册选图的请求码 */
+        private const val REQ_PICK_ICON = 4201
     }
 
     private val STATUS_TOP = 0

@@ -43,11 +43,14 @@ object AppCloner {
             val p = Runtime.getRuntime().exec(
                 arrayOf("su", "-c", "pm list packages --user $CLONE_USER")
             )
-            val lines = BufferedReader(InputStreamReader(p.inputStream)).readLineSequence().toList()
+            val lines: List<String> = BufferedReader(InputStreamReader(p.inputStream)).readLines()
             p.waitFor()
-            lines.mapNotNull { line ->
-                line.removePrefix("package:").trim().takeIf { it.isNotEmpty() }
-            }.toSet()
+            val out = HashSet<String>()
+            for (raw in lines) {
+                val name = raw.removePrefix("package:").trim()
+                if (name.isNotEmpty()) out.add(name)
+            }
+            out
         }.getOrDefault(emptySet())
         // 只留下「主应用也装了」的那些，纯系统包没意义
         val installed = runCatching {
