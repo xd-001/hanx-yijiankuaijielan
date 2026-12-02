@@ -42,6 +42,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pageStack: FrameLayout
     /** 页面内容 → 它自己的滚动容器 */
     private val pageScrolls = LinkedHashMap<View, ScrollView>()
+
+    /** 第四页：桌面文件夹（插件布局与槽位配置） */
+    private lateinit var desktopPage: LinearLayout
+    private lateinit var navDesktop: TextView
     private lateinit var homePage: LinearLayout
     private lateinit var appsPage: LinearLayout
     private lateinit var settingsPage: LinearLayout
@@ -74,6 +78,9 @@ class MainActivity : AppCompatActivity() {
     private var donutPkgs: List<String?> = emptyList()
     /** 折线当前聚焦的应用，null = 全部 */
     private var selectedPkg: String? = null
+    /** 桌面插件布局：每行几个、几行（系统不给拖尺寸，只能这里定） */
+    private var widgetCols = 8
+    private var widgetRows = 2
     private var tvChartTitle: TextView? = null
     /** 图标页里「隐藏系统应用」「常用靠右」两行，切换后要就地改值文字 */
     private var hideSystemRow: View? = null
@@ -166,6 +173,8 @@ class MainActivity : AppCompatActivity() {
         freqReverse = prefs.getBoolean("freq_reverse", false)
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
+        widgetCols = prefs.getInt("widget_cols", 8).coerceIn(4, 10)
+        widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
         val savedApps = prefs.getString("selected_apps", "") ?: ""
         if (savedApps.isNotEmpty()) {
             selectedApps.addAll(savedApps.split(","))
@@ -181,6 +190,7 @@ class MainActivity : AppCompatActivity() {
         val pageBottomPad = dpToPx(if (statusPosition == STATUS_BOTTOM) 210f else 110f)
         appsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, pageBottomPad) }
         settingsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, pageBottomPad) }
+        desktopPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, pageBottomPad) }
         aboutPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, 110) }
         guidePage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, 110) }
 
@@ -192,6 +202,7 @@ class MainActivity : AppCompatActivity() {
         }
         pageScrolls[homePage] = attachPage(homePage, visible = true)
         pageScrolls[appsPage] = attachPage(appsPage, visible = false)
+        pageScrolls[desktopPage] = attachPage(desktopPage, visible = false)
         pageScrolls[settingsPage] = attachPage(settingsPage, visible = false)
         pageScrolls[aboutPage] = attachPage(aboutPage, visible = false)
         pageScrolls[guidePage] = attachPage(guidePage, visible = false)
@@ -237,6 +248,7 @@ class MainActivity : AppCompatActivity() {
 
         buildHomeDashboard()
         buildSettingsPage()
+        buildDesktopPage()
 
         appsPage.addView(TextView(this).apply {
             text = "📱 编辑应用与排序"
@@ -398,6 +410,7 @@ class MainActivity : AppCompatActivity() {
         // rootScroll 始终指向当前页那条，外围代码不用改
         pageScrolls[page]?.let { rootScroll = it }
         if (page === settingsPage) buildSettingsPage()   // 每次进入重建，右侧数值保持最新
+        if (page === desktopPage) buildDesktopPage()
         if (page === aboutPage) buildAboutPage()
         if (page === guidePage) buildGuidePage()
         if (::statusFloat.isInitialized) {
@@ -727,6 +740,7 @@ class MainActivity : AppCompatActivity() {
         val cur = currentPageView
         when (cur) {
             aboutPage, guidePage, appsPage -> showPage(settingsPage)
+            desktopPage -> showPage(homePage)
             settingsPage -> showPage(homePage)
             else -> super.onBackPressed()
         }
@@ -827,9 +841,11 @@ class MainActivity : AppCompatActivity() {
         }
         navMonitor = navItem("统计") { animateNavigate(homePage) }
         navApps = navItem("图标") { animateNavigate(appsPage) }
+        navDesktop = navItem("桌面") { animateNavigate(desktopPage) }
         navSettings = navItem("设置") { animateNavigate(settingsPage) }
         nav.addView(navMonitor, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         nav.addView(navApps, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        nav.addView(navDesktop, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         nav.addView(navSettings, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         return nav
     }
@@ -845,6 +861,174 @@ class MainActivity : AppCompatActivity() {
     // ---------- 设置页：分组条目 + 点击弹窗（每次进入重建，数值永远是最新的） ----------
 
     private var settingsGroupBox: LinearLayout? = null
+
+    /**
+     * 桌面文件夹页。
+     *
+     * 为什么要有这页：ColorOS 对我们这种第三方插件不给缩放把手，
+     * 拖不动尺寸。所以改成「应用里定布局，插件照着渲染」，
+     * 不依赖系统 resize。
+     */
+    private fun buildDesktopPage() {
+        desktopPage.removeAllViews()
+
+        desktopPage.addView(TextView(this).apply {
+            text = "桌面文件夹"
+            textSize = 20f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(palette.textPrimary)
+            setPadding(0, 8, 0, 2)
+        })
+        desktopPage.addView(TextView(this).apply {
+            text = "系统不给拖动尺寸，这里定好布局，插件照着摆"
+            textSize = 11f
+            setTextColor(palette.textTertiary)
+            setPadding(0, 0, 0, dpToPx(14f))
+        })
+
+        // 布局预览
+        desktopPage.addView(buildWidgetPreview())
+
+        // 每行几个
+        val colBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dpToPx(10f), 0, dpToPx(4f))
+        }
+        val colLabel = TextView(this).apply {
+            text = "每行 $widgetCols 个"
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+        }
+        val colSeek = SeekBar(this).apply {
+            max = 10
+            progress = widgetCols
+            // 最小 4
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val v = progress.coerceAtLeast(4)
+                    widgetCols = v
+                    colLabel.text = "每行 $v 个"
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    saveData()
+                    WidgetUpdater.refreshAll(this@MainActivity)
+                    buildDesktopPage()
+                }
+            })
+        }
+        colBox.addView(colLabel)
+        colBox.addView(colSeek)
+        desktopPage.addView(colBox)
+
+        // 显示几行
+        val rowBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dpToPx(10f), 0, dpToPx(10f))
+        }
+        rowBox.addView(TextView(this).apply {
+            text = "显示几行"
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        for (r in 1..3) {
+            val on = widgetRows == r
+            rowBox.addView(TextView(this).apply {
+                text = "${r}"
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(if (on) palette.accent else palette.textSecondary)
+                background = if (on) roundedBg(palette.accentSoft, 14f) else null
+                setPadding(dpToPx(14f), dpToPx(6f), dpToPx(14f), dpToPx(6f))
+                setOnClickListener {
+                    widgetRows = r
+                    saveData()
+                    WidgetUpdater.refreshAll(this@MainActivity)
+                    buildDesktopPage()
+                }
+            })
+        }
+        desktopPage.addView(rowBox)
+
+        // 槽位列表
+        desktopPage.addView(TextView(this).apply {
+            text = "图标（点一下换应用或换图标）"
+            textSize = 12f
+            setTextColor(palette.textSecondary)
+            setPadding(0, dpToPx(6f), 0, dpToPx(6f))
+        })
+        val capacity = widgetCols * widgetRows
+        val ordered = NotifyCore.orderedForDisplay(this)
+        val slotBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (i in 0 until capacity) {
+            val pkg = ordered.getOrNull(i)
+            slotBox.addView(desktopSlotRow(i, pkg))
+        }
+        desktopPage.addView(slotBox)
+    }
+
+    /** 桌面页里的一行槽位：序号 + 图标 + 名称 */
+    private fun desktopSlotRow(index: Int, pkg: String?): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(12f), dpToPx(10f), dpToPx(12f), dpToPx(10f))
+            background = roundedBg(palette.card, 12f)
+            setOnClickListener {
+                showSlotDialog(index, pkg)
+            }
+        }
+        row.addView(TextView(this).apply {
+            text = "${index + 1}"
+            textSize = 11f
+            setTextColor(palette.textTertiary)
+        }, LinearLayout.LayoutParams(dpToPx(26f), LinearLayout.LayoutParams.WRAP_CONTENT))
+        val icon = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        if (pkg != null) {
+            try {
+                icon.setImageDrawable(packageManager.getApplicationIcon(pkg))
+            } catch (e: Exception) {
+                // 应用被卸载，留空
+            }
+        }
+        row.addView(icon, LinearLayout.LayoutParams(dpToPx(28f), dpToPx(28f)).apply { rightMargin = dpToPx(10f) })
+        row.addView(TextView(this).apply {
+            text = if (pkg == null) "空位" else appLabelOf(pkg)
+            textSize = 12f
+            setTextColor(if (pkg == null) palette.textTertiary else palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(TextView(this).apply {
+            text = "›"
+            textSize = 16f
+            setTextColor(palette.textTertiary)
+        })
+        return row
+    }
+
+    private fun appLabelOf(pkg: String): String = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: Exception) {
+        pkg
+    }
+
+    /** 槽位点击：换应用 / 换图标 / 清空 */
+    private fun showSlotDialog(index: Int, currentPkg: String?) {
+        val items = arrayOf("换成别的应用", "换图标", "清空这个位置")
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("第 ${index + 1} 格")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> Toast.makeText(this, "换应用：待接入", Toast.LENGTH_SHORT).show()
+                    1 -> Toast.makeText(this, "换图标：待接入", Toast.LENGTH_SHORT).show()
+                    else -> Toast.makeText(this, "清空：待接入", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
+    }
 
     private fun buildSettingsPage() {
         settingsPage.removeAllViews()
@@ -2293,10 +2477,11 @@ class MainActivity : AppCompatActivity() {
         val active = when (page) {
             homePage -> 0
             appsPage -> 1
-            settingsPage, aboutPage, guidePage -> 2
+            desktopPage -> 2
+            settingsPage, aboutPage, guidePage -> 3
             else -> 0
         }
-        val items = listOf(navMonitor to 0, navApps to 1, navSettings to 2)
+        val items = listOf(navMonitor to 0, navApps to 1, navDesktop to 2, navSettings to 3)
         for ((view, index) in items) {
             val on = active == index
             view.background = if (on) roundedBg(palette.accentSoft, 24f) else null
@@ -3245,6 +3430,8 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("freq_reverse", freqReverse)
             .putBoolean("widget_bg_dark", widgetBgDark)
             .putInt("widget_bg_alpha", widgetAlpha)
+            .putInt("widget_cols", widgetCols)
+            .putInt("widget_rows", widgetRows)
             .apply()
         // 【P1】保存后自动刷新通知（带 400ms 去抖，SeekBar 拖动不会刷爆）
         NotifyCore.scheduleRefresh(this)
@@ -3461,6 +3648,8 @@ class MainActivity : AppCompatActivity() {
         freqReverse = prefs.getBoolean("freq_reverse", false)
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
+        widgetCols = prefs.getInt("widget_cols", 8).coerceIn(4, 10)
+        widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
         fun splitPref(key: String) = (prefs.getString(key, "") ?: "")
             .split(",").filter { it.isNotEmpty() }
         selectedApps.clear(); selectedApps.addAll(splitPref("selected_apps"))

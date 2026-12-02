@@ -117,18 +117,15 @@ object WidgetUpdater {
     }
 
     /**
-     * 把插件的实际宽高换算成「能放几列几行」。
-     * 系统给的是 dp，除以单格理想尺寸即可；故意留一点余量，避免拉出半格。
+     * 行列数直接读用户在「桌面」页定的配置。
+     *
+     * 不走 getAppWidgetOptions 了 —— ColorOS 只给矩形框不给缩放手柄，
+     * 按尺寸算出来的结果永远是最初摆放时的样子，改了也没用。
      */
     private fun measureGrid(context: Context, appWidgetId: Int): Pair<Int, Int> {
-        val mgr = AppWidgetManager.getInstance(context)
-        val opts = runCatching { mgr.getAppWidgetOptions(appWidgetId) }.getOrNull()
-        val minW = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250) ?: 250
-        val minH = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110) ?: 110
-        val usableW = (minW - 12).coerceAtLeast(CELL_DP.toInt())
-        val usableH = (minH - 12).coerceAtLeast(CELL_DP.toInt())
-        val cols = (usableW / CELL_DP).toInt().coerceIn(3, MAX_COLS)
-        val rows = (usableH / CELL_DP).toInt().coerceIn(1, MAX_ROWS)
+        val prefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val cols = prefs.getInt("widget_cols", 8).coerceIn(3, MAX_COLS)
+        val rows = prefs.getInt("widget_rows", 2).coerceIn(1, MAX_ROWS)
         return cols to rows
     }
 
