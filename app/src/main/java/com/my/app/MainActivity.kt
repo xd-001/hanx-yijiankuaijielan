@@ -748,25 +748,6 @@ class MainActivity : AppCompatActivity() {
         restoreScrollY = if (::rootScroll.isInitialized) rootScroll.scrollY else 0
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_PICK_ICON && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
-            val pkg = pendingIconPkg ?: return
-            val ok = AppIcons.saveFromFile(this, pkg, uri)
-            pendingIconPkg = null
-            if (ok) {
-                NotifyCore.invalidateIconCache()
-                NotifyCore.refreshNow(this)
-                WidgetUpdater.refreshAll(this)
-                buildDesktopPage()
-                Toast.makeText(this, "图标已换成你选的图", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(this, "这张图读不出来，换一张试试", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
     override fun onBackPressed() {
         // 注意：2.0 之后页面装在各自的 ScrollView 里，页面自身的 visibility 恒为 VISIBLE，
         // 只能用 currentPageView 判断，否则永远命中第一个分支，返回键就再也退不出去了
@@ -1713,6 +1694,21 @@ class MainActivity : AppCompatActivity() {
         val uri = data?.data ?: return
 
         when (requestCode) {
+            REQ_PICK_ICON -> {
+                val pkg = pendingIconPkg
+                pendingIconPkg = null
+                if (pkg == null) return
+                val ok = AppIcons.saveFromFile(this, pkg, uri)
+                if (ok) {
+                    NotifyCore.invalidateIconCache()
+                    NotifyCore.refreshNow(this)
+                    WidgetUpdater.refreshAll(this)
+                    buildDesktopPage()
+                    Toast.makeText(this, "图标已换成你选的图", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "这张图读不出来，换一张试试", Toast.LENGTH_SHORT).show()
+                }
+            }
             REQ_EXPORT_USAGE -> {
                 val text = pendingExportText
                 pendingExportText = null
@@ -2529,16 +2525,25 @@ class MainActivity : AppCompatActivity() {
             addView(barBox)
             // 排行明细已并入柱状（柱状自带名称+次数+百分比+图标），不再单列一份
         }
-        barCard = collapsibleCard(
+        val barCardLocal = collapsibleCard(
             title = "按应用排名",
             key = "bars",
             defaultCollapsed = false,
             content = barCardInner
         )
-        enableCardReorder(barCard, 3)
+        barCard = barCardLocal
+        enableCardReorder(barCardLocal, 3)
+
+        }
+        val previewCard = collapsibleCard(
+            title = "通知栏预览",
+            key = "preview",
+            defaultCollapsed = true,
+            content = previewContent
+        )
 
         // 按用户定的顺序把四张卡排进去
-        val cardRefs = arrayOf(previewCard, rankCard, chartCard, barCard)
+        val cardRefs = arrayOf(previewCard, rankCard, chartCard, barCardLocal)
         for (id in cardOrder) {
             val card = cardRefs.getOrNull(id) ?: continue
             homePage.addView(
@@ -2563,13 +2568,6 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(palette.textSecondary)
             })
             setOnClickListener { showPage(appsPage) }
-        }
-        val previewCard = collapsibleCard(
-            title = "通知栏预览",
-            key = "preview",
-            defaultCollapsed = true,
-            content = previewContent
-        )
         // 折叠状态下点不到内容，用长按标题补一条「直达应用页」的通道
         (previewCard.getChildAt(0) as? View)?.setOnLongClickListener {
             showPage(appsPage)
