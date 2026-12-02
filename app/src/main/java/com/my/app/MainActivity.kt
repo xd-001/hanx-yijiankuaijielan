@@ -717,11 +717,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
-        when {
-            ::aboutPage.isInitialized && aboutPage.visibility == View.VISIBLE -> showPage(settingsPage)
-            ::guidePage.isInitialized && guidePage.visibility == View.VISIBLE -> showPage(settingsPage)
-            ::appsPage.isInitialized && appsPage.visibility == View.VISIBLE -> showPage(settingsPage)
-            ::settingsPage.isInitialized && settingsPage.visibility == View.VISIBLE -> showPage(homePage)
+        // 注意：2.0 之后页面装在各自的 ScrollView 里，页面自身的 visibility 恒为 VISIBLE，
+        // 只能用 currentPageView 判断，否则永远命中第一个分支，返回键就再也退不出去了
+        val cur = currentPageView
+        when (cur) {
+            aboutPage, guidePage, appsPage -> showPage(settingsPage)
+            settingsPage -> showPage(homePage)
             else -> super.onBackPressed()
         }
     }
