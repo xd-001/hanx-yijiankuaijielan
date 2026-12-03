@@ -85,10 +85,19 @@ object WidgetUpdater {
         val pkgName = context.packageName
         val pm = context.packageManager
 
-        val apps = selectedApps(context).take(capacity)
+        // 槽位优先、通知栏兜底 —— 必须和桌面页预览用同一套取数规则，
+        // 否则预览和实际上墙的内容会不一致（曾经就是两边各读一份）
+        val prefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val fallback = selectedApps(context)
+        val apps = ArrayList<String?>(capacity)
+        for (i in 0 until capacity) {
+            val configured = prefs.getString("widget_slot_$i", null)
+            apps.add(configured ?: fallback.getOrNull(i))
+        }
         android.util.Log.d(
             "QuickWidget",
-            "build id=$appWidgetId cols=$cols rows=$rows capacity=$capacity apps=${apps.size}"
+            "build id=$appWidgetId cols=$cols rows=$rows capacity=$capacity " +
+                "filled=${apps.count { it != null }}"
         )
 
         // 行容器：超出 rows 的行整行藏掉
@@ -111,7 +120,8 @@ object WidgetUpdater {
             val slotIndex = row * MAX_COLS + col
             val id = res.getIdentifier("$prefix$slotIndex", "id", pkgName)
             if (id == 0) continue
-            val pkg = apps[i]
+            // 这一格没配东西就留白（槽位映射里的空位是合法的）
+            val pkg = apps[i] ?: continue
             // RemoteViews 走 Binder，总量上限 1MB。按槽位数反推单张尺寸，
             // 超了会整个更新静默失败、插件只剩白底
             // 清晰度与 1MB 上限的平衡点：
