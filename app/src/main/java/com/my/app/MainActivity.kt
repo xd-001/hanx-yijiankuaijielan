@@ -4015,7 +4015,7 @@ class MainActivity : AppCompatActivity() {
                     setOnClickListener { onPreviewTap(idx) }
                     // 长按拖动 = 直接换位（和桌面页预览同一套手感）
                     setOnLongClickListener {
-                        if (NotifyCore.sortMode(this@MainActivity) != NotifyCore.SORT_MANUAL) {
+                        if (NotifyCore.getSortMode(this@MainActivity) != NotifyCore.SORT_MANUAL) {
                             Toast.makeText(
                                 this@MainActivity,
                                 "先到「排序方式」切成手动，才能拖",
