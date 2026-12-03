@@ -87,11 +87,11 @@ object WidgetUpdater {
 
         // 槽位优先、通知栏兜底 —— 必须和桌面页预览用同一套取数规则，
         // 否则预览和实际上墙的内容会不一致（曾经就是两边各读一份）
-        val prefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val slotPrefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         val fallback = selectedApps(context)
         val apps = ArrayList<String?>(capacity)
         for (i in 0 until capacity) {
-            val configured = prefs.getString("widget_slot_$i", null)
+            val configured = slotPrefs.getString("widget_slot_$i", null)
             apps.add(configured ?: fallback.getOrNull(i))
         }
         android.util.Log.d(

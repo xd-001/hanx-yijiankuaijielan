@@ -978,7 +978,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.accent)
             background = roundedBg(palette.accentSoft, 14f)
             setPadding(dpToPx(12f), dpToPx(7f), dpToPx(12f), dpToPx(7f))
-            setOnClickListener { copyFromNotification() }
+            setOnClickListener { confirmCopyFromNotification() }
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dpToPx(8f) })
         actionRow.addView(TextView(this).apply {
             text = if (widgetFollowNotify) "跟随通知栏 ✓" else "跟随通知栏"
@@ -2502,6 +2502,23 @@ class MainActivity : AppCompatActivity() {
                 buildDesktopPage()
                 Toast.makeText(this, "已删除「${names[which]}」", Toast.LENGTH_SHORT).show()
             }
+            .show()
+    }
+
+    /** 覆盖前先问一句 —— 这个操作不可撤销，误触代价太大 */
+    private fun confirmCopyFromNotification() {
+        val capacity = widgetCols * widgetRows
+        val filled = (0 until capacity).count { widgetSlots.getOrNull(it) != null }
+        val msg = if (filled == 0) {
+            "按通知栏顺序填满 $capacity 个格子。"
+        } else {
+            "会用通知栏的顺序覆盖当前 $capacity 个格子里的 $filled 个。\n\n覆盖之后没法撤销。"
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("从通知栏复制")
+            .setMessage(msg)
+            .setPositiveButton("覆盖") { _, _ -> copyFromNotification() }
+            .setNegativeButton("取消", null)
             .show()
     }
 
