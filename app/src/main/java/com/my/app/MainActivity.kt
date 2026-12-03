@@ -172,6 +172,7 @@ class MainActivity : AppCompatActivity() {
     private var rankExpanded = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashLog.install(this)
         super.onCreate(savedInstanceState)
         palette = AppTheme.current(this)
         val uiPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
@@ -1218,6 +1219,72 @@ class MainActivity : AppCompatActivity() {
      * 新手引导：第一次打开时把「这四条」讲清楚。
      * 不做分步轮播，一屏说完 —— 分步点四次反而劝退。
      */
+    /** 错误日志：看列表 → 点一条看全文 → 可分享 / 清空 */
+    private fun showCrashLogDialog() {
+        val list = CrashLog.files(this)
+        if (list.isEmpty()) {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("错误日志")
+                .setMessage("暂时没有日志。\n\n出问题时它会自动记下来，只存在本机，不会上传。")
+                .setPositiveButton("好", null)
+                .show()
+            return
+        }
+        val fmt = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+        val names = list.map { f ->
+            val kind = if (f.name.startsWith("crash")) "崩溃" else "异常"
+            "$kind · ${fmt.format(java.util.Date(f.lastModified()))}"
+        }.toTypedArray()
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("错误日志（${list.size} 条）")
+            .setItems(names) { _, which ->
+                showSingleLog(list[which])
+            }
+            .setNeutralButton("全部分享") { _, _ ->
+                val text = CrashLog.exportAll(this)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "快捷通知错误日志")
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                runCatching { startActivity(Intent.createChooser(intent, "分享日志")) }
+                    .onFailure { Toast.makeText(this, "没有可分享的应用", Toast.LENGTH_SHORT).show() }
+            }
+            .setNegativeButton("清空") { _, _ ->
+                CrashLog.clear(this)
+                buildSettingsPage()
+                Toast.makeText(this, "已清空", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun showSingleLog(file: java.io.File) {
+        val text = CrashLog.read(file)
+        val box = ScrollView(this).apply {
+            addView(TextView(this@MainActivity).apply {
+                this.text = text
+                textSize = 10.5f
+                setTextIsSelectable(true)
+                setTextColor(palette.textSecondary)
+                setPadding(dpToPx(16f), dpToPx(10f), dpToPx(16f), dpToPx(10f))
+            })
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(file.name)
+            .setView(box)
+            .setPositiveButton("分享这条") { _, _ ->
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "快捷通知错误日志")
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                runCatching { startActivity(Intent.createChooser(intent, "分享日志")) }
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
     private fun maybeShowOnboarding() {
         val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         if (prefs.getBoolean("onboarded_v1", false)) return
@@ -1411,6 +1478,7 @@ class MainActivity : AppCompatActivity() {
             else -> "完整卡片"
         }) { showStatusStyleDialog() }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
+        settingsRow("错误日志", "${CrashLog.files(this).size} 条") { showCrashLogDialog() }
         settingsRow("跟随系统夜间", if (AppTheme.isFollowingNight(this)) "开" else "关") { toggleFollowNight() }
         if (AppTheme.isFollowingNight(this)) {
             settingsRow(
