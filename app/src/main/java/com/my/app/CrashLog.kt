@@ -58,7 +58,7 @@ object CrashLog {
         val body = buildString {
             appendLine("=== 崩溃 ===")
             appendLine("时间   ${now()}")
-            appendLine("版本   ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("版本   ${versionName(context)}")
             appendLine("机型   ${Build.MANUFACTURER} ${Build.MODEL}")
             appendLine("系统   Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
             appendLine("线程   ${thread.name}")
@@ -98,7 +98,7 @@ object CrashLog {
         val list = files(context)
         if (list.isEmpty()) return "还没有日志。"
         return buildString {
-            appendLine("快捷通知 ${BuildConfig.VERSION_NAME} 错误日志")
+            appendLine("快捷通知 ${versionName(context)} 错误日志")
             appendLine("${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE}")
             appendLine("共 ${list.size} 条")
             appendLine("=".repeat(40))
@@ -109,6 +109,12 @@ object CrashLog {
             }
         }
     }
+
+    /** 运行时读版本号，避免依赖 BuildConfig（AGP 8 默认不生成） */
+    private fun versionName(context: Context): String = runCatching {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        "${info.versionName} (${info.longVersionCode})"
+    }.getOrDefault("unknown")
 
     private fun now(): String =
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
