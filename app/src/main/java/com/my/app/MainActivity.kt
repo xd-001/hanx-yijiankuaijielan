@@ -173,6 +173,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         CrashLog.install(this)
+        // 打开 App 也是一次唤醒机会：杀掉后用户点进来，顺手把服务拉起来
+        runCatching { NotifyCore.ensureRunning(this) }
         super.onCreate(savedInstanceState)
         palette = AppTheme.current(this)
         val uiPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)

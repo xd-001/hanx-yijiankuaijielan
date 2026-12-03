@@ -59,7 +59,12 @@ class LaunchProxyActivity : Activity() {
             // 反馈失败不影响主流程
         }
 
-        // 2. 打开记录（隐私最小化）
+        // 2. 顺手确认服务在跑（通知栏能点说明本来就在，多一层保险）
+        if (!NotifyCore.isNotificationAlive(this)) {
+            runCatching { NotifyCore.startService(this) }
+        }
+
+        // 3. 打开记录（隐私最小化）
         NotifyCore.recordOpen(this, pkg, NotifyCore.SRC_NOTIFY)
 
         // 3. 启动目标 App（可能是分身，交给 AppCloner 判断）

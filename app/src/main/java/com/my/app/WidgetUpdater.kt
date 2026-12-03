@@ -94,11 +94,16 @@ object WidgetUpdater {
             val configured = slotPrefs.getString("widget_slot_$i", null)
             apps.add(configured ?: fallback.getOrNull(i))
         }
+        val filled = apps.count { it != null }
         android.util.Log.d(
             "QuickWidget",
-            "build id=$appWidgetId cols=$cols rows=$rows capacity=$capacity " +
-                "filled=${apps.count { it != null }}"
+            "build id=$appWidgetId cols=$cols rows=$rows capacity=$capacity filled=$filled"
         )
+        // 一个格子都没内容就不下发：宁可保留上一版图标，
+        // 也不能把插件推成空白（服务刚被杀时最容易读成空）
+        if (filled == 0) {
+            throw IllegalStateException("no filled slots, keep last known good view")
+        }
 
         // 行容器：超出 rows 的行整行藏掉
         for (r in 0 until MAX_ROWS) {
