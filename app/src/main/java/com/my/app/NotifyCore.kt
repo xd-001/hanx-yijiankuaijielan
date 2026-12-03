@@ -334,7 +334,7 @@ object NotifyCore {
         // 每行按用户设置走，但一屏最多 columns * 2 个。
         val totalSlots = view.items.size
         val usedCols = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getInt("columns", 10).coerceIn(1, 10)
+            .getInt("columns", 3).coerceIn(1, 10)
         // 行数与每行数量：按「尽量均匀」来分，别让最后一行只孤零零一个
         //   21 个 → 7+7+7     25 个 → 9+8+8     30 个 → 10+10+10
         val usedRows = when {

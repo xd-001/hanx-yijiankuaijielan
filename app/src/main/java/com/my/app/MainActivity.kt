@@ -1008,6 +1008,28 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(10f) })
 
+        // 有快照才显示还原入口
+        if (hasSlotsBackup()) {
+            desktopPage.addView(TextView(this).apply {
+                text = "还原上一次配置"
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(palette.accent)
+                background = roundedBg(palette.accentSoft, 12f)
+                setPadding(0, dpToPx(10f), 0, dpToPx(10f))
+                setOnClickListener {
+                    androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                        .setTitle("还原上一次配置")
+                        .setMessage("会把槽位换回上一次覆盖之前的样子，当前配置会被替换。")
+                        .setPositiveButton("还原") { _, _ -> restoreSlotsBackup() }
+                        .setNegativeButton("取消", null)
+                        .show()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dpToPx(8f) })
+        }
+
         // 白块自救：强制重新下发一次 RemoteViews
         desktopPage.addView(TextView(this).apply {
             text = "重新加载插件（桌面变白时点这里）"
@@ -2388,6 +2410,42 @@ class MainActivity : AppCompatActivity() {
         return box
     }
 
+    /** 把当前槽位存进「上一版」快照（只留一份，覆盖前调用） */
+    private fun backupSlots() {
+        val arr = org.json.JSONArray()
+        for (v in widgetSlots) arr.put(v ?: org.json.JSONObject.NULL)
+        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+            .putString("widget_slots_backup", arr.toString())
+            .putInt("widget_slots_backup_cols", widgetCols)
+            .putInt("widget_slots_backup_rows", widgetRows)
+            .apply()
+    }
+
+    /** 有没有可还原的快照 */
+    private fun hasSlotsBackup(): Boolean {
+        val raw = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+            .getString("widget_slots_backup", null) ?: return false
+        return runCatching { org.json.JSONArray(raw).length() > 0 }.getOrDefault(false)
+    }
+
+    /** 还原到上一次覆盖前 */
+    private fun restoreSlotsBackup() {
+        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val raw = prefs.getString("widget_slots_backup", null) ?: return
+        val arr = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return
+        var count = 0
+        for (i in widgetSlots.indices) {
+            val v = arr.optString(i, "")
+            widgetSlots[i] = if (v.isEmpty() || v == "null") null else { count++; v }
+        }
+        widgetCols = prefs.getInt("widget_slots_backup_cols", widgetCols).coerceIn(4, 10)
+        widgetRows = prefs.getInt("widget_slots_backup_rows", widgetRows).coerceIn(1, 3)
+        saveData()
+        WidgetUpdater.refreshAll(this)
+        buildDesktopPage()
+        Toast.makeText(this, "已还原（$count 个格子）", Toast.LENGTH_SHORT).show()
+    }
+
     // ---------- 桌面配置存档：每套 = 行列 + 一组应用标识 ----------
 
     private fun readPresets(): org.json.JSONArray {
@@ -2524,6 +2582,8 @@ class MainActivity : AppCompatActivity() {
 
     /** 把通知栏的顺序一键灌进桌面槽位 */
     private fun copyFromNotification() {
+        // 覆盖前先留一份快照，后悔了能退回来
+        backupSlots()
         val ordered = NotifyCore.orderedForDisplay(this)
         val capacity = widgetCols * widgetRows
         for (i in widgetSlots.indices) {

@@ -33,6 +33,11 @@ class WidgetClickReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION) return
+        // 服务如果被系统杀了，点一下插件就顺手把它拉回来
+        if (!NotifyCore.isNotificationAlive(context)) {
+            runCatching { NotifyCore.startService(context) }
+            android.widget.Toast.makeText(context, "服务已重新启动", android.widget.Toast.LENGTH_SHORT).show()
+        }
         val pkg = intent.getStringExtra(EXTRA_PKG) ?: return
         val slot = intent.getIntExtra(EXTRA_SLOT, -1)
         val widgetId = intent.getIntExtra(EXTRA_WIDGET, -1)
