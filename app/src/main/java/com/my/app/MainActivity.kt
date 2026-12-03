@@ -275,6 +275,7 @@ class MainActivity : AppCompatActivity() {
         buildHomeDashboard()
         buildSettingsPage()
         buildDesktopPage()
+        maybeShowOnboarding()
 
         appsPage.addView(TextView(this).apply {
             text = "📱 编辑应用与排序"
@@ -1184,6 +1185,55 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textTertiary)
         })
         return row
+    }
+
+    /**
+     * 新手引导：第一次打开时把「这四条」讲清楚。
+     * 不做分步轮播，一屏说完 —— 分步点四次反而劝退。
+     */
+    private fun maybeShowOnboarding() {
+        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("onboarded_v1", false)) return
+        prefs.edit().putBoolean("onboarded_v1", true).apply()
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(22f), dpToPx(10f), dpToPx(22f), 0)
+        }
+        val steps = listOf(
+            "① 图标页 —— 先选应用" to "这里勾上你常用的 App，它们就会出现在通知栏里。下拉一下就能点，不用回桌面找。",
+            "② 统计页 —— 看你都点了什么" to "打开次数、使用占比、按应用排名。点扇区或柱状能只看某一个应用。",
+            "③ 桌面页 —— 放到桌面" to "同一个应用可以做成桌面文件夹：定好每行几个、几行，就能当图标墙用。",
+            "④ 设置页 —— 外观与备份" to "主题、夜间模式、备份配置都在这里。掉线自检建议保持开启。"
+        )
+        for ((title, desc) in steps) {
+            box.addView(TextView(this).apply {
+                text = title
+                textSize = 13f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(palette.textPrimary)
+                setPadding(0, dpToPx(10f), 0, dpToPx(3f))
+            })
+            box.addView(TextView(this).apply {
+                text = desc
+                textSize = 11.5f
+                setLineSpacing(dpToPx(4f).toFloat(), 1f)
+                setTextColor(palette.textSecondary)
+            })
+        }
+        box.addView(TextView(this).apply {
+            text = "右下角那排是导航，四个页各管一件事。"
+            textSize = 11f
+            setTextColor(palette.textTertiary)
+            setPadding(0, dpToPx(14f), 0, 0)
+        })
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("欢迎使用快捷通知")
+            .setView(box)
+            .setPositiveButton("从「图标」页开始") { _, _ -> showPage(appsPage) }
+            .setNegativeButton("先随便看看", null)
+            .show()
     }
 
     private fun appLabelOf(pkg: String): String = try {
@@ -2190,7 +2240,7 @@ class MainActivity : AppCompatActivity() {
         val all = visibleApps().mapNotNull { r ->
             val pkg = r.activityInfo.packageName
             runCatching {
-                Triple(pkg, r.loadLabel(pm).toString(), pm.getApplicationIcon(pkg))
+                Triple(pkg, r.loadLabel(pm).toString(), IconCache.get(this@MainActivity, pkg))
             }.getOrNull()
         }.sortedBy { it.second }
 
@@ -3432,7 +3482,7 @@ class MainActivity : AppCompatActivity() {
                 val tvName = view.findViewById<TextView>(R.id.tv_name)
                 val mask = view.findViewById<FrameLayout>(R.id.mask_checked)
 
-                imgIcon.setImageDrawable(app.loadIcon(pm))
+                imgIcon.setImageDrawable(IconCache.getWithOverride(this@MainActivity, app.packageName))
                 tvName.text = app.loadLabel(pm)
                 
                 if (tempSelectedPkgs.contains(pkg)) {
@@ -3595,7 +3645,7 @@ class MainActivity : AppCompatActivity() {
                 val tvName = view.findViewById<TextView>(R.id.tv_name)
                 val mask = view.findViewById<FrameLayout>(R.id.mask_checked)
 
-                imgIcon.setImageDrawable(app.loadIcon(pm))
+                imgIcon.setImageDrawable(IconCache.getWithOverride(this@MainActivity, app.packageName))
                 tvName.text = app.loadLabel(pm)
                 
                 if (tempHiddenPkgs.contains(pkg)) {
