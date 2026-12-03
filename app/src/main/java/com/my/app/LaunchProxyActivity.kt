@@ -60,7 +60,7 @@ class LaunchProxyActivity : Activity() {
         }
 
         // 2. 打开记录（隐私最小化）
-        NotifyCore.recordOpen(this, pkg)
+        NotifyCore.recordOpen(this, pkg, NotifyCore.SRC_NOTIFY)
 
         // 3. 启动目标 App（可能是分身，交给 AppCloner 判断）
         val ok = runCatching { AppCloner.launch(this, pkg) }.getOrDefault(false)

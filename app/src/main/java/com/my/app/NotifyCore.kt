@@ -613,7 +613,12 @@ object NotifyCore {
         counts.entries.filter { it.value > 0 }
             .joinToString(";") { "${it.key}|${it.value}" }
 
-    fun recordOpen(context: Context, pkg: String) {
+    /** 来源：通知栏 / 桌面插件 / 未知（老数据没有这一段） */
+    const val SRC_NOTIFY = "n"
+    const val SRC_WIDGET = "w"
+    const val SRC_UNKNOWN = "?"
+
+    fun recordOpen(context: Context, pkg: String, source: String = SRC_NOTIFY) {
         val limit = getRecordLimit(context)
         if (limit == RECORD_OFF) return   // 关闭：一个字节都不写
 
@@ -621,7 +626,7 @@ object NotifyCore {
         val list = prefs.getString(KEY_RECORDS, "") ?: ""
         val entries = list.split(";").filter { it.isNotEmpty() }.toMutableList()
         val now = System.currentTimeMillis()
-        entries.add("$pkg|$now")
+        entries.add("$pkg|$now|$source")
         if (limit > 0) {
             while (entries.size > limit) entries.removeAt(0)   // 只裁剪明细，不动累计次数
         }
@@ -648,6 +653,18 @@ object NotifyCore {
             .putString(KEY_DAILY_COUNTS, serializeBuckets(daily))
             .putString(KEY_HOURLY_COUNTS, serializeBuckets(hourly))
             .apply()
+    }
+
+    /** 带来源的打开记录 */
+    fun getOpenRecordsWithSource(context: Context): List<Triple<String, Long, String>> {
+        val raw = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
+            .getString(KEY_RECORDS, "") ?: ""
+        return raw.split(";").filter { it.isNotEmpty() }.mapNotNull { entry ->
+            val parts = entry.split("|")
+            val ts = parts.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
+            val src = parts.getOrNull(2) ?: SRC_UNKNOWN
+            Triple(parts[0], ts, src)
+        }
     }
 
     fun getOpenRecords(context: Context): List<Pair<String, Long>> {

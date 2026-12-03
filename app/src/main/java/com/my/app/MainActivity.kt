@@ -91,6 +91,11 @@ class MainActivity : AppCompatActivity() {
     private var tvChartTitle: TextView? = null
     /** 拖动中的槽位下标（桌面页预览用） */
     private var dragFromIndex = -1
+    /** 图标选择列表排序：0 字母 / 1 安装时间新在前 / 2 使用频率高在前 */
+    private var pickerSort = 0
+    /** 统计来源筛选：0 合计 / 1 通知栏 / 2 桌面插件 */
+    private var statSource = 0
+    private var srcChips: List<Pair<TextView, Int>> = emptyList()
     /** 图标页里「隐藏系统应用」「常用靠右」两行，切换后要就地改值文字 */
     private var hideSystemRow: View? = null
     private var freqReverseRow: View? = null
@@ -185,6 +190,7 @@ class MainActivity : AppCompatActivity() {
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 8).coerceIn(4, 10)
+        pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 2)
         widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
         val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
         val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..3 }
@@ -319,6 +325,7 @@ class MainActivity : AppCompatActivity() {
             })
         }
         columnSeekBar = seekBar
+        disallowParentIntercept(seekBar)
         appsPage.addView(seekBar)
 
         val optParams = LinearLayout.LayoutParams(
@@ -332,6 +339,7 @@ class MainActivity : AppCompatActivity() {
         hideSystemRow = appsOption("隐藏系统应用", if (hideSystemApps) "开" else "关") { toggleHideSystem() }
         appsPage.addView(hideSystemRow, optParams)
         appsPage.addView(appsOption("已添加的位置", arrayOf("保持现状", "置顶", "置底")[addedPosition]) { showAddedPositionDialog() }, optParams)
+        appsPage.addView(appsOption("选择列表排序", arrayOf("字母顺序", "新装在前", "用得多的在前")[pickerSort]) { showPickerSortDialog() }, optParams)
 
         val btnHideApps = Button(this).apply {
             text = "🚫 把不想看到的 App 关进黑名单"
@@ -973,7 +981,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpToPx(14f), dpToPx(10f), 0, dpToPx(2f))
         }
         desktopPage.addView(alphaLabel)
-        desktopPage.addView(SeekBar(this).apply {
+        val alphaSeek = SeekBar(this).apply {
             max = 95
             progress = widgetAlpha
             setPadding(dpToPx(6f), 0, dpToPx(6f), 0)
@@ -991,7 +999,9 @@ class MainActivity : AppCompatActivity() {
                     WidgetUpdater.refreshAll(this@MainActivity)
                 }
             })
-        }, LinearLayout.LayoutParams(
+        }
+        disallowParentIntercept(alphaSeek)
+        desktopPage.addView(alphaSeek, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) })
 
@@ -1029,6 +1039,7 @@ class MainActivity : AppCompatActivity() {
                 }
             })
         }
+        disallowParentIntercept(colSeek)
         colBox.addView(colLabel)
         colBox.addView(colSeek)
         desktopPage.addView(colBox)
@@ -1165,12 +1176,18 @@ class MainActivity : AppCompatActivity() {
         // 开了分身的应用，额外列一条「（分身）」，存成 pkg@999
         val ids = ArrayList<String>(apps.size * 2)
         val labels = ArrayList<String>(apps.size * 2)
+        val usedElsewhere = HashSet<String>()
+        for (i in widgetSlots.indices) {
+            val v = widgetSlots[i]
+            if (i != index && v != null) usedElsewhere.add(v)
+        }
         for (pkg in apps) {
             ids.add(pkg)
-            labels.add(appLabelOf(pkg))
+            labels.add(appLabelOf(pkg) + if (usedElsewhere.contains(pkg)) "   ✓已用" else "")
             if (AppCloner.hasClone(this, pkg)) {
-                ids.add(AppCloner.cloneId(pkg))
-                labels.add(appLabelOf(pkg) + "（分身）")
+                val cid = AppCloner.cloneId(pkg)
+                ids.add(cid)
+                labels.add(appLabelOf(pkg) + "（分身）" + if (usedElsewhere.contains(cid)) "   ✓已用" else "")
             }
         }
         androidx.appcompat.app.AlertDialog.Builder(this)
@@ -2543,6 +2560,31 @@ class MainActivity : AppCompatActivity() {
         }
         rankHead.addView(tvRankTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
+        // 来源切换：合计 / 通知栏 / 桌面
+        val chips = ArrayList<Pair<TextView, Int>>(3)
+        for ((label, value) in listOf("合计" to 0, "通知栏" to 1, "桌面" to 2)) {
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setPadding(dpToPx(8f), dpToPx(3f), dpToPx(8f), dpToPx(3f))
+                setTextColor(if (statSource == value) palette.accent else palette.textTertiary)
+                background = if (statSource == value) roundedBg(palette.accentSoft, 10f) else null
+                setOnClickListener {
+                    statSource = value
+                    for ((v, id) in srcChips) {
+                        val on = id == value
+                        v.setTextColor(if (on) palette.accent else palette.textTertiary)
+                        v.background = if (on) roundedBg(palette.accentSoft, 10f) else null
+                    }
+                    updateRank()
+                }
+            }
+            chips.add(chip to value)
+            rankHead.addView(chip)
+        }
+        srcChips = chips
+
         rankCard.addView(rankHead)
 
         // 占比环形图：一眼看清这几个 App 谁占大头
@@ -2657,6 +2699,24 @@ class MainActivity : AppCompatActivity() {
         updateNav(homePage)
     }
 
+    /**
+     * 进度条被页面横滑手势抢事件的老毛病的解药：
+     * 按下就通知所有父容器别拦截，松手再放开。
+     */
+    private fun disallowParentIntercept(seek: SeekBar) {
+        seek.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN,
+                android.view.MotionEvent.ACTION_MOVE ->
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL ->
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false   // 不消费事件，交给 SeekBar 自己处理
+        }
+    }
+
     private fun segmentItem(label: String, range: Int): TextView = TextView(this).apply {
         text = label
         textSize = 12f
@@ -2672,7 +2732,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSegments() {
         if (!::segToday.isInitialized) return
-        val items = listOf(segToday to 0, segSeven to 1, segMonth to 2, segAll to 3)
+        val items = listOf(segToday to 0, seg24h to 4, segSeven to 1, segMonth to 2, segAll to 3)
         for ((view, range) in items) {
             val active = chartRange == range
             view.background = if (active) roundedBg(palette.card, 12f) else null
@@ -3041,7 +3101,19 @@ class MainActivity : AppCompatActivity() {
         if (!::rankContainer.isInitialized) return
         rankContainer.removeAllViews()
 
-        val list = NotifyCore.countsByPackageSince(this, rangeStart())
+        // 按来源过滤：合计直接用聚合数据（快且不受明细上限影响），
+        // 单来源只能从明细里算（老数据没有来源字段，归到「未知」不计入）
+        val list: List<Pair<String, Int>> = if (statSource == 0) {
+            NotifyCore.countsByPackageSince(this, rangeStart())
+        } else {
+            val want = if (statSource == 1) NotifyCore.SRC_NOTIFY else NotifyCore.SRC_WIDGET
+            val since = rangeStart()
+            NotifyCore.getOpenRecordsWithSource(this)
+                .filter { it.second >= since && it.third == want }
+                .groupBy { it.first }
+                .map { (pkg, rows) -> pkg to rows.size }
+                .sortedByDescending { it.second }
+        }
         if (list.isEmpty()) {
             donutView?.setData(emptyList(), "0", "次")
             donutLegend?.removeAllViews()
@@ -3152,19 +3224,23 @@ class MainActivity : AppCompatActivity() {
     private fun sortForPicker(apps: List<ResolveInfo>, selected: Set<String>): List<ResolveInfo> {
         val pm = packageManager
         fun label(r: ResolveInfo) = r.loadLabel(pm).toString()
+        // 先按用户选的排序维度排，再按「已添加的位置」做二次分组
+        val byDim = when (pickerSort) {
+            1 -> apps.sortedByDescending { r ->
+                runCatching {
+                    packageManager.getPackageInfo(r.activityInfo.packageName, 0).firstInstallTime
+                }.getOrDefault(0L)
+            }
+            2 -> {
+                val counts = NotifyCore.getOpenCounts(this)
+                apps.sortedByDescending { counts[it.activityInfo.packageName] ?: 0 }
+            }
+            else -> apps.sortedBy { label(it) }
+        }
         return when (addedPosition) {
-            1 -> apps.sortedWith(
-                compareByDescending<ResolveInfo> { selected.contains(it.activityInfo.packageName) }
-                    .thenBy { label(it) }
-            )
-            2 -> apps.sortedWith(
-                compareBy<ResolveInfo> { selected.contains(it.activityInfo.packageName) }
-                    .thenBy { label(it) }
-            )
-            else -> apps.sortedWith(
-                compareByDescending<ResolveInfo> { newApps.contains(it.activityInfo.packageName) }
-                    .thenBy { label(it) }
-            )
+            1 -> byDim.sortedByDescending { selected.contains(it.activityInfo.packageName) }
+            2 -> byDim.sortedBy { selected.contains(it.activityInfo.packageName) }
+            else -> byDim.sortedByDescending { newApps.contains(it.activityInfo.packageName) }
         }
     }
 
@@ -3316,6 +3392,14 @@ class MainActivity : AppCompatActivity() {
             if (hideSystemApps) "多选列表已隐藏系统应用" else "已显示全部应用",
             Toast.LENGTH_SHORT
         ).show()
+    }
+
+    private fun showPickerSortDialog() {
+        showChoiceDialog("选择列表排序", arrayOf("字母顺序", "新装在前", "用得多的在前"), pickerSort) { which ->
+            pickerSort = which
+            saveData()
+            refreshUI()
+        }
     }
 
     private fun showAddedPositionDialog() {
@@ -3705,6 +3789,7 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("widget_bg_dark", widgetBgDark)
             .putInt("widget_bg_alpha", widgetAlpha)
             .putInt("widget_cols", widgetCols)
+            .putInt("picker_sort", pickerSort)
             .putInt("widget_rows", widgetRows)
             .putString("card_order", cardOrder.joinToString(","))
             .also { ed ->
@@ -3930,6 +4015,7 @@ class MainActivity : AppCompatActivity() {
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 8).coerceIn(4, 10)
+        pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 2)
         widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
         val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
         val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..3 }
