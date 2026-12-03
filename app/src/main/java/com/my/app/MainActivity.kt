@@ -1338,9 +1338,11 @@ class MainActivity : AppCompatActivity() {
                     else -> {
                         AppIcons.clear(this, pkg)
                         NotifyCore.invalidateIconCache()
+                        IconCache.clear()
                         NotifyCore.refreshNow(this)
                         WidgetUpdater.refreshAll(this)
                         buildDesktopPage()
+                        refreshPreviews()
                         Toast.makeText(this, "已恢复系统图标", Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -1365,9 +1367,11 @@ class MainActivity : AppCompatActivity() {
             .setItems(labels) { _, which ->
                 AppIcons.saveBorrowed(this, targetPkg, all[which].first)
                 NotifyCore.invalidateIconCache()
+                IconCache.clear()
                 NotifyCore.refreshNow(this)
                 WidgetUpdater.refreshAll(this)
                 buildDesktopPage()
+                refreshPreviews()
                 Toast.makeText(this, "图标已替换", Toast.LENGTH_SHORT).show()
             }
             .show()
@@ -1860,9 +1864,11 @@ class MainActivity : AppCompatActivity() {
                 val ok = AppIcons.saveFromFile(this, pkg, uri)
                 if (ok) {
                     NotifyCore.invalidateIconCache()
+                    IconCache.clear()
                     NotifyCore.refreshNow(this)
                     WidgetUpdater.refreshAll(this)
                     buildDesktopPage()
+                    refreshPreviews()
                     Toast.makeText(this, "图标已换成你选的图", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(this, "这张图读不出来，换一张试试", Toast.LENGTH_SHORT).show()
@@ -2215,29 +2221,27 @@ class MainActivity : AppCompatActivity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(5f), dpToPx(5f), dpToPx(5f), dpToPx(5f))
-            clipToOutline = true
             applyWidgetPreviewBg(this)
         }
-        val apps = NotifyCore.orderedForDisplay(this).take(16)
-        val pm = packageManager
-        for (row in 0 until 2) {
+        // 按实际配置取：槽位映射优先，没配过的位置用通知栏顺序兜底
+        val ordered = NotifyCore.orderedForDisplay(this)
+        val capacity = widgetCols * widgetRows
+        val cellH = if (widgetCols >= 8) 30 else 36   // 列多的时候格子小一点
+        for (row in 0 until widgetRows) {
             val rowBox = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            for (col in 0 until 8) {
-                val idx = row * 8 + col
+            for (col in 0 until widgetCols) {
+                val idx = row * widgetCols + col
                 val cell = ImageView(this).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     setPadding(dpToPx(2f), dpToPx(2f), dpToPx(2f), dpToPx(2f))
                 }
-                val pkg = apps.getOrNull(idx)
-                if (pkg != null) {
-                    try {
-                        cell.setImageDrawable(AppIcons.drawable(this@MainActivity, pkg) ?: pm.getApplicationIcon(pkg))
-                    } catch (e: Exception) {
-                        cell.visibility = View.INVISIBLE
-                    }
+                val pkg = widgetSlots.getOrNull(idx) ?: ordered.getOrNull(idx)
+                if (pkg != null && idx < capacity) {
+                    val d = IconCache.getWithOverride(this, AppCloner.realPkg(pkg))
+                    if (d != null) cell.setImageDrawable(d) else cell.visibility = View.INVISIBLE
                 } else {
                     cell.visibility = View.INVISIBLE
                 }
@@ -2256,16 +2260,23 @@ class MainActivity : AppCompatActivity() {
                         true
                     } else false
                 }
-                rowBox.addView(
-                    cell,
-                    LinearLayout.LayoutParams(0, dpToPx(34f), 1f)
-                )
+                rowBox.addView(cell, LinearLayout.LayoutParams(0, dpToPx(cellH.toFloat()), 1f))
             }
             box.addView(
                 rowBox,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(34f))
-                    .apply { if (row == 0) bottomMargin = dpToPx(2f) }
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(cellH.toFloat()))
+                    .apply { if (row < widgetRows - 1) bottomMargin = dpToPx(2f) }
             )
+        }
+        // 空的时候给个提示，别让人对着白板发愣
+        if (ordered.isEmpty() && widgetSlots.all { it == null }) {
+            box.addView(TextView(this).apply {
+                text = "还没选应用"
+                textSize = 10f
+                gravity = Gravity.CENTER
+                setTextColor(palette.textTertiary)
+                setPadding(0, dpToPx(16f), 0, dpToPx(16f))
+            })
         }
         return box
     }
@@ -3954,7 +3965,6 @@ class MainActivity : AppCompatActivity() {
 
     /** 把已选队列画成预览（统计页和图标页共用）。按行构建，行高固定，避免第二行被压塌 */
     private fun fillPreview(container: LinearLayout) {
-        val pm = packageManager
         container.removeAllViews()
         // 与通知栏共用同一份排序结果（C 方案）：自动排序时按频率，
         // 手动排序时按你拖的顺序，两边永远长得一样
@@ -3999,7 +4009,7 @@ class MainActivity : AppCompatActivity() {
                         if (idx == swapIndex) setStroke(dpToPx(2f), palette.accent)
                     }
                     clipToOutline = true
-                    app?.let { setImageDrawable(it.loadIcon(pm)) }
+                    setImageDrawable(IconCache.getWithOverride(this@MainActivity, previewApps[idx]))
                     setOnClickListener { onPreviewTap(idx) }
                 }
 
@@ -4059,6 +4069,12 @@ class MainActivity : AppCompatActivity() {
                 )
             )
         }
+    }
+
+    /** 刷新所有预览（图标页 + 已选列表预览）：换图标、改排序后都得叫一次 */
+    private fun refreshPreviews() {
+        if (::previewContainer.isInitialized) fillPreview(previewContainer)
+        if (::appsPreviewContainer.isInitialized) fillPreview(appsPreviewContainer)
     }
 
     /** 点第一下选中，点第二下和它换位置 */
