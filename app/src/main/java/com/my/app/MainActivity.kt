@@ -3482,7 +3482,7 @@ class MainActivity : AppCompatActivity() {
                 val tvName = view.findViewById<TextView>(R.id.tv_name)
                 val mask = view.findViewById<FrameLayout>(R.id.mask_checked)
 
-                imgIcon.setImageDrawable(IconCache.getWithOverride(this@MainActivity, app.packageName))
+                imgIcon.setImageDrawable(IconCache.getWithOverride(this@MainActivity, app.activityInfo.packageName))
                 tvName.text = app.loadLabel(pm)
                 
                 if (tempSelectedPkgs.contains(pkg)) {
@@ -3645,7 +3645,7 @@ class MainActivity : AppCompatActivity() {
                 val tvName = view.findViewById<TextView>(R.id.tv_name)
                 val mask = view.findViewById<FrameLayout>(R.id.mask_checked)
 
-                imgIcon.setImageDrawable(IconCache.getWithOverride(this@MainActivity, app.packageName))
+                imgIcon.setImageDrawable(IconCache.getWithOverride(this@MainActivity, app.activityInfo.packageName))
                 tvName.text = app.loadLabel(pm)
                 
                 if (tempHiddenPkgs.contains(pkg)) {
