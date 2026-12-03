@@ -82,10 +82,15 @@ object WidgetUpdater {
             val pkg = apps[i]
             // RemoteViews 走 Binder，总量上限 1MB。按槽位数反推单张尺寸，
             // 超了会整个更新静默失败、插件只剩白底
+            // 清晰度与 1MB 上限的平衡点：
+            // 一加 13 上 10 列 ≈ 118px/格，20 列 ≈ 59px/格。
+            // 图标像素尽量贴近格子像素；总量控制在 700KB 以内留余量。
             val iconSize = when {
-                capacity <= 10 -> 80
-                capacity <= 20 -> 64
-                else -> 56
+                capacity <= 8 -> 108
+                capacity <= 12 -> 96
+                capacity <= 18 -> 80
+                capacity <= 24 -> 72
+                else -> 64
             }
             val bmp = iconBitmap(context, pkg, iconSize) ?: continue
             rv.setImageViewBitmap(id, bmp)
