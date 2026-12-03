@@ -192,7 +192,7 @@ class MainActivity : AppCompatActivity() {
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 8).coerceIn(4, 10)
-        pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 2)
+        pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 3)
         widgetFollowNotify = prefs.getBoolean("widget_follow_notify", false)
         widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
         val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
@@ -343,7 +343,7 @@ class MainActivity : AppCompatActivity() {
         hideSystemRow = appsOption("隐藏系统应用", if (hideSystemApps) "开" else "关") { toggleHideSystem() }
         appsPage.addView(hideSystemRow, optParams)
         appsPage.addView(appsOption("已添加的位置", arrayOf("保持现状", "置顶", "置底")[addedPosition]) { showAddedPositionDialog() }, optParams)
-        appsPage.addView(appsOption("选择列表排序", arrayOf("字母顺序", "新装在前", "用得多的在前")[pickerSort]) { showPickerSortDialog() }, optParams)
+        appsPage.addView(appsOption("选择列表排序", arrayOf("字母顺序", "新装在前", "用得多的在前", "最近用过的在前")[pickerSort]) { showPickerSortDialog() }, optParams)
 
         val btnHideApps = Button(this).apply {
             text = "🚫 把不想看到的 App 关进黑名单"
@@ -512,6 +512,8 @@ class MainActivity : AppCompatActivity() {
     private var swipeConsumed = false
     /** 本次触摸起手在滑块上：拖动滑块不该被当成翻页 */
     private var swipeBlocked = false
+    /** 所有需要「不参与翻页」的滑块（页面重建后会重新登记） */
+    private val trackedSeekBars = ArrayList<SeekBar>()
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
@@ -716,13 +718,23 @@ class MainActivity : AppCompatActivity() {
 
     /** 触摸点是否落在「每行显示几个图标」滑块上（含周围一点余量） */
     private fun isOnColumnSeekBar(rawX: Float, rawY: Float): Boolean {
-        val bar = columnSeekBar ?: return false
-        if (!bar.isShown) return false
+        val pad = dpToPx(12f)
         val loc = IntArray(2)
-        bar.getLocationOnScreen(loc)
-        val pad = dpToPx(10f)
-        return rawX >= loc[0] - pad && rawX <= loc[0] + bar.width + pad &&
-            rawY >= loc[1] - pad && rawY <= loc[1] + bar.height + pad
+        // 遍历所有登记过的滑块（图标页的每行个数、桌面页的行数/透明度）
+        for (bar in trackedSeekBars) {
+            if (!bar.isAttachedToWindow || !bar.isShown) continue
+            bar.getLocationOnScreen(loc)
+            val hit = rawX >= loc[0] - pad && rawX <= loc[0] + bar.width + pad &&
+                rawY >= loc[1] - pad && rawY <= loc[1] + bar.height + pad
+            if (hit) return true
+        }
+        return false
+    }
+
+    /** 登记一个滑块，让它在被触摸时不触发翻页 */
+    private fun trackSeekBar(bar: SeekBar) {
+        trackedSeekBars.removeAll { !it.isAttachedToWindow }
+        if (!trackedSeekBars.contains(bar)) trackedSeekBars.add(bar)
     }
 
     /** 滑动切页的收尾：只同步状态，不重建内容（内容已在动画前备好） */
@@ -989,6 +1001,19 @@ class MainActivity : AppCompatActivity() {
             background = roundedBg(palette.card, 12f)
             setPadding(0, dpToPx(12f), 0, dpToPx(12f))
             setOnClickListener { showWidgetMultiPicker() }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(10f) })
+
+        // 配置存档
+        desktopPage.addView(TextView(this).apply {
+            text = "💾 配置存档（存几套布局来回切）"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(palette.textPrimary)
+            background = roundedBg(palette.card, 12f)
+            setPadding(0, dpToPx(12f), 0, dpToPx(12f))
+            setOnClickListener { showPresetsDialog() }
         }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(10f) })
@@ -2000,7 +2025,34 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textPrimary)
         })
         guidePage.addView(TextView(this).apply {
-            text = "通知栏想常驻，需要放行这几处。做完一次，以后升级不用重做。"
+            text = "怎么用"
+            textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(palette.textPrimary)
+            setPadding(0, dpToPx(12f), 0, dpToPx(4f))
+        })
+        guidePage.addView(TextView(this).apply {
+            text = "1. 图标页勾上常用应用 —— 通知栏里就出现对应的图标\n" +
+                   "2. 下拉通知栏，点图标直接打开，不用回桌面找\n" +
+                   "3. 想放到桌面：桌面页定好每行几个，长按桌面空白处加小部件\n" +
+                   "4. 想换图标：图标页点那个图标，可以借用别的 App 的，也能从相册选\n" +
+                   "5. 想看统计：统计页有占比和排名，点扇区或某一行能只看一个应用"
+            textSize = 11.5f
+            setLineSpacing(dpToPx(5f).toFloat(), 1f)
+            setTextColor(palette.textSecondary)
+            setPadding(dpToPx(12f), dpToPx(10f), dpToPx(12f), dpToPx(10f))
+            background = roundedBg(palette.card, 12f, palette.divider)
+        })
+
+        guidePage.addView(TextView(this).apply {
+            text = "让通知栏不掉（需要放行这几处）"
+            textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(palette.textPrimary)
+            setPadding(0, dpToPx(16f), 0, dpToPx(2f))
+        })
+        guidePage.addView(TextView(this).apply {
+            text = "做完一次，以后升级不用重做。"
             textSize = 11f
             setLineSpacing(dpToPx(3f).toFloat(), 1f)
             setTextColor(palette.textSecondary)
@@ -2216,6 +2268,123 @@ class MainActivity : AppCompatActivity() {
             )
         }
         return box
+    }
+
+    // ---------- 桌面配置存档：每套 = 行列 + 一组应用标识 ----------
+
+    private fun readPresets(): org.json.JSONArray {
+        val raw = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+            .getString("widget_presets", "[]") ?: "[]"
+        return runCatching { org.json.JSONArray(raw) }.getOrDefault(org.json.JSONArray())
+    }
+
+    private fun writePresets(arr: org.json.JSONArray) {
+        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+            .putString("widget_presets", arr.toString()).apply()
+    }
+
+    /** 把当前布局存成一套；同名则覆盖 */
+    private fun savePreset(name: String) {
+        val arr = readPresets()
+        val slots = org.json.JSONArray()
+        for (v in widgetSlots) {
+            slots.put(v ?: org.json.JSONObject.NULL)
+        }
+        val obj = org.json.JSONObject().apply {
+            put("name", name)
+            put("cols", widgetCols)
+            put("rows", widgetRows)
+            put("slots", slots)
+        }
+        // 同名覆盖
+        var replaced = false
+        for (i in 0 until arr.length()) {
+            if (arr.optJSONObject(i)?.optString("name") == name) {
+                arr.put(i, obj); replaced = true; break
+            }
+        }
+        if (!replaced) arr.put(obj)
+        writePresets(arr)
+        Toast.makeText(this, "已保存「$name」", Toast.LENGTH_SHORT).show()
+    }
+
+    /** 载入第 index 套 */
+    private fun loadPreset(index: Int) {
+        val arr = readPresets()
+        val obj = arr.optJSONObject(index) ?: return
+        widgetCols = obj.optInt("cols", 8).coerceIn(4, 10)
+        widgetRows = obj.optInt("rows", 2).coerceIn(1, 3)
+        val slots = obj.optJSONArray("slots")
+        for (i in widgetSlots.indices) {
+            val v = slots?.optString(i, "") ?: ""
+            widgetSlots[i] = if (v.isEmpty() || v == "null") null else v
+        }
+        saveData()
+        WidgetUpdater.refreshAll(this)
+        buildDesktopPage()
+        Toast.makeText(this, "已切到「${obj.optString("name")}」", Toast.LENGTH_SHORT).show()
+    }
+
+    /** 存档管理：保存 / 载入 / 删除 */
+    private fun showPresetsDialog() {
+        val arr = readPresets()
+        val names = ArrayList<String>()
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotEmpty() }?.let { names.add(it) }
+        }
+        val items = ArrayList<String>()
+        items.add("💾 保存当前为新的一套")
+        items.addAll(names)
+        if (names.isNotEmpty()) items.add("🗑 删除某一套")
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("配置存档（现在 ${names.size} 套）")
+            .setItems(items.toTypedArray()) { _, which ->
+                when {
+                    which == 0 -> askPresetName()
+                    which == items.size - 1 && names.isNotEmpty() -> askDeletePreset(names)
+                    else -> loadPreset(which - 1)
+                }
+            }
+            .show()
+    }
+
+    private fun askPresetName() {
+        val input = android.widget.EditText(this).apply {
+            hint = "比如：工作 / 娱乐 / 游戏"
+            setSingleLine()
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("这套叫什么")
+            .setView(input)
+            .setPositiveButton("保存") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isEmpty()) {
+                    Toast.makeText(this, "名字不能空", Toast.LENGTH_SHORT).show()
+                } else {
+                    savePreset(name)
+                    buildDesktopPage()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun askDeletePreset(names: List<String>) {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("删哪一套")
+            .setItems(names.toTypedArray()) { _, which ->
+                val arr = readPresets()
+                val keep = org.json.JSONArray()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (o.optString("name") != names[which]) keep.put(o)
+                }
+                writePresets(keep)
+                buildDesktopPage()
+                Toast.makeText(this, "已删除「${names[which]}」", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     /** 把通知栏的顺序一键灌进桌面槽位 */
@@ -2904,6 +3073,7 @@ class MainActivity : AppCompatActivity() {
      * 按下就通知所有父容器别拦截，松手再放开。
      */
     private fun disallowParentIntercept(seek: SeekBar) {
+        trackSeekBar(seek)
         seek.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN,
@@ -3038,47 +3208,83 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 点柱状某一行 → 弹出这个应用的打开记录。
-     * 一屏看全：多少次、什么时候开的、最近几条，再给个「看趋势」的出口。
+     * 点柱状某一行 → 二级菜单：这个应用最近一天 / 一周 / 一月的打开情况。
+     *
+     * 弹窗里能切档位，列表跟着变；底部还能跳到折线看趋势。
      */
     private fun showAppRecordsDialog(pkg: String) {
-        val records = NotifyCore.getOpenRecords(this)
-            .filter { it.first == pkg }
-            .sortedByDescending { it.second }
-        val total = records.size
-        val name = appLabelOf(pkg)
-
-        val box = LinearLayout(this).apply {
+        val ctx = this
+        val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dpToPx(20f), dpToPx(8f), dpToPx(20f), 0)
+            setPadding(dpToPx(20f), dpToPx(6f), dpToPx(20f), 0)
         }
-        box.addView(TextView(this).apply {
-            text = "$name · 打开 $total 次"
+
+        val title = TextView(ctx).apply {
+            text = appLabelOf(pkg)
             textSize = 14f
             setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(palette.textPrimary)
-            setPadding(0, 0, 0, dpToPx(8f))
-        })
+            setPadding(0, 0, 0, dpToPx(10f))
+        }
+        box.addView(title)
 
-        if (records.isEmpty()) {
-            box.addView(TextView(this).apply {
-                text = "还没有记录"
-                textSize = 12f
-                setTextColor(palette.textTertiary)
-            })
-        } else {
-            val fmt = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
-            for (r in records.take(12)) {
-                box.addView(TextView(this).apply {
-                    text = fmt.format(java.util.Date(r.second))
+        // 档位：一天 / 一周 / 一月
+        val chipRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dpToPx(8f))
+        }
+        val chipLabels = arrayOf("最近一天", "一周", "一月")
+        val chipDays = longArrayOf(1L, 7L, 30L)
+        val chips = ArrayList<TextView>(3)
+        var current = 0
+
+        val summary = TextView(ctx).apply {
+            textSize = 12f
+            setTextColor(palette.textSecondary)
+            setPadding(0, 0, 0, dpToPx(6f))
+        }
+        val listBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+        fun render() {
+            for ((i, chip) in chips.withIndex()) {
+                val on = i == current
+                chip.setTextColor(if (on) palette.accent else palette.textTertiary)
+                chip.background = if (on) roundedBg(palette.accentSoft, 12f) else null
+                chip.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            }
+            val since = System.currentTimeMillis() - chipDays[current] * 86_400_000L
+            val rows = NotifyCore.getOpenRecordsWithSource(ctx)
+                .filter { it.first == pkg && it.second >= since }
+                .sortedByDescending { it.second }
+            summary.text = "这段时间打开 ${rows.size} 次"
+            listBox.removeAllViews()
+            if (rows.isEmpty()) {
+                listBox.addView(TextView(ctx).apply {
+                    text = "这段时间没有打开过"
+                    textSize = 12f
+                    setTextColor(palette.textTertiary)
+                    setPadding(0, dpToPx(8f), 0, dpToPx(8f))
+                })
+                return
+            }
+            val fmt = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault())
+            for (r in rows.take(15)) {
+                val row = TextView(ctx).apply {
+                    val src = when (r.third) {
+                        NotifyCore.SRC_NOTIFY -> "通知栏"
+                        NotifyCore.SRC_WIDGET -> "桌面"
+                        else -> "未知"
+                    }
+                    text = fmt.format(java.util.Date(r.second)) + "    · " + src
                     textSize = 12f
                     setTextColor(palette.textSecondary)
-                    setPadding(0, dpToPx(4f), 0, dpToPx(4f))
-                })
+                    setPadding(0, dpToPx(5f), 0, dpToPx(5f))
+                }
+                listBox.addView(row)
             }
-            if (total > 12) {
-                box.addView(TextView(this).apply {
-                    text = "…… 还有 ${total - 12} 条"
+            if (rows.size > 15) {
+                listBox.addView(TextView(ctx).apply {
+                    text = "…… 还有 ${rows.size - 15} 条"
                     textSize = 11f
                     setTextColor(palette.textTertiary)
                     setPadding(0, dpToPx(4f), 0, 0)
@@ -3086,8 +3292,29 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("打开记录")
+        for (i in chipLabels.indices) {
+            val chip = TextView(ctx).apply {
+                text = chipLabels[i]
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setPadding(dpToPx(10f), dpToPx(5f), dpToPx(10f), dpToPx(5f))
+                setOnClickListener {
+                    current = i
+                    render()
+                }
+            }
+            chips.add(chip)
+            chipRow.addView(chip, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dpToPx(8f) })
+        }
+        box.addView(chipRow)
+        box.addView(summary)
+        box.addView(listBox)
+        render()
+
+        androidx.appcompat.app.AlertDialog.Builder(ctx)
+            .setTitle("打开情况")
             .setView(box)
             .setPositiveButton("看趋势") { _, _ -> selectAppForChart(pkg) }
             .setNegativeButton("关闭", null)
@@ -3435,6 +3662,14 @@ class MainActivity : AppCompatActivity() {
                 val counts = NotifyCore.getOpenCounts(this)
                 apps.sortedByDescending { counts[it.activityInfo.packageName] ?: 0 }
             }
+            3 -> {
+                // 最近用过的在前：按最后一次打开时间倒序
+                val lastUsed = HashMap<String, Long>()
+                for (r in NotifyCore.getOpenRecordsWithSource(this)) {
+                    if ((lastUsed[r.first] ?: 0L) < r.second) lastUsed[r.first] = r.second
+                }
+                apps.sortedByDescending { lastUsed[it.activityInfo.packageName] ?: 0L }
+            }
             else -> apps.sortedBy { label(it) }
         }
         return when (addedPosition) {
@@ -3595,7 +3830,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showPickerSortDialog() {
-        showChoiceDialog("选择列表排序", arrayOf("字母顺序", "新装在前", "用得多的在前"), pickerSort) { which ->
+        showChoiceDialog("选择列表排序", arrayOf("字母顺序", "新装在前", "用得多的在前", "最近用过的在前"), pickerSort) { which ->
             pickerSort = which
             saveData()
             refreshUI()
@@ -3914,7 +4149,12 @@ class MainActivity : AppCompatActivity() {
         for (i in selectedApps.indices) {
             val app = allApps.find { it.activityInfo.packageName == selectedApps[i] }
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 15, 0, 15) }
-            row.addView(ImageView(this).apply { layoutParams = LinearLayout.LayoutParams(100, 100); app?.let { setImageDrawable(it.loadIcon(pm)) } })
+            row.addView(ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(100, 100)
+                setImageDrawable(IconCache.getWithOverride(this@MainActivity, selectedApps[i]))
+                // 点图标 = 换图标（借用 / 相册 / 恢复）
+                setOnClickListener { showIconSourceDialog(selectedApps[i]) }
+            })
             val pinnedApps = NotifyCore.getPinnedApps(this)
             val isPinned = selectedApps[i] in pinnedApps
             row.addView(TextView(this).apply {
@@ -4220,7 +4460,7 @@ class MainActivity : AppCompatActivity() {
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 8).coerceIn(4, 10)
-        pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 2)
+        pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 3)
         widgetFollowNotify = prefs.getBoolean("widget_follow_notify", false)
         widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
         val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
