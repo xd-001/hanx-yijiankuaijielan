@@ -95,6 +95,8 @@ class MainActivity : AppCompatActivity() {
     private var pickerSort = 0
     /** 统计来源筛选：0 合计 / 1 通知栏 / 2 桌面插件 */
     private var statSource = 0
+    /** 桌面插件是否跟随通知栏（开着时槽位自动对齐已选列表） */
+    private var widgetFollowNotify = false
     private var srcChips: List<Pair<TextView, Int>> = emptyList()
     /** 图标页里「隐藏系统应用」「常用靠右」两行，切换后要就地改值文字 */
     private var hideSystemRow: View? = null
@@ -191,6 +193,7 @@ class MainActivity : AppCompatActivity() {
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 8).coerceIn(4, 10)
         pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 2)
+        widgetFollowNotify = prefs.getBoolean("widget_follow_notify", false)
         widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
         val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
         val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..3 }
@@ -945,6 +948,49 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textTertiary)
             setPadding(0, 0, 0, dpToPx(14f))
         })
+
+        // 快捷操作：一键灌入 / 跟随开关 / 极速多选
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dpToPx(6f), 0, dpToPx(10f))
+        }
+        actionRow.addView(TextView(this).apply {
+            text = "从通知栏复制"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(palette.accent)
+            background = roundedBg(palette.accentSoft, 14f)
+            setPadding(dpToPx(12f), dpToPx(7f), dpToPx(12f), dpToPx(7f))
+            setOnClickListener { copyFromNotification() }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dpToPx(8f) })
+        actionRow.addView(TextView(this).apply {
+            text = if (widgetFollowNotify) "跟随通知栏 ✓" else "跟随通知栏"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(if (widgetFollowNotify) palette.accent else palette.textSecondary)
+            background = if (widgetFollowNotify) roundedBg(palette.accentSoft, 14f) else roundedBg(palette.card, 14f)
+            setPadding(dpToPx(12f), dpToPx(7f), dpToPx(12f), dpToPx(7f))
+            setOnClickListener {
+                widgetFollowNotify = !widgetFollowNotify
+                if (widgetFollowNotify) copyFromNotification() else saveData()
+                buildDesktopPage()
+            }
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        desktopPage.addView(actionRow)
+
+        // 极速多选：一次勾一批塞进槽位
+        desktopPage.addView(TextView(this).apply {
+            text = "➕ 极速多选（一次选多个填进槽位）"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(palette.textPrimary)
+            background = roundedBg(palette.card, 12f)
+            setPadding(0, dpToPx(12f), 0, dpToPx(12f))
+            setOnClickListener { showWidgetMultiPicker() }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(10f) })
 
         // 外观：背景色 + 透明度（从设置页搬过来的）
         desktopPage.addView(TextView(this).apply {
@@ -2120,6 +2166,110 @@ class MainActivity : AppCompatActivity() {
             )
         }
         return box
+    }
+
+    /** 把通知栏的顺序一键灌进桌面槽位 */
+    private fun copyFromNotification() {
+        val ordered = NotifyCore.orderedForDisplay(this)
+        val capacity = widgetCols * widgetRows
+        for (i in widgetSlots.indices) {
+            widgetSlots[i] = if (i < capacity) ordered.getOrNull(i) else null
+        }
+        saveData()
+        WidgetUpdater.refreshAll(this)
+        buildDesktopPage()
+        Toast.makeText(this, "已按通知栏顺序填好", Toast.LENGTH_SHORT).show()
+    }
+
+    /**
+     * 桌面页专属的极速多选：勾一批应用，按勾选顺序依次塞进空槽位。
+     * 跟图标页那个相比少了「排序/位置」的复杂度，只做「填进去」这件事。
+     */
+    private fun showWidgetMultiPicker() {
+        val pm = packageManager
+        val all = visibleApps().mapNotNull { r ->
+            val pkg = r.activityInfo.packageName
+            runCatching {
+                Triple(pkg, r.loadLabel(pm).toString(), pm.getApplicationIcon(pkg))
+            }.getOrNull()
+        }.sortedBy { it.second }
+
+        val picked = LinkedHashSet<String>()
+        // 已在槽位里的先勾上，形成「现在的样子」
+        val capacity = widgetCols * widgetRows
+        for (i in 0 until capacity) widgetSlots[i]?.let { if (!it.contains("@")) picked.add(it) }
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(16f), dpToPx(6f), dpToPx(16f), 0)
+        }
+        val counter = TextView(this).apply {
+            text = "已选 ${picked.size} / $capacity"
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+            setPadding(0, 0, 0, dpToPx(8f))
+        }
+        box.addView(counter)
+
+        val grid = GridView(this).apply {
+            numColumns = 4
+            verticalSpacing = dpToPx(10f)
+            horizontalSpacing = dpToPx(6f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(340f)
+            )
+        }
+        grid.adapter = object : BaseAdapter() {
+            override fun getCount() = all.size
+            override fun getItem(position: Int) = all[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val ctx = this@MainActivity
+                val cell = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(dpToPx(4f), dpToPx(6f), dpToPx(4f), dpToPx(6f))
+                }
+                val item = all[position]
+                val on = picked.contains(item.first)
+                cell.addView(ImageView(ctx).apply {
+                    setImageDrawable(item.third)
+                    alpha = if (on) 1f else 0.55f
+                }, LinearLayout.LayoutParams(dpToPx(40f), dpToPx(40f)))
+                cell.addView(TextView(ctx).apply {
+                    text = item.second
+                    textSize = 9f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER
+                    setTextColor(if (on) palette.accent else palette.textTertiary)
+                })
+                cell.setOnClickListener {
+                    if (picked.contains(item.first)) picked.remove(item.first)
+                    else if (picked.size < capacity) picked.add(item.first)
+                    else Toast.makeText(ctx, "最多 $capacity 个，先取消几个", Toast.LENGTH_SHORT).show()
+                    counter.text = "已选 ${picked.size} / $capacity"
+                    notifyDataSetChanged()
+                }
+                return cell
+            }
+        }
+        box.addView(grid)
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("极速多选填槽位")
+            .setView(box)
+            .setPositiveButton("填入") { _, _ ->
+                val orderedList = picked.toList()
+                for (i in widgetSlots.indices) {
+                    widgetSlots[i] = if (i < capacity) orderedList.getOrNull(i) else null
+                }
+                saveData()
+                WidgetUpdater.refreshAll(this)
+                buildDesktopPage()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     /** 交换两个插件槽位（只影响桌面插件，不动通知栏的 selected_apps） */
@@ -3701,6 +3851,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshUI() {
+        // 跟随通知栏时，每次刷新顺带把槽位对齐一次
+        if (widgetFollowNotify) {
+            runCatching { copyFromNotification() }
+        }
         val pm = packageManager
         if (::previewContainer.isInitialized) fillPreview(previewContainer)
         if (::appsPreviewContainer.isInitialized) fillPreview(appsPreviewContainer)
@@ -3790,6 +3944,7 @@ class MainActivity : AppCompatActivity() {
             .putInt("widget_bg_alpha", widgetAlpha)
             .putInt("widget_cols", widgetCols)
             .putInt("picker_sort", pickerSort)
+            .putBoolean("widget_follow_notify", widgetFollowNotify)
             .putInt("widget_rows", widgetRows)
             .putString("card_order", cardOrder.joinToString(","))
             .also { ed ->
@@ -4016,6 +4171,7 @@ class MainActivity : AppCompatActivity() {
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 8).coerceIn(4, 10)
         pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 2)
+        widgetFollowNotify = prefs.getBoolean("widget_follow_notify", false)
         widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
         val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
         val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..3 }
