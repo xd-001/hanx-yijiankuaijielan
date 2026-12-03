@@ -80,7 +80,14 @@ object WidgetUpdater {
             val id = res.getIdentifier("$prefix$slotIndex", "id", pkgName)
             if (id == 0) continue
             val pkg = apps[i]
-            val bmp = iconBitmap(context, pkg) ?: continue
+            // RemoteViews 走 Binder，总量上限 1MB。按槽位数反推单张尺寸，
+            // 超了会整个更新静默失败、插件只剩白底
+            val iconSize = when {
+                capacity <= 10 -> 80
+                capacity <= 20 -> 64
+                else -> 56
+            }
+            val bmp = iconBitmap(context, pkg, iconSize) ?: continue
             rv.setImageViewBitmap(id, bmp)
             rv.setViewVisibility(id, View.VISIBLE)
 
@@ -128,10 +135,9 @@ object WidgetUpdater {
             .getString("selected_apps", "") ?: "")
             .split(",").filter { it.isNotEmpty() }
 
-    private fun iconBitmap(context: Context, pkg: String): Bitmap? = try {
+    private fun iconBitmap(context: Context, pkg: String, size: Int): Bitmap? = try {
         // 自定义图标优先（借用 / 相册）
         val drawable = AppIcons.drawable(context, pkg) ?: context.packageManager.getApplicationIcon(pkg)
-        val size = 96
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         drawable.setBounds(0, 0, size, size)
