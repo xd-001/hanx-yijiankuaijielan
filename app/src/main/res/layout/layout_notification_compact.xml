@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingVertical="2dp">
+    android:paddingVertical="12dp">
 
     <LinearLayout android:id="@+id/row0" android:layout_width="match_parent" android:layout_height="32dp" android:orientation="horizontal" android:visibility="gone">
         <ImageView android:id="@+id/icon0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:padding="4dp" android:scaleType="fitCenter" android:visibility="gone" />
