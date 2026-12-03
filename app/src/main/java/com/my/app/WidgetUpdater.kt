@@ -58,6 +58,10 @@ object WidgetUpdater {
         val pm = context.packageManager
 
         val apps = selectedApps(context).take(capacity)
+        android.util.Log.d(
+            "QuickWidget",
+            "build id=$appWidgetId cols=$cols rows=$rows capacity=$capacity apps=${apps.size}"
+        )
 
         // 行容器：超出 rows 的行整行藏掉
         for (r in 0 until MAX_ROWS) {
@@ -85,12 +89,14 @@ object WidgetUpdater {
             // 清晰度与 1MB 上限的平衡点：
             // 一加 13 上 10 列 ≈ 118px/格，20 列 ≈ 59px/格。
             // 图标像素尽量贴近格子像素；总量控制在 700KB 以内留余量。
+            // 保守一档：ColorOS 的 launcher 会在切页/重启时反复 forceUpdate，
+            // 传输量必须留足余量，否则偶发丢包就退化成白块
             val iconSize = when {
-                capacity <= 8 -> 108
-                capacity <= 12 -> 96
-                capacity <= 18 -> 80
-                capacity <= 24 -> 72
-                else -> 64
+                capacity <= 8 -> 96
+                capacity <= 12 -> 88
+                capacity <= 18 -> 72
+                capacity <= 24 -> 64
+                else -> 56
             }
             val bmp = iconBitmap(context, pkg, iconSize) ?: continue
             rv.setImageViewBitmap(id, bmp)

@@ -20,7 +20,9 @@ class QuickWidgetWideProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         for (id in appWidgetIds) {
-            val views = runCatching { WidgetUpdater.build(context, id, wide = true) }.getOrNull() ?: continue
+            val views = runCatching { WidgetUpdater.build(context, id, wide = true) }
+                .onFailure { android.util.Log.e("QuickWidget", "build failed id=$id", it) }
+                .getOrNull() ?: continue
             runCatching { appWidgetManager.updateAppWidget(id, views) }
         }
     }
@@ -32,7 +34,9 @@ class QuickWidgetWideProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: Bundle
     ) {
-        val views = runCatching { WidgetUpdater.build(context, appWidgetId, wide = true) }.getOrNull() ?: return
+        val views = runCatching { WidgetUpdater.build(context, appWidgetId, wide = true) }
+            .onFailure { android.util.Log.e("QuickWidget", "rebuild failed id=$appWidgetId", it) }
+            .getOrNull() ?: return
         runCatching { appWidgetManager.updateAppWidget(appWidgetId, views) }
     }
 }
