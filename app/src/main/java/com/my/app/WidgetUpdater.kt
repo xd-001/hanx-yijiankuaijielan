@@ -44,6 +44,34 @@ object WidgetUpdater {
         }
     }
 
+    /**
+     * 强制重建：桌面变白块时的自救。
+     *
+     * ColorOS 的 launcher 有时会丢掉 RemoteViews 又不重新请求，
+     * 表现就是一整块白。先塞一个最小视图打断它的缓存，
+     * 再下发真正的视图，逼它走一次完整的重新绑定。
+     */
+    fun forceRebuild(context: Context) {
+        val mgr = AppWidgetManager.getInstance(context)
+        for (cls in listOf(
+            QuickWidgetWideProvider::class.java,
+            QuickWidgetTallProvider::class.java
+        )) {
+            val ids = runCatching {
+                mgr.getAppWidgetIds(ComponentName(context, cls))
+            }.getOrDefault(IntArray(0))
+            for (id in ids) {
+                runCatching {
+                    mgr.updateAppWidget(id, RemoteViews(context.packageName, R.layout.widget_stub))
+                    val wide = cls == QuickWidgetWideProvider::class.java
+                    mgr.updateAppWidget(id, build(context, id, wide))
+                }.onFailure {
+                    CrashLog.log(context, "强制重建失败", "widgetId=$id", it)
+                }
+            }
+        }
+    }
+
     fun build(context: Context, appWidgetId: Int, wide: Boolean): RemoteViews {
         val layoutRes = if (wide) R.layout.widget_quick_wide else R.layout.widget_quick_tall
         val rv = RemoteViews(context.packageName, layoutRes)
@@ -98,7 +126,12 @@ object WidgetUpdater {
                 capacity <= 24 -> 64
                 else -> 56
             }
-            val bmp = iconBitmap(context, pkg, iconSize) ?: continue
+            // 槽位里可能是「动作」而不是应用
+            val bmp = if (QuickActions.isAction(pkg)) {
+                QuickActions.bitmap(context, pkg, iconSize)
+            } else {
+                iconBitmap(context, pkg, iconSize)
+            } ?: continue
             rv.setImageViewBitmap(id, bmp)
             rv.setViewVisibility(id, View.VISIBLE)
 

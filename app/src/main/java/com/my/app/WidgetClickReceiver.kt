@@ -67,6 +67,16 @@ class WidgetClickReceiver : BroadcastReceiver() {
     }
 
     private fun launchApp(context: Context, pkg: String) {
+        // 动作（手电筒 / 扫码 / 付款码）：直接执行，失败给个提示
+        if (QuickActions.isAction(pkg)) {
+            val err = QuickActions.execute(context, pkg)
+            if (err != null) {
+                Handler(Looper.getMainLooper()).post {
+                    android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
         // pkg 可能是「包名@999」形式的分身，统一交给 AppCloner
         runCatching { AppCloner.launch(context, pkg) }
     }

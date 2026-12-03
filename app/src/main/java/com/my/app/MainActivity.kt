@@ -1008,6 +1008,22 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(10f) })
 
+        // 白块自救：强制重新下发一次 RemoteViews
+        desktopPage.addView(TextView(this).apply {
+            text = "重新加载插件（桌面变白时点这里）"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(palette.textPrimary)
+            background = roundedBg(palette.card, 12f)
+            setPadding(0, dpToPx(12f), 0, dpToPx(12f))
+            setOnClickListener {
+                WidgetUpdater.forceRebuild(this@MainActivity)
+                Toast.makeText(this@MainActivity, "已重新下发，回桌面看看", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(10f) })
+
         // 配置存档
         desktopPage.addView(TextView(this).apply {
             text = "配置存档（存几套布局来回切）"
@@ -1195,15 +1211,26 @@ class MainActivity : AppCompatActivity() {
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
         if (pkg != null) {
-            try {
-                icon.setImageDrawable(AppIcons.drawable(this@MainActivity, pkg) ?: packageManager.getApplicationIcon(pkg))
-            } catch (e: Exception) {
-                // 应用被卸载，留空
+            if (QuickActions.isAction(pkg)) {
+                icon.setImageDrawable(QuickActions.drawable(this, pkg))
+            } else {
+                try {
+                    icon.setImageDrawable(
+                        AppIcons.drawable(this@MainActivity, pkg)
+                            ?: packageManager.getApplicationIcon(pkg)
+                    )
+                } catch (e: Exception) {
+                    // 应用被卸载，留空
+                }
             }
         }
         row.addView(icon, LinearLayout.LayoutParams(dpToPx(28f), dpToPx(28f)).apply { rightMargin = dpToPx(10f) })
         row.addView(TextView(this).apply {
-            text = if (pkg == null) "空位" else appLabelOf(pkg)
+            text = when {
+                pkg == null -> "空位"
+                QuickActions.isAction(pkg) -> QuickActions.label(pkg)
+                else -> appLabelOf(pkg)
+            }
             textSize = 12f
             setTextColor(if (pkg == null) palette.textTertiary else palette.textPrimary)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -1380,10 +1407,16 @@ class MainActivity : AppCompatActivity() {
                 labels.add(appLabelOf(pkg) + "（分身）" + if (usedElsewhere.contains(cid)) "   ✓已用" else "")
             }
         }
+        // 快捷动作排在最前，跟应用区分开
+        val actionIds = QuickActions.ALL.map { it.id }
+        val actionLabels = QuickActions.ALL.map { "〔动作〕" + it.label + "  " + it.desc }
+        val allLabels = (actionLabels + labels).toTypedArray()
+        val allIds = actionIds + ids
+
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("放到第 ${index + 1} 格")
-            .setItems(labels.toTypedArray()) { _, which ->
-                widgetSlots[index] = ids[which]
+            .setItems(allLabels) { _, which ->
+                widgetSlots[index] = allIds[which]
                 saveData()
                 WidgetUpdater.refreshAll(this)
                 buildDesktopPage()
@@ -2310,7 +2343,11 @@ class MainActivity : AppCompatActivity() {
                 }
                 val pkg = widgetSlots.getOrNull(idx) ?: ordered.getOrNull(idx)
                 if (pkg != null && idx < capacity) {
-                    val d = IconCache.getWithOverride(this, AppCloner.realPkg(pkg))
+                    val d = if (QuickActions.isAction(pkg)) {
+                        QuickActions.drawable(this, pkg)
+                    } else {
+                        IconCache.getWithOverride(this, AppCloner.realPkg(pkg))
+                    }
                     if (d != null) cell.setImageDrawable(d) else cell.visibility = View.INVISIBLE
                 } else {
                     cell.visibility = View.INVISIBLE
