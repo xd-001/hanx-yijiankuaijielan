@@ -967,6 +967,48 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dpToPx(14f))
         })
 
+        // 快捷动作条：一眼可见，点一下填进第一个空位
+        desktopPage.addView(TextView(this).apply {
+            text = "快捷动作"
+            textSize = 12f
+            setTextColor(palette.textSecondary)
+            setPadding(0, dpToPx(6f), 0, dpToPx(6f))
+        })
+        val actionStrip = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+        }
+        val actionRowInner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        for (act in QuickActions.ALL) {
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dpToPx(10f), dpToPx(8f), dpToPx(10f), dpToPx(8f))
+                background = roundedBg(palette.card, 12f)
+                setOnClickListener { addActionToFirstEmptySlot(act.id) }
+            }
+            cell.addView(ImageView(this).apply {
+                setImageDrawable(QuickActions.drawable(this@MainActivity, act.id))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, LinearLayout.LayoutParams(dpToPx(42f), dpToPx(42f)))
+            cell.addView(TextView(this).apply {
+                text = act.label
+                textSize = 10f
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setTextColor(palette.textSecondary)
+            })
+            actionRowInner.addView(cell, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dpToPx(8f) })
+        }
+        actionStrip.addView(actionRowInner)
+        desktopPage.addView(actionStrip, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(10f) })
+
         // 快捷操作：一键灌入 / 跟随开关 / 极速多选
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1535,7 +1577,6 @@ class MainActivity : AppCompatActivity() {
             else -> "完整卡片"
         }) { showStatusStyleDialog() }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
-        settingsRow("错误日志", "${CrashLog.files(this).size} 条") { showCrashLogDialog() }
         settingsRow("跟随系统夜间", if (AppTheme.isFollowingNight(this)) "开" else "关") { toggleFollowNight() }
         if (AppTheme.isFollowingNight(this)) {
             settingsRow(
@@ -1559,7 +1600,8 @@ class MainActivity : AppCompatActivity() {
         settingsRow("导入配置", "选文件或粘贴") { showImportDialog() }
 
         settingsGroup("其他")
-        settingsRow("使用说明", "自启 / 锁任务 / 白名单") { showPage(guidePage) }
+        settingsRow("错误日志", "${CrashLog.files(this).size} 条") { showCrashLogDialog() }
+        settingsRow("使用说明", "怎么用 / 自启 / 锁任务") { showPage(guidePage) }
         settingsRow("桌面插件", "横版 4×2 / 竖版 2×4") { showWidgetTip() }
         settingsRow("关于", "v${appVersion()} · 更新记录") { showPage(aboutPage) }
     }
@@ -2563,6 +2605,31 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "已删除「${names[which]}」", Toast.LENGTH_SHORT).show()
             }
             .show()
+    }
+
+    /** 把动作放进第一个空格子；满了就提示 */
+    private fun addActionToFirstEmptySlot(actionId: String) {
+        val capacity = widgetCols * widgetRows
+        val empty = (0 until capacity).firstOrNull { widgetSlots.getOrNull(it) == null }
+            ?: (0 until capacity).firstOrNull { widgetSlots.getOrNull(it) != actionId }
+        if (empty == null) {
+            Toast.makeText(this, "格子满了，先腾一个位置", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // 已经在某个格子里就不再重复放
+        if (widgetSlots.contains(actionId)) {
+            Toast.makeText(this, "「${QuickActions.label(actionId)}」已经在桌面上了", Toast.LENGTH_SHORT).show()
+            return
+        }
+        widgetSlots[empty] = actionId
+        saveData()
+        WidgetUpdater.refreshAll(this)
+        buildDesktopPage()
+        Toast.makeText(
+            this,
+            "已放到第 ${empty + 1} 格：${QuickActions.label(actionId)}",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     /** 覆盖前先问一句 —— 这个操作不可撤销，误触代价太大 */
