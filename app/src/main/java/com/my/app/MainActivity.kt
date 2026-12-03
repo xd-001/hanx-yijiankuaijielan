@@ -3467,10 +3467,9 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dpToPx(6f), 0, 0, 0)
             })
             row.addView(head)
-            row.setOnClickListener {
-                // 再点一次同一个 = 回到全部，省得非得去点环形图中间
-                selectAppForChart(if (selectedPkg == item.first) null else item.first)
-            }
+            // 点整行 → 二级菜单（最近一天/一周/一月 + 每次打开时间）
+            // 想切折线的话，弹窗里有「看趋势」按钮
+            row.setOnClickListener { showAppRecordsDialog(item.first) }
 
             // 横条：外层是轨道，内层按比例铺
             val track = LinearLayout(this).apply {
