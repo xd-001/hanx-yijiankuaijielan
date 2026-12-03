@@ -91,6 +91,8 @@ class MainActivity : AppCompatActivity() {
     private var tvChartTitle: TextView? = null
     /** 拖动中的槽位下标（桌面页预览用） */
     private var dragFromIndex = -1
+    /** 图标页预览拖动起点 */
+    private var dragFromPreview = -1
     /** 图标选择列表排序：0 字母 / 1 安装时间新在前 / 2 使用频率高在前 */
     private var pickerSort = 0
     /** 统计来源筛选：0 合计 / 1 通知栏 / 2 桌面插件 */
@@ -311,7 +313,7 @@ class MainActivity : AppCompatActivity() {
                 .apply { topMargin = dpToPx(4f) }
         )
 
-        appsPage.addView(TextView(this).apply { text = "⚙️ 每行显示几个图标？ (4 ~ 10个)"; textSize = 14f; setPadding(0, 24, 0, 10); setTextColor(palette.textSecondary) })
+        appsPage.addView(TextView(this).apply { text = "每行显示几个图标（4 ~ 10 个）"; textSize = 14f; setPadding(0, 24, 0, 10); setTextColor(palette.textSecondary) })
         val seekBar = SeekBar(this).apply {
             max = 6 
             progress = columnsPerRow - 4
@@ -357,7 +359,7 @@ class MainActivity : AppCompatActivity() {
         appsPage.addView(btnHideApps)
 
         val btnAdd = Button(this).apply {
-            text = "➕ 打开网格极速多选"
+            text = "打开网格极速多选"
             setPadding(0, 20, 0, 20)
             setOnClickListener { showGridAddDialog() }
         }
@@ -994,7 +996,7 @@ class MainActivity : AppCompatActivity() {
 
         // 极速多选：一次勾一批塞进槽位
         desktopPage.addView(TextView(this).apply {
-            text = "➕ 极速多选（一次选多个填进槽位）"
+            text = "极速多选（一次选多个填进槽位）"
             textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(palette.textPrimary)
@@ -1007,7 +1009,7 @@ class MainActivity : AppCompatActivity() {
 
         // 配置存档
         desktopPage.addView(TextView(this).apply {
-            text = "💾 配置存档（存几套布局来回切）"
+            text = "配置存档（存几套布局来回切）"
             textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(palette.textPrimary)
@@ -1754,7 +1756,7 @@ class MainActivity : AppCompatActivity() {
             "全部自己排（手动队列顺序）",
             "全部按打开频率",
             "第一行定死 + 其余按频率",
-            "置顶优先（队列里点 ☆ 指定）"
+            "置顶优先（在队列里点星标指定）"
         )
         showChoiceDialog("排序方式", opts, NotifyCore.getSortMode(this)) { which ->
             getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
@@ -2344,9 +2346,9 @@ class MainActivity : AppCompatActivity() {
             arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotEmpty() }?.let { names.add(it) }
         }
         val items = ArrayList<String>()
-        items.add("💾 保存当前为新的一套")
+        items.add("保存当前为新的一套")
         items.addAll(names)
-        if (names.isNotEmpty()) items.add("🗑 删除某一套")
+        if (names.isNotEmpty()) items.add("删除某一套")
 
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("配置存档（现在 ${names.size} 套）")
@@ -3696,7 +3698,7 @@ class MainActivity : AppCompatActivity() {
 
         val tvCounter = TextView(this).apply {
             text = buildString {
-                append("✨ 连点选择 · 长按可卸载：已选 ${tempSelectedPkgs.size} / ${displayApps.size} 个")
+                append("连点选择 · 长按可卸载：已选 ${tempSelectedPkgs.size} / ${displayApps.size} 个")
                 val freshCount = displayApps.count { newApps.contains(it.activityInfo.packageName) }
                 if (freshCount > 0) append(" · 🆕 $freshCount 个新安装")
             }
@@ -3752,7 +3754,7 @@ class MainActivity : AppCompatActivity() {
                 mask.visibility = View.VISIBLE
                 mask.setBackgroundColor(Color.parseColor("#884CAF50"))
             }
-            tvCounter.text = "✨ 连点选择 · 长按可卸载：已选 ${tempSelectedPkgs.size} / ${displayApps.size} 个"
+            tvCounter.text = "连点选择 · 长按可卸载：已选 ${tempSelectedPkgs.size} / ${displayApps.size} 个"
         }
 
         gridView.setOnItemLongClickListener { _, _, position, _ ->
@@ -4011,6 +4013,28 @@ class MainActivity : AppCompatActivity() {
                     clipToOutline = true
                     setImageDrawable(IconCache.getWithOverride(this@MainActivity, previewApps[idx]))
                     setOnClickListener { onPreviewTap(idx) }
+                    // 长按拖动 = 直接换位（和桌面页预览同一套手感）
+                    setOnLongClickListener {
+                        if (NotifyCore.sortMode(this@MainActivity) != NotifyCore.SORT_MANUAL) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "先到「排序方式」切成手动，才能拖",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@setOnLongClickListener true
+                        }
+                        dragFromPreview = idx
+                        android.view.View.DragShadowBuilder(it).let { sh ->
+                            it.startDragAndDrop(null, sh, null, 0)
+                        }
+                        true
+                    }
+                    setOnDragListener { _, ev ->
+                        if (ev.action == android.view.DragEvent.ACTION_DROP) {
+                            swapPreviewItems(dragFromPreview, idx)
+                            true
+                        } else false
+                    }
                 }
 
                 // 长按进入拖拽：拿系统拖拽能力，阴影和跟手它是现成的
@@ -4069,6 +4093,19 @@ class MainActivity : AppCompatActivity() {
                 )
             )
         }
+    }
+
+    /** 图标页预览拖动换位：改的是通知栏顺序（selectedApps） */
+    private fun swapPreviewItems(from: Int, to: Int) {
+        if (from < 0 || to < 0 || from == to) return
+        if (from >= selectedApps.size || to >= selectedApps.size) return
+        val tmp = selectedApps[from]
+        selectedApps[from] = selectedApps[to]
+        selectedApps[to] = tmp
+        dragFromPreview = -1
+        saveData()
+        refreshUI()
+        NotifyCore.refreshNow(this)
     }
 
     /** 刷新所有预览（图标页 + 已选列表预览）：换图标、改排序后都得叫一次 */
@@ -4173,7 +4210,7 @@ class MainActivity : AppCompatActivity() {
             val pinnedApps = NotifyCore.getPinnedApps(this)
             val isPinned = selectedApps[i] in pinnedApps
             row.addView(TextView(this).apply {
-                text = (app?.loadLabel(pm) ?: "未知").let { if (isPinned) "📌 $it" else it }
+                text = (app?.loadLabel(pm) ?: "未知").let { if (isPinned) "★ $it" else it }
                 textSize = 16f
                 setPadding(30, 0, 0, 0)
                 setTextColor(if (isPinned) palette.accent else palette.textSecondary)
@@ -4187,7 +4224,7 @@ class MainActivity : AppCompatActivity() {
             })
             // 【新增】置顶开关：切 pinned_apps，不改手动队列；若当前不是置顶档则自动切过去
             row.addView(Button(this).apply {
-                text = if (isPinned) "📌" else "☆"
+                text = if (isPinned) "置顶" else "星标"
                 setTextColor(if (isPinned) palette.accent else palette.textSecondary)
                 layoutParams = LinearLayout.LayoutParams(120, -2)
                 setOnClickListener { togglePin(i) }

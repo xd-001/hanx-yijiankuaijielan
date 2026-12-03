@@ -225,7 +225,7 @@ data class AppTheme(
                 APPEARANCE_DARK -> AppTheme(
                     appearance = appearance,
                     accentId = idx,
-                    bg = Color.parseColor("#0B0B0D"),
+                    bg = Color.parseColor("#121418"),
                     card = Color.parseColor("#151517"),
                     cardSoft = Color.parseColor("#1E1E22"),
                     track = Color.parseColor("#08080A"),
