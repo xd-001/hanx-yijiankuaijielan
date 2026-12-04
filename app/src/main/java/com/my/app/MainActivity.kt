@@ -1283,6 +1283,15 @@ class MainActivity : AppCompatActivity() {
             background = roundedBg(palette.card, 12f)
         }
 
+        // 序号：小一号灰字，光看它在第几格
+        row.addView(TextView(this).apply {
+            text = "${index + 1}"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(palette.textTertiary)
+            minWidth = dpToPx(18f)
+        })
+
         val icon = ImageView(this)
         row.addView(icon, LinearLayout.LayoutParams(dpToPx(34f), dpToPx(34f)))
 
