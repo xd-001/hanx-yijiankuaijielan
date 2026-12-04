@@ -111,7 +111,9 @@ data class AppTheme(
         fun readAppearance(context: Context): Int {
             val v = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getInt(KEY_APPEARANCE, APPEARANCE_LIGHT)
-            return if (v in 0..APPEARANCE_GREEN) v else APPEARANCE_LIGHT
+            // 上界要跟着 appearanceOrder 走，别再写死某个常量 ——
+            // 之前写成 0..APPEARANCE_GREEN，新增的雾蓝/藕粉/淡紫都被判非法了
+            return if (v in appearanceOrder) v else APPEARANCE_LIGHT
         }
 
         fun readAccent(context: Context): Int {
