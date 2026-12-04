@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvChartNumber: TextView
     private lateinit var tvChartDelta: TextView
     private lateinit var segToday: TextView
+    private lateinit var seg8h: TextView
     private lateinit var segSeven: TextView
     private lateinit var segMonth: TextView
     private lateinit var segAll: TextView
@@ -3438,6 +3439,7 @@ class MainActivity : AppCompatActivity() {
                 "现在"
             )
         }
+        5 -> listOf(hourLabel(7), hourLabel(5), hourLabel(3), hourLabel(1), "现在")
         1 -> axisLabelsForDays(7)
         2 -> axisLabelsForDays(30)
         else -> listOf(monthLabel(11), monthLabel(8), monthLabel(5), monthLabel(2), monthLabel(0))
@@ -3637,10 +3639,12 @@ class MainActivity : AppCompatActivity() {
             background = roundedBg(palette.track, 18f)
         }
         segToday = segmentItem("今日", 0)
+        seg8h = segmentItem("8 小时", 5)
         segSeven = segmentItem("7 天", 1)
         segMonth = segmentItem("一个月", 2)
         segAll = segmentItem("全部", 3)
         seg.addView(segToday, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        seg.addView(seg8h, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         seg.addView(segSeven, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         seg.addView(segMonth, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         seg.addView(segAll, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
@@ -3876,7 +3880,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSegments() {
         if (!::segToday.isInitialized) return
-        val items = listOf(segToday to 0, segSeven to 1, segMonth to 2, segAll to 3)
+        val items = listOf(segToday to 0, seg8h to 5, segSeven to 1, segMonth to 2, segAll to 3)
         for ((view, range) in items) {
             val active = chartRange == range
             view.background = if (active) roundedBg(palette.card, 12f) else null
@@ -3934,6 +3938,7 @@ class MainActivity : AppCompatActivity() {
         val start = NotifyCore.dayStart(now)
         return when (chartRange) {
             0 -> start
+            5 -> now - 8 * 3_600_000L   // 过去 8 小时（滚动，跨天也能看趋势）
             1 -> start - 6 * 86_400_000L
             2 -> start - 29 * 86_400_000L
             else -> 0L
@@ -3956,6 +3961,7 @@ class MainActivity : AppCompatActivity() {
         val focus = selectedPkg
         when (chartRange) {
             0 -> values = NotifyCore.seriesHourlyToday(this, focus)
+            5 -> values = NotifyCore.seriesHourly(this, 8, focus)
             1 -> values = NotifyCore.seriesDaily(this, 7, focus)
             2 -> values = NotifyCore.seriesDaily(this, 30, focus)
             else -> values = NotifyCore.seriesMonthly(this, 12, focus)
@@ -3968,6 +3974,7 @@ class MainActivity : AppCompatActivity() {
                 val diff = todayOpenCount() - yesterdayOpenCount()
                 if (diff >= 0) "较昨日 +$diff" else "较昨日 $diff"
             }
+            5 -> "近 8 小时"
             1 -> "近 7 天"
             2 -> "近 30 天"
             else -> "累计"
