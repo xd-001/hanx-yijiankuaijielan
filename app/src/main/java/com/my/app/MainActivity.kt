@@ -2721,7 +2721,7 @@ class MainActivity : AppCompatActivity() {
 
         fun refreshCounter() {
             counter.text = if (toWidget) {
-                "已选 ${picked.size} / $capacity　·　绿色=通知栏有　红色=两处都有"
+                "已选 ${picked.size} / 30　·　当前布局显示 $capacity 个　·　绿=通知栏有 红=两边都有"
             } else {
                 "已选 ${picked.size} 个　·　绿色=桌面有　红色=两处都有"
             }
@@ -2784,8 +2784,10 @@ class MainActivity : AppCompatActivity() {
             if (picked.contains(row.id)) {
                 picked.remove(row.id)
             } else {
-                if (toWidget && picked.size >= capacity) {
-                    Toast.makeText(this, "最多 $capacity 个，先取消几个", Toast.LENGTH_SHORT).show()
+                // 上限按槽位池算（30），不按当前行列 ——
+                // 先选够再调行列，比被 21 卡住顺手
+                if (toWidget && picked.size >= 30) {
+                    Toast.makeText(this, "最多 30 个", Toast.LENGTH_SHORT).show()
                     return@setOnItemClickListener
                 }
                 picked.add(row.id)
@@ -2832,19 +2834,45 @@ class MainActivity : AppCompatActivity() {
             ))
         }
 
-        val title = if (toWidget) "选择桌面图标（上限 $capacity）" else "选择通知栏应用"
+        val title = if (toWidget) "选择桌面图标（最多 30 个）" else "选择通知栏应用"
         newDialog()
             .setTitle(title)
             .setView(body)
+            .setNeutralButton("清空") { _, _ ->
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("清空已选")
+                    .setMessage(if (toWidget) "会清掉桌面全部 $capacity 个格子。\n\n清空后没法撤销。" else "会清掉通知栏全部应用。")
+                    .setPositiveButton("清空") { _, _ ->
+                        picked.clear()
+                        if (!toWidget) {
+                            selectedApps.clear()
+                            saveData()
+                            refreshUI()
+                            NotifyCore.refreshNow(this)
+                        }
+                        Toast.makeText(this, "已清空", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
             .setPositiveButton("保存") { _, _ ->
                 if (toWidget) {
                     val list = picked.toList()
+                    // 全存进 30 格：当前显示不下也先留着，调大行列就出来了
                     for (i in widgetSlots.indices) {
-                        widgetSlots[i] = if (i < capacity) list.getOrNull(i) else null
+                        widgetSlots[i] = list.getOrNull(i)
                     }
                     saveData()
                     WidgetUpdater.refreshAll(this)
                     buildDesktopPage()
+                    val hidden = (list.size - capacity).coerceAtLeast(0)
+                    if (hidden > 0) {
+                        Toast.makeText(
+                            this,
+                            "已保存。当前布局只能显示 $capacity 个，还有 $hidden 个调大行列后出现",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 } else {
                     selectedApps.clear()
                     selectedApps.addAll(picked)
