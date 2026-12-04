@@ -47,8 +47,11 @@ class WidgetClickReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         setHighlight(appContext, widgetId, wide, slot, on = true)
 
-        // 记一笔来源为桌面插件，统计里才能分开算
-        runCatching { NotifyCore.recordOpen(appContext, AppCloner.realPkg(pkg), NotifyCore.SRC_WIDGET) }
+        // 记一笔来源为桌面插件，统计里才能分开算。
+        // 动作（手电筒/扫码）不是应用，别混进「打开次数」里
+        if (!QuickActions.isAction(pkg)) {
+            runCatching { NotifyCore.recordOpen(appContext, AppCloner.realPkg(pkg), NotifyCore.SRC_WIDGET) }
+        }
 
         Handler(Looper.getMainLooper()).postDelayed({
             runCatching { launchApp(appContext, pkg) }

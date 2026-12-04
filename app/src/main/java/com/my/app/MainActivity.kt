@@ -1385,7 +1385,9 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun appLabelOf(pkg: String): String = try {
+    private fun appLabelOf(pkg: String): String = if (QuickActions.isAction(pkg)) {
+        QuickActions.label(pkg)
+    } else try {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
     } catch (e: Exception) {
         pkg
@@ -4020,11 +4022,12 @@ class MainActivity : AppCompatActivity() {
         // 单来源只能从明细里算（老数据没有来源字段，归到「未知」不计入）
         val list: List<Pair<String, Int>> = if (statSource == 0) {
             NotifyCore.countsByPackageSince(this, rangeStart())
+                .filterNot { QuickActions.isAction(it.first) }
         } else {
             val want = if (statSource == 1) NotifyCore.SRC_NOTIFY else NotifyCore.SRC_WIDGET
             val since = rangeStart()
             NotifyCore.getOpenRecordsWithSource(this)
-                .filter { it.second >= since && it.third == want }
+                .filter { it.second >= since && it.third == want && !QuickActions.isAction(it.first) }
                 .groupBy { it.first }
                 .map { (pkg, rows) -> pkg to rows.size }
                 .sortedByDescending { it.second }
