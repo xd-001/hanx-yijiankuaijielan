@@ -1779,10 +1779,6 @@ class MainActivity : AppCompatActivity() {
             else -> "完整卡片"
         }) { showStatusStyleDialog() }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
-        settingsRow(
-            "插件底板",
-            WidgetUpdater.BG_COLORS.firstOrNull { it.second == widgetBgColor }?.first ?: "自定义"
-        ) { showWidgetBgDialog() }
         settingsRow("跟随系统夜间", if (AppTheme.isFollowingNight(this)) "开" else "关") { toggleFollowNight() }
         if (AppTheme.isFollowingNight(this)) {
             settingsRow(
