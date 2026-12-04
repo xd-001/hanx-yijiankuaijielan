@@ -184,7 +184,7 @@ object WidgetUpdater {
      */
     private fun measureGrid(context: Context, appWidgetId: Int): Pair<Int, Int> {
         val prefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        val cols = prefs.getInt("widget_cols", 8).coerceIn(3, MAX_COLS)
+        val cols = prefs.getInt("widget_cols", 7).coerceIn(3, MAX_COLS)
         val rows = prefs.getInt("widget_rows", 2).coerceIn(1, MAX_ROWS)
         return cols to rows
     }
