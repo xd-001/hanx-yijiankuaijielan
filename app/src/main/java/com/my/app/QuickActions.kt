@@ -38,8 +38,7 @@ object QuickActions {
         Action(PREFIX + "torch", "手电筒", "开关手电筒，不用解锁", 0xFFF2B21B.toInt()),
         Action(PREFIX + "ali_scan", "支付宝扫一扫", "直接跳到扫一扫", 0xFF1677FF.toInt()),
         Action(PREFIX + "ali_pay", "支付宝付款码", "直接调出付款码", 0xFF1677FF.toInt()),
-        Action(PREFIX + "wx_scan", "微信扫一扫", "实验性，可能被微信拦截", 0xFF07C160.toInt()),
-        Action(PREFIX + "wx_pay", "微信收付款", "实验性，可能被微信拦截", 0xFF07C160.toInt())
+        Action(PREFIX + "wx_scan", "微信扫一扫", "直接跳扫一扫", 0xFF07C160.toInt())
     )
 
     fun isAction(id: String): Boolean = id.startsWith(PREFIX)
@@ -57,10 +56,12 @@ object QuickActions {
     fun execute(context: Context, id: String): String? {
         return when (id) {
             PREFIX + "torch" -> toggleTorch(context)
-            PREFIX + "ali_scan" -> openScheme(context, "alipays://platformapi/startapp?appId=10000003", "支付宝")
-            PREFIX + "ali_pay" -> openScheme(context, "alipays://platformapi/startapp?appId=10000004", "支付宝")
-            PREFIX + "wx_scan" -> openScheme(context, "weixin://dl/scan", "微信")
-            PREFIX + "wx_pay" -> openScheme(context, "weixin://dl/offlinepay", "微信")
+            // 支付宝：10000007 扫一扫、20000056 付款码（向商家付款）
+            // 注意 10000003 是手机充值，别再用了
+            PREFIX + "ali_scan" -> openScheme(context, "alipays://platformapi/startapp?appId=10000007", "支付宝")
+            PREFIX + "ali_pay" -> openScheme(context, "alipays://platformapi/startapp?appId=20000056", "支付宝")
+            // 微信：scanqrcode 是新接口，dl/scan 那套早失效了
+            PREFIX + "wx_scan" -> openScheme(context, "weixin://scanqrcode", "微信")
             else -> "未知动作"
         }
     }

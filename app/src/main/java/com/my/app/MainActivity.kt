@@ -93,6 +93,10 @@ class MainActivity : AppCompatActivity() {
     private var dragFromIndex = -1
     /** 图标页预览拖动起点 */
     private var dragFromPreview = -1
+    private var pendingBorrowDialog: androidx.appcompat.app.AlertDialog? = null
+    /** 统一选择器的目标：通知栏 / 桌面槽位 */
+    private val TARGET_NOTIFY = 0
+    private val TARGET_WIDGET = 1
     /** 图标选择列表排序：0 字母 / 1 安装时间新在前 / 2 使用频率高在前 */
     private var pickerSort = 0
     /** 统计来源筛选：0 合计 / 1 通知栏 / 2 桌面插件 */
@@ -364,7 +368,7 @@ class MainActivity : AppCompatActivity() {
         val btnAdd = Button(this).apply {
             text = "打开网格极速多选"
             setPadding(0, 20, 0, 20)
-            setOnClickListener { showGridAddDialog() }
+            setOnClickListener { showUnifiedPicker(TARGET_NOTIFY) }
         }
         appsPage.addView(btnAdd)
 
@@ -967,48 +971,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dpToPx(14f))
         })
 
-        // 快捷动作条：一眼可见，点一下填进第一个空位
-        desktopPage.addView(TextView(this).apply {
-            text = "快捷动作"
-            textSize = 12f
-            setTextColor(palette.textSecondary)
-            setPadding(0, dpToPx(6f), 0, dpToPx(6f))
-        })
-        val actionStrip = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-        }
-        val actionRowInner = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        for (act in QuickActions.ALL) {
-            val cell = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(dpToPx(10f), dpToPx(8f), dpToPx(10f), dpToPx(8f))
-                background = roundedBg(palette.card, 12f)
-                setOnClickListener { addActionToFirstEmptySlot(act.id) }
-            }
-            cell.addView(ImageView(this).apply {
-                setImageDrawable(QuickActions.drawable(this@MainActivity, act.id))
-                scaleType = ImageView.ScaleType.FIT_CENTER
-            }, LinearLayout.LayoutParams(dpToPx(42f), dpToPx(42f)))
-            cell.addView(TextView(this).apply {
-                text = act.label
-                textSize = 10f
-                gravity = Gravity.CENTER
-                maxLines = 1
-                setTextColor(palette.textSecondary)
-            })
-            actionRowInner.addView(cell, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { rightMargin = dpToPx(8f) })
-        }
-        actionStrip.addView(actionRowInner)
-        desktopPage.addView(actionStrip, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dpToPx(10f) })
-
         // 快捷操作：一键灌入 / 跟随开关 / 极速多选
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1047,7 +1009,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textPrimary)
             background = roundedBg(palette.card, 12f)
             setPadding(0, dpToPx(12f), 0, dpToPx(12f))
-            setOnClickListener { showWidgetMultiPicker() }
+            setOnClickListener { showUnifiedPicker(TARGET_WIDGET) }
         }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(10f) })
@@ -1529,20 +1491,50 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "没有可借用的应用", Toast.LENGTH_SHORT).show()
             return
         }
-        val labels = all.map { it.second }.toTypedArray()
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("借哪个应用的图标")
-            .setItems(labels) { _, which ->
-                AppIcons.saveBorrowed(this, targetPkg, all[which].first)
-                NotifyCore.invalidateIconCache()
-                IconCache.clear()
-                NotifyCore.refreshNow(this)
-                WidgetUpdater.refreshAll(this)
-                buildDesktopPage()
-                refreshPreviews()
-                Toast.makeText(this, "图标已替换", Toast.LENGTH_SHORT).show()
+        // 用图标网格代替文字列表 —— 借图标本来就是看长相挑的
+        val grid = GridView(this).apply {
+            numColumns = 4
+            verticalSpacing = dpToPx(4f)
+            horizontalSpacing = dpToPx(2f)
+            setPadding(dpToPx(8f), dpToPx(6f), dpToPx(8f), dpToPx(6f))
+        }
+        grid.adapter = object : BaseAdapter() {
+            override fun getCount() = all.size
+            override fun getItem(position: Int) = all[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val cell = convertView ?: layoutInflater.inflate(R.layout.item_grid_app, parent, false)
+                val (pkg, name) = all[position]
+                cell.findViewById<ImageView>(R.id.img_icon).setImageDrawable(IconCache.get(this@MainActivity, pkg))
+                cell.findViewById<TextView>(R.id.tv_name).text = name
+                cell.setOnClickListener {
+                    AppIcons.saveBorrowed(this@MainActivity, targetPkg, pkg)
+                    NotifyCore.invalidateIconCache()
+                    IconCache.clear()
+                    NotifyCore.refreshNow(this@MainActivity)
+                    WidgetUpdater.refreshAll(this@MainActivity)
+                    buildDesktopPage()
+                    refreshPreviews()
+                    Toast.makeText(this@MainActivity, "图标已替换", Toast.LENGTH_SHORT).show()
+                    pendingBorrowDialog?.dismiss()
+                }
+                return cell
             }
-            .show()
+        }
+
+        val wrap = ScrollView(this).apply {
+            addView(grid)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(360f)
+            )
+        }
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("借哪个应用的图标")
+            .setView(wrap)
+            .setNegativeButton("取消", null)
+            .create()
+        pendingBorrowDialog = dialog
+        dialog.show()
     }
 
     /** 相册选图：选完裁成方形存本地 */
@@ -2668,9 +2660,203 @@ class MainActivity : AppCompatActivity() {
      * 桌面页专属的极速多选：勾一批应用，按勾选顺序依次塞进空槽位。
      * 跟图标页那个相比少了「排序/位置」的复杂度，只做「填进去」这件事。
      */
+    /**
+     * 统一选择器：通知栏和桌面槽位共用同一套外观和手势。
+     *
+     * 差别只在「改谁」和「长按能干什么」：
+     *   通知栏  → 改 selectedApps（有序），长按可卸载 / 换图标
+     *   桌面    → 按勾选顺序填 widgetSlots，长按可换图标 / 清空该格
+     *
+     * 交叉提示：另一处已经用上的应用，这里用浅绿字标出来，
+     * 避免两边各选一套完全不搭的组合。
+     */
+    private fun showUnifiedPicker(target: Int) {
+        val pm = packageManager
+        val toWidget = target == TARGET_WIDGET
+        val capacity = widgetCols * widgetRows
+
+        // 另一处的已选集合，用于交叉提示
+        val otherSide: Set<String> = if (toWidget) {
+            selectedApps.toSet()
+        } else {
+            (0 until 30).mapNotNull {
+                getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+                    .getString("widget_slot_$it", null)
+            }.toSet()
+        }
+
+        // 这一处的已选（保持顺序）
+        val picked = LinkedHashSet<String>()
+        if (toWidget) {
+            for (i in 0 until capacity) widgetSlots.getOrNull(i)?.let { picked.add(it) }
+        } else {
+            picked.addAll(selectedApps)
+        }
+
+        // 候选：动作（仅桌面）+ 可见应用
+        data class Row(val id: String, val label: String, val drawable: android.graphics.drawable.Drawable?, val isAction: Boolean)
+        val rows = ArrayList<Row>()
+        if (toWidget) {
+            for (a in QuickActions.ALL) {
+                rows.add(Row(a.id, a.label, QuickActions.drawable(this, a.id), true))
+            }
+        }
+        for (r in visibleApps()) {
+            val pkg = r.activityInfo.packageName
+            rows.add(Row(pkg, r.loadLabel(pm).toString(), IconCache.getWithOverride(this, pkg), false))
+        }
+        // 排序：已选（本处）置顶，其次另一处已选，最后字母
+        rows.sortWith(compareBy(
+            { if (picked.contains(it.id)) 0 else 1 },
+            { if (otherSide.contains(it.id)) 0 else 1 },
+            { it.label.lowercase() }
+        ))
+
+        val counter = TextView(this).apply {
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, dpToPx(8f), 0, dpToPx(6f))
+            setTextColor(palette.textPrimary)
+        }
+
+        fun refreshCounter() {
+            counter.text = if (toWidget) {
+                "已选 ${picked.size} / $capacity　·　绿色 = 通知栏里已经有了"
+            } else {
+                "已选 ${picked.size} 个　·　绿色 = 桌面上已经用上了"
+            }
+        }
+        refreshCounter()
+
+        val grid = GridView(this).apply {
+            numColumns = 4
+            verticalSpacing = dpToPx(6f)
+            horizontalSpacing = dpToPx(2f)
+            setPadding(dpToPx(8f), 0, dpToPx(8f), dpToPx(8f))
+        }
+
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = rows.size
+            override fun getItem(position: Int) = rows[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val view = convertView ?: layoutInflater.inflate(R.layout.item_grid_app, parent, false)
+                val row = rows[position]
+                val imgIcon = view.findViewById<ImageView>(R.id.img_icon)
+                val tvName = view.findViewById<TextView>(R.id.tv_name)
+                val mask = view.findViewById<FrameLayout>(R.id.mask_checked)
+
+                imgIcon.setImageDrawable(row.drawable)
+                tvName.text = row.label
+
+                val on = picked.contains(row.id)
+                val other = otherSide.contains(row.id)
+                when {
+                    on -> {
+                        mask.visibility = View.VISIBLE
+                        mask.setBackgroundColor(Color.parseColor("#884CAF50"))
+                        tvName.setTextColor(palette.accent)
+                    }
+                    other -> {
+                        mask.visibility = View.GONE
+                        tvName.setTextColor(Color.parseColor("#4CAF50"))   // 另一处已用：淡绿字
+                    }
+                    else -> {
+                        mask.visibility = View.GONE
+                        tvName.setTextColor(palette.textSecondary)
+                    }
+                }
+                if (row.isAction) tvName.setTextColor(if (on) palette.accent else palette.textPrimary)
+                return view
+            }
+        }
+        grid.adapter = adapter
+
+        grid.setOnItemClickListener { _, _, position, _ ->
+            val row = rows[position]
+            if (picked.contains(row.id)) {
+                picked.remove(row.id)
+            } else {
+                if (toWidget && picked.size >= capacity) {
+                    Toast.makeText(this, "最多 $capacity 个，先取消几个", Toast.LENGTH_SHORT).show()
+                    return@setOnItemClickListener
+                }
+                picked.add(row.id)
+            }
+            refreshCounter()
+            adapter.notifyDataSetChanged()
+        }
+
+        grid.setOnItemLongClickListener { _, _, position, _ ->
+            val row = rows[position]
+            val options = if (row.isAction) {
+                arrayOf("清空这一格")
+            } else {
+                arrayOf("换图标", "卸载应用")
+            }
+            newDialog()
+                .setTitle(row.label)
+                .setItems(options) { _, which ->
+                    when (options[which]) {
+                        "换图标" -> showIconSourceDialog(row.id)
+                        "卸载应用" -> {
+                            runCatching {
+                                startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${row.id}")))
+                            }.onFailure {
+                                Toast.makeText(this, "系统不允许从这里卸载", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        "清空这一格" -> {
+                            picked.remove(row.id)
+                            refreshCounter()
+                            adapter.notifyDataSetChanged()
+                        }
+                    }
+                }
+                .show()
+            true
+        }
+
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(counter)
+            addView(grid, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(380f)
+            ))
+        }
+
+        val title = if (toWidget) "选择桌面图标（上限 $capacity）" else "选择通知栏应用"
+        newDialog()
+            .setTitle(title)
+            .setView(body)
+            .setPositiveButton("保存") { _, _ ->
+                if (toWidget) {
+                    val list = picked.toList()
+                    for (i in widgetSlots.indices) {
+                        widgetSlots[i] = if (i < capacity) list.getOrNull(i) else null
+                    }
+                    saveData()
+                    WidgetUpdater.refreshAll(this)
+                    buildDesktopPage()
+                } else {
+                    selectedApps.clear()
+                    selectedApps.addAll(picked)
+                    saveData()
+                    refreshUI()
+                    NotifyCore.refreshNow(this)
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
     private fun showWidgetMultiPicker() {
         val pm = packageManager
-        val all = visibleApps().mapNotNull { r ->
+        // 快捷动作和应用放同一个列表里勾选，动作排最前
+        val actions = QuickActions.ALL.map {
+            Triple(it.id, it.label, QuickActions.drawable(this, it.id))
+        }
+        val all = actions + visibleApps().mapNotNull { r ->
             val pkg = r.activityInfo.packageName
             runCatching {
                 Triple(pkg, r.loadLabel(pm).toString(), IconCache.get(this@MainActivity, pkg))
@@ -2680,7 +2866,9 @@ class MainActivity : AppCompatActivity() {
         val picked = LinkedHashSet<String>()
         // 已在槽位里的先勾上，形成「现在的样子」
         val capacity = widgetCols * widgetRows
-        for (i in 0 until capacity) widgetSlots[i]?.let { if (!it.contains("@")) picked.add(it) }
+        for (i in 0 until capacity) {
+            widgetSlots[i]?.let { if (!it.contains("@")) picked.add(it) }
+        }
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -2926,6 +3114,8 @@ class MainActivity : AppCompatActivity() {
     /** 按时间档给刻度：今日按小时、7/30 天按日期、全部按月 */
     private fun axisLabelsFor(range: Int): List<String> = when (range) {
         0 -> listOf(hourLabel(11), hourLabel(8), hourLabel(6), hourLabel(3), hourLabel(0))
+        // 滚动 24 小时：从此刻往前推，刻度也按小时走，别落到「月」
+        4 -> listOf(hourLabel(18), hourLabel(12), hourLabel(6), hourLabel(3), "现在")
         1 -> axisLabelsForDays(7)
         2 -> axisLabelsForDays(30)
         else -> listOf(monthLabel(11), monthLabel(8), monthLabel(5), monthLabel(2), monthLabel(0))
@@ -3532,7 +3722,8 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             val fmt = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.getDefault())
-            for (r in rows.take(15)) {
+            // 不截断，交给外层 ScrollView 滚
+            for (r in rows) {
                 val row = TextView(ctx).apply {
                     val src = when (r.third) {
                         NotifyCore.SRC_NOTIFY -> "通知栏"
@@ -3546,14 +3737,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 listBox.addView(row)
             }
-            if (rows.size > 15) {
-                listBox.addView(TextView(ctx).apply {
-                    text = "…… 还有 ${rows.size - 15} 条"
-                    textSize = 11f
-                    setTextColor(palette.textTertiary)
-                    setPadding(0, dpToPx(4f), 0, 0)
-                })
-            }
+
         }
 
         for (i in chipLabels.indices) {
@@ -3574,7 +3758,13 @@ class MainActivity : AppCompatActivity() {
         }
         box.addView(chipRow)
         box.addView(summary)
-        box.addView(listBox)
+        // 记录可能几十上百条，给个固定高度的滚动区，手指一划就能看完
+        box.addView(ScrollView(ctx).apply {
+            addView(listBox)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(280f)
+            )
+        })
         render()
 
         androidx.appcompat.app.AlertDialog.Builder(ctx)
