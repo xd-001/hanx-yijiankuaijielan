@@ -1338,38 +1338,18 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        row.setOnClickListener { showSlotDialog(index, pkg) }
-        row.setOnLongClickListener {
-            if (pkg == null) {
-                Toast.makeText(this, "空格子，先选个应用", Toast.LENGTH_SHORT).show()
-            } else {
-                val pinnedNow = NotifyCore.getPinnedApps(this).contains(AppCloner.realPkg(pkg))
-                newDialog()
-                    .setTitle(appLabelOf(pkg))
-                    .setItems(
-                        arrayOf(
-                            if (pinnedNow) "取消置顶" else "置顶（排到最前）",
-                            "换成别的应用",
-                            "换图标",
-                            "清空这一格"
-                        )
-                    ) { _, which ->
-                        when (which) {
-                            0 -> togglePinByPkg(pkg)
-                            1 -> showSlotDialog(index, pkg)
-                            2 -> showIconSourceDialog(pkg)
-                            else -> {
-                                widgetSlots[index] = null
-                                saveData()
-                                WidgetUpdater.refreshAll(this)
-                                buildDesktopPage()
-                            }
-                        }
-                    }
-                    .show()
+        // 点击 = 换应用；长按 800ms = 置顶（滑动取消）
+        attachSlowLongPress(
+            row,
+            onClick = { showSlotDialog(index, pkg) },
+            onLongPress = {
+                if (pkg == null) {
+                    Toast.makeText(this, "空格子，先选个应用", Toast.LENGTH_SHORT).show()
+                } else {
+                    togglePinByPkg(pkg)
+                }
             }
-            true
-        }
+        )
 
         // 行尾三颗按钮：图标 / 删除（换应用就是点整行）
         if (pkg != null) {
@@ -1382,6 +1362,62 @@ class MainActivity : AppCompatActivity() {
             })
         }
         return row
+    }
+
+    /**
+     * 慢长按：比系统默认（500ms）更久，且手指一晃就取消。
+     *
+     * 系统长按时间不能改，所以自己计时。滑动超过 12dp 视为「在划列表」，
+     * 直接放弃触发 —— 这才是误置顶的真正来源。
+     */
+    private var slowPressFired = false
+
+    private fun attachSlowLongPress(
+        view: View,
+        holdMs: Long = 800,
+        onClick: () -> Unit,
+        onLongPress: () -> Unit
+    ) {
+        val slop = dpToPx(12f)
+        var downX = 0f
+        var downY = 0f
+        val job = Runnable {
+            if (!slowPressFired) {
+                slowPressFired = true
+                onLongPress()
+            }
+        }
+        val touchListener = View.OnTouchListener { v, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    slowPressFired = false
+                    downX = e.rawX
+                    downY = e.rawY
+                    v.postDelayed(job, holdMs)
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (Math.abs(e.rawX - downX) > slop || Math.abs(e.rawY - downY) > slop) {
+                        v.removeCallbacks(job)
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> v.removeCallbacks(job)
+            }
+            false   // 不消费事件，点击照常走
+        }
+
+        // 触摸事件先到最里层的子 View，只挂在外层收不到，得递归装上
+        fun install(v: View) {
+            v.setOnTouchListener(touchListener)
+            if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) install(v.getChildAt(i))
+            }
+        }
+        install(view)
+        view.setOnClickListener {
+            if (!slowPressFired) onClick()
+            slowPressFired = false
+        }
     }
 
     /** 行尾的小文字按钮 */
@@ -5018,23 +5054,7 @@ class MainActivity : AppCompatActivity() {
             row.addView(ImageView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(dpToPx(36f), dpToPx(36f))
                 setImageDrawable(IconCache.getWithOverride(this@MainActivity, pkg))
-                // 点图标 → 二级菜单（换图标 / 从队列移除），和桌面页保持一致
-                setOnClickListener {
-                    newDialog()
-                        .setTitle(app?.loadLabel(pm)?.toString() ?: QuickActions.label(pkg))
-                        .setItems(arrayOf("换图标", "从队列移除")) { _, which ->
-                            when (which) {
-                                0 -> showIconSourceDialog(pkg)
-                                else -> {
-                                    selectedApps.removeAt(i)
-                                    saveData()
-                                    refreshUI()
-                                    NotifyCore.refreshNow(this@MainActivity)
-                                }
-                            }
-                        }
-                        .show()
-                }
+                // 不单独设点击：统一走整行菜单，避免长按后松手又弹一次
             })
 
             row.addView(TextView(this).apply {
@@ -5090,36 +5110,8 @@ class MainActivity : AppCompatActivity() {
                     .show()
             }
 
-            row.setOnClickListener { openMenu() }
-
-            // 长按不再直接置顶 —— 左右划列表时太容易误触。
-            // 改成先弹菜单，点「置顶」才生效，多一步但不会手滑。
-            row.setOnLongClickListener {
-                newDialog()
-                    .setTitle(label)
-                    .setItems(
-                        arrayOf(
-                            if (isPinned) "取消置顶" else "置顶（排到最前）",
-                            "换成别的应用",
-                            "换图标",
-                            "从队列移除"
-                        )
-                    ) { _, which ->
-                        when (which) {
-                            0 -> togglePin(i)
-                            1 -> showUnifiedPicker(TARGET_NOTIFY)
-                            2 -> showIconSourceDialog(pkg)
-                            else -> {
-                                selectedApps.removeAt(i)
-                                saveData()
-                                refreshUI()
-                                NotifyCore.refreshNow(this@MainActivity)
-                            }
-                        }
-                    }
-                    .show()
-                true
-            }
+            // 点击 = 菜单；长按 800ms = 直接置顶（滑动会取消，不会误触）
+            attachSlowLongPress(row, onClick = { openMenu() }, onLongPress = { togglePin(i) })
 
             selectedListContainer.addView(row)
         }
