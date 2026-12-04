@@ -22,6 +22,43 @@ object AppIcons {
     private const val KEY_PREFIX = "icon_src_"
     private const val BORROW_TAG = "borrow:"
     private const val FILE_TAG = "file:"
+    private const val FAV_DIR = "favicons"
+
+    /**
+     * 收藏图标：把「当前显示的」图标拍成一张 PNG 存本地。
+     *
+     * 和「借用」的本质差别：借用只记源包名，源 App 换主题就跟着变；
+     * 收藏是留快照，之后换主题、卸载源 App 都不影响，还能套给任何 App。
+     */
+    fun saveFavorite(context: Context, sourcePkg: String): File? {
+        val src = drawable(context, sourcePkg) ?: runCatching {
+            context.packageManager.getApplicationIcon(sourcePkg)
+        }.getOrNull() ?: return null
+
+        return runCatching {
+            val size = 192
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            src.setBounds(0, 0, size, size)
+            src.draw(canvas)
+
+            val dir = File(context.filesDir, FAV_DIR).apply { mkdirs() }
+            // 同名多次收藏会留下不同时间戳，取最近的那张
+            val file = File(dir, "${sourcePkg.hashCode()}_${System.currentTimeMillis()}.png")
+            java.io.FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            file
+        }.getOrNull()
+    }
+
+    /** 已收藏的图标，按时间倒序 */
+    fun favorites(context: Context): List<File> =
+        File(context.filesDir, FAV_DIR).listFiles()?.sortedByDescending { it.lastModified() }
+            ?: emptyList()
+
+    /** 把一张本地图标套到目标 App 上（收藏夹和相册共用） */
+    fun applyFile(context: Context, targetPkg: String, file: File) {
+        prefs(context).edit().putString(KEY_PREFIX + targetPkg, FILE_TAG + file.absolutePath).apply()
+    }
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

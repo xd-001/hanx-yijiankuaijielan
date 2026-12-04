@@ -94,6 +94,7 @@ class MainActivity : AppCompatActivity() {
     /** 图标页预览拖动起点 */
     private var dragFromPreview = -1
     private var pendingBorrowDialog: androidx.appcompat.app.AlertDialog? = null
+    private var favoritesDialog: androidx.appcompat.app.AlertDialog? = null
     /** 当前在编辑哪一套桌面：0 = 横版，1 = 竖版 */
     private var deskSet = 0
     /** 存储键前缀随套切换 */
@@ -1557,13 +1558,34 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "这一格还是空的，先选个应用", Toast.LENGTH_SHORT).show()
             return
         }
-        val items = arrayOf("借用其他 App 的图标", "从相册选一张", "恢复系统图标")
+        val favCount = AppIcons.favorites(this).size
+        val hasFav = favCount > 0
+
+        // 用「动作码」而不是下标：下标会随收藏夹有无而错位
+        val ACTION_FAV = 1
+        val ACTION_PICK_FAV = 2
+        val ACTION_BORROW = 3
+        val ACTION_GALLERY = 4
+        val ACTION_RESET = 5
+
+        val actions = ArrayList<Int>()
+        val labels = ArrayList<String>()
+        labels.add("收藏当前图标（钉住现在的样子）"); actions.add(ACTION_FAV)
+        if (hasFav) {
+            labels.add("从收藏夹选（$favCount 个）"); actions.add(ACTION_PICK_FAV)
+        }
+        labels.add("借用其他 App 的图标"); actions.add(ACTION_BORROW)
+        labels.add("从相册选一张"); actions.add(ACTION_GALLERY)
+        labels.add("恢复系统图标"); actions.add(ACTION_RESET)
+
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("换图标：${appLabelOf(pkg)}")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> showBorrowIconDialog(pkg)
-                    1 -> pickIconFromGallery(pkg)
+            .setItems(labels.toTypedArray()) { _, which ->
+                when (actions[which]) {
+                    ACTION_FAV -> favoriteCurrentIcon(pkg)
+                    ACTION_PICK_FAV -> showFavoritesDialog(pkg)
+                    ACTION_BORROW -> showBorrowIconDialog(pkg)
+                    ACTION_GALLERY -> pickIconFromGallery(pkg)
                     else -> {
                         AppIcons.clear(this, pkg)
                         NotifyCore.invalidateIconCache()
