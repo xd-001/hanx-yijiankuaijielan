@@ -3254,7 +3254,7 @@ class MainActivity : AppCompatActivity() {
     private fun showWidgetBgDialog() {
         val colors = WidgetUpdater.BG_COLORS
         val grid = GridView(this).apply {
-            numColumns = 4
+            numColumns = 5
             verticalSpacing = dpToPx(8f)
             horizontalSpacing = dpToPx(6f)
             setPadding(dpToPx(12f), dpToPx(10f), dpToPx(12f), dpToPx(10f))
