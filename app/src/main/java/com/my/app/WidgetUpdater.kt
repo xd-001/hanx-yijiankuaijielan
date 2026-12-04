@@ -167,21 +167,18 @@ object WidgetUpdater {
             rv.setOnClickPendingIntent(id, pi)
         }
 
-        // 底板：按用户设置选白/黑 + 透明度档（RemoteViews 不能动态改 shape，只能预置档位切换）
+        // 底板：任意颜色 + 任意透明度。
+        // 不再预置 12 个 drawable 档位 —— 直接给 argb 颜色，
+        // 这样加新色只改一个数，不会每色都生一堆 XML。
         val prefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        val darkBg = prefs.getBoolean("widget_bg_dark", false)
-        val level = prefs.getInt("widget_bg_alpha", 80).coerceIn(0, 100)
-        val bucket = when {
-            level < 10 -> 0
-            level < 30 -> 20
-            level < 50 -> 40
-            level < 70 -> 60
-            level < 88 -> 80
-            else -> 95
-        }
-        val bgName = "widget_bg_" + (if (darkBg) "black_" else "white_") + bucket
-        val bgId = context.resources.getIdentifier(bgName, "drawable", context.packageName)
-        if (bgId != 0) rv.setInt(R.id.widget_root, "setBackgroundResource", bgId)
+        val alpha = prefs.getInt("widget_bg_alpha", 80).coerceIn(0, 100)
+        val argb = Color.argb(
+            (alpha * 255 / 100),
+            Color.red(widgetBgColorOf(prefs)),
+            Color.green(widgetBgColorOf(prefs)),
+            Color.blue(widgetBgColorOf(prefs))
+        )
+        rv.setInt(R.id.widget_root, "setBackgroundColor", argb)
 
         return rv
     }
@@ -225,6 +222,27 @@ object WidgetUpdater {
         }
         return cols.coerceIn(2, MAX_COLS) to rows
     }
+
+    /** 底板颜色；老数据只有 widget_bg_dark 布尔，这里做兼容 */
+    fun widgetBgColorOf(prefs: android.content.SharedPreferences): Int {
+        prefs.getInt("widget_bg_color", Int.MIN_VALUE).let { saved ->
+            if (saved != Int.MIN_VALUE) return saved
+        }
+        return if (prefs.getBoolean("widget_bg_dark", false)) 0xFF000000.toInt()
+        else 0xFFFFFFFF.toInt()
+    }
+
+    /** 可选色板（名称 + 颜色） */
+    val BG_COLORS: List<Pair<String, Int>> = listOf(
+        "白" to 0xFFFFFFFF.toInt(),
+        "石墨" to 0xFF2C3440.toInt(),
+        "雾蓝" to 0xFF3A6EA5.toInt(),
+        "墨绿" to 0xFF3F6B52.toInt(),
+        "暖橙" to 0xFFB5651D.toInt(),
+        "藕紫" to 0xFF7A5C8E.toInt(),
+        "米黄" to 0xFFC4A566.toInt(),
+        "墨黑" to 0xFF000000.toInt()
+    )
 
     /** 这个实例属于竖版 Provider 吗（决定用 2 列骨架还是 10 列骨架） */
     private fun tallWidgetIds(context: Context): Set<Int> = runCatching {

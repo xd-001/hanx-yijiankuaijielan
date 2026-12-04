@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private var freqReverse = false
     /** 桌面插件底板：深色底 / 白底 + 不透明度 0~95 */
     private var widgetBgDark = false
+    private var widgetBgColor: Int = 0xFFFFFFFF.toInt()
     private var widgetAlpha = 80
     /** 设置页里的插件外观预览 */
     private var widgetPreview: LinearLayout? = null
@@ -95,6 +96,7 @@ class MainActivity : AppCompatActivity() {
     private var dragFromPreview = -1
     private var pendingBorrowDialog: androidx.appcompat.app.AlertDialog? = null
     private var favoritesDialog: androidx.appcompat.app.AlertDialog? = null
+    private var bgDialog: androidx.appcompat.app.AlertDialog? = null
     /** 导入收藏夹后要套给谁（null = 只存进收藏夹） */
     private var pendingFavTarget: String? = null
     private val REQ_FAV_IMPORT = 9107
@@ -216,6 +218,10 @@ class MainActivity : AppCompatActivity() {
         chartMode = prefs.getInt("chart_mode", 0)
         freqReverse = prefs.getBoolean("freq_reverse", false)
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
+        widgetBgColor = prefs.getInt("widget_bg_color", Int.MIN_VALUE).let {
+            if (it != Int.MIN_VALUE) it
+            else if (widgetBgDark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 7).coerceIn(4, 10)
         pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 3)
@@ -1139,7 +1145,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textPrimary)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         bgRow.addView(TextView(this).apply {
-            text = if (widgetBgDark) "黑" else "白"
+            text = WidgetUpdater.BG_COLORS.firstOrNull { it.second == widgetBgColor }?.first ?: "自定义"
             textSize = 12f
             setTextColor(palette.textSecondary)
         })
@@ -3225,17 +3231,70 @@ class MainActivity : AppCompatActivity() {
 
     /** 按当前的底色/透明度给预览套底板 */
     private fun applyWidgetPreviewBg(target: LinearLayout) {
-        val bucket = when {
-            widgetAlpha < 10 -> 0
-            widgetAlpha < 30 -> 20
-            widgetAlpha < 50 -> 40
-            widgetAlpha < 70 -> 60
-            widgetAlpha < 88 -> 80
-            else -> 95
+        // 和插件一致：动态 argb，预览所见即所得
+        val base = widgetBgColor
+        val argb = Color.argb(
+            widgetAlpha * 255 / 100,
+            Color.red(base), Color.green(base), Color.blue(base)
+        )
+        target.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(argb)
+            cornerRadius = dpToPx(14f).toFloat()
         }
-        val name = "widget_bg_" + (if (widgetBgDark) "black_" else "white_") + bucket
-        val id = resources.getIdentifier(name, "drawable", packageName)
-        if (id != 0) target.setBackgroundResource(id)
+    }
+
+    /** 底板色板：点哪个用哪个，预览和插件同时生效 */
+    private fun showWidgetBgDialog() {
+        val colors = WidgetUpdater.BG_COLORS
+        val grid = GridView(this).apply {
+            numColumns = 4
+            verticalSpacing = dpToPx(8f)
+            horizontalSpacing = dpToPx(6f)
+            setPadding(dpToPx(12f), dpToPx(10f), dpToPx(12f), dpToPx(10f))
+        }
+        grid.adapter = object : BaseAdapter() {
+            override fun getCount() = colors.size
+            override fun getItem(position: Int) = colors[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val cell = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(dpToPx(8f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
+                }
+                val (name, color) = colors[position]
+                cell.addView(View(this@MainActivity).apply {
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(color)
+                        cornerRadius = dpToPx(10f).toFloat()
+                        setStroke(dpToPx(1f), 0x33000000)
+                    }
+                }, LinearLayout.LayoutParams(dpToPx(44f), dpToPx(44f)))
+                cell.addView(TextView(this@MainActivity).apply {
+                    text = name
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                    setPadding(0, dpToPx(4f), 0, 0)
+                    setTextColor(palette.textSecondary)
+                })
+                cell.setOnClickListener {
+                    widgetBgColor = color
+                    widgetBgDark = color == 0xFF000000.toInt() || color == 0xFF2C3440.toInt()
+                    saveData()
+                    WidgetUpdater.refreshAll(this@MainActivity)
+                    buildDesktopPage()
+                    bgDialog?.dismiss()
+                    Toast.makeText(this@MainActivity, "底板改成「$name」", Toast.LENGTH_SHORT).show()
+                }
+                return cell
+            }
+        }
+        bgDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("底板颜色")
+            .setView(grid)
+            .setNegativeButton("取消", null)
+            .create()
+        bgDialog?.show()
     }
 
     /** 调整底板参数后刷新预览 */
@@ -3248,7 +3307,8 @@ class MainActivity : AppCompatActivity() {
         showChoiceDialog("插件背景色", arrayOf("白色", "黑色"), if (widgetBgDark) 1 else 0) { which ->
             widgetBgDark = which == 1
             getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                .putBoolean("widget_bg_dark", widgetBgDark).apply()
+                .putBoolean("widget_bg_dark", widgetBgDark)
+            .putInt("widget_bg_color", widgetBgColor).apply()
             WidgetUpdater.refreshAll(this)
             buildSettingsPage()
         }
@@ -5051,6 +5111,7 @@ class MainActivity : AppCompatActivity() {
             .putInt("chart_mode", chartMode)
             .putBoolean("freq_reverse", freqReverse)
             .putBoolean("widget_bg_dark", widgetBgDark)
+            .putInt("widget_bg_color", widgetBgColor)
             .putInt("widget_bg_alpha", widgetAlpha)
             .putInt("widget_cols", widgetCols)
             .putInt("picker_sort", pickerSort)
@@ -5278,6 +5339,10 @@ class MainActivity : AppCompatActivity() {
         chartMode = prefs.getInt("chart_mode", 0)
         freqReverse = prefs.getBoolean("freq_reverse", false)
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
+        widgetBgColor = prefs.getInt("widget_bg_color", Int.MIN_VALUE).let {
+            if (it != Int.MIN_VALUE) it
+            else if (widgetBgDark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+        }
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 7).coerceIn(4, 10)
         pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 3)
