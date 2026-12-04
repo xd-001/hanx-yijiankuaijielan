@@ -818,6 +818,32 @@ object NotifyCore {
         }
     }
 
+    /**
+     * 今天 0 点到现在，按小时分桶。
+     *
+     * 和 seriesHourly 的区别：那个是「从此刻往前推 N 小时」的滚动窗口，会跨天；
+     * 这个是自然日口径 —— 今天几点就是几点，和「今日」这个标签一致。
+     */
+    fun seriesHourlyToday(context: Context, pkg: String? = null): List<Int> {
+        val map = loadHourly(context)
+        val cal = java.util.Calendar.getInstance()
+        val nowHour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        val dayStart = cal.apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        return (0..nowHour).map { h ->
+            val key = hourKey(dayStart + h * 3_600_000L)
+            map.entries.sumOf { (k, v) ->
+                val parts = k.split("|")
+                if (parts.size == 2 && parts[1] == key && (pkg == null || parts[0] == pkg)) v else 0
+            }
+        }
+    }
+
     /** 最近 months 个月的每月次数（含本月） */
     fun seriesMonthly(context: Context, months: Int, pkg: String? = null): List<Int> {
         val map = loadDaily(context)

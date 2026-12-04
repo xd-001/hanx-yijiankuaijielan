@@ -61,7 +61,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var segSeven: TextView
     private lateinit var segMonth: TextView
     private lateinit var segAll: TextView
-    private lateinit var seg24h: TextView
     private lateinit var rankContainer: LinearLayout
     /** 占比环形图与它的图例 */
     private var donutView: DonutChartView? = null
@@ -3426,9 +3425,19 @@ class MainActivity : AppCompatActivity() {
 
     /** 按时间档给刻度：今日按小时、7/30 天按日期、全部按月 */
     private fun axisLabelsFor(range: Int): List<String> = when (range) {
-        0 -> listOf(hourLabel(11), hourLabel(8), hourLabel(6), hourLabel(3), hourLabel(0))
-        // 滚动 24 小时：从此刻往前推，刻度也按小时走，别落到「月」
-        4 -> listOf(hourLabel(18), hourLabel(12), hourLabel(6), hourLabel(3), "现在")
+        0 -> {
+            // 今日是「0 点到现在」，横轴要跟着当前小时走 ——
+            // 写死 11/8/6/3/0 的话，凌晨看会有一堆不存在的刻度
+            val nowHour = java.util.Calendar.getInstance()
+                .get(java.util.Calendar.HOUR_OF_DAY).coerceAtLeast(1)
+            listOf(
+                hourLabel(nowHour * 4 / 5),
+                hourLabel(nowHour * 3 / 5),
+                hourLabel(nowHour * 2 / 5),
+                hourLabel(nowHour / 5),
+                "现在"
+            )
+        }
         1 -> axisLabelsForDays(7)
         2 -> axisLabelsForDays(30)
         else -> listOf(monthLabel(11), monthLabel(8), monthLabel(5), monthLabel(2), monthLabel(0))
@@ -3628,12 +3637,10 @@ class MainActivity : AppCompatActivity() {
             background = roundedBg(palette.track, 18f)
         }
         segToday = segmentItem("今日", 0)
-        seg24h = segmentItem("24 小时", 4)
         segSeven = segmentItem("7 天", 1)
         segMonth = segmentItem("一个月", 2)
         segAll = segmentItem("全部", 3)
         seg.addView(segToday, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-        seg.addView(seg24h, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         seg.addView(segSeven, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         seg.addView(segMonth, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         seg.addView(segAll, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
@@ -3869,7 +3876,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSegments() {
         if (!::segToday.isInitialized) return
-        val items = listOf(segToday to 0, seg24h to 4, segSeven to 1, segMonth to 2, segAll to 3)
+        val items = listOf(segToday to 0, segSeven to 1, segMonth to 2, segAll to 3)
         for ((view, range) in items) {
             val active = chartRange == range
             view.background = if (active) roundedBg(palette.card, 12f) else null
@@ -3927,7 +3934,6 @@ class MainActivity : AppCompatActivity() {
         val start = NotifyCore.dayStart(now)
         return when (chartRange) {
             0 -> start
-            4 -> now - 24 * 3_600_000L   // 滚动 24 小时，不是自然日
             1 -> start - 6 * 86_400_000L
             2 -> start - 29 * 86_400_000L
             else -> 0L
@@ -3936,7 +3942,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun rangeLabel(): String = when (chartRange) {
         0 -> "今日"
-        4 -> "近 24 小时"
         1 -> "7 天"
         2 -> "30 天"
         else -> "全部"
@@ -3950,8 +3955,7 @@ class MainActivity : AppCompatActivity() {
         val values: List<Int>
         val focus = selectedPkg
         when (chartRange) {
-            0 -> values = NotifyCore.seriesHourly(this, 12, focus)
-            4 -> values = NotifyCore.seriesHourly(this, 24, focus)   // 滚动 24 小时
+            0 -> values = NotifyCore.seriesHourlyToday(this, focus)
             1 -> values = NotifyCore.seriesDaily(this, 7, focus)
             2 -> values = NotifyCore.seriesDaily(this, 30, focus)
             else -> values = NotifyCore.seriesMonthly(this, 12, focus)
@@ -3960,7 +3964,6 @@ class MainActivity : AppCompatActivity() {
         val total = values.sum()
         tvChartNumber.text = total.toString()
         tvChartDelta.text = when (chartRange) {
-            4 -> "滚动 24 小时"
             0 -> {
                 val diff = todayOpenCount() - yesterdayOpenCount()
                 if (diff >= 0) "较昨日 +$diff" else "较昨日 $diff"
