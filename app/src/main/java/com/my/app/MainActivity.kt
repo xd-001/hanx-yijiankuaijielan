@@ -2707,8 +2707,8 @@ class MainActivity : AppCompatActivity() {
         }
         // 排序：已选（本处）置顶，其次另一处已选，最后字母
         rows.sortWith(compareBy(
-            { if (picked.contains(it.id)) 0 else 1 },
-            { if (otherSide.contains(it.id)) 0 else 1 },
+            { val a = picked.contains(it.id); val b = otherSide.contains(it.id)
+              if (a && b) 0 else if (a) 1 else if (b) 2 else 3 },
             { it.label.lowercase() }
         ))
 
@@ -2721,9 +2721,9 @@ class MainActivity : AppCompatActivity() {
 
         fun refreshCounter() {
             counter.text = if (toWidget) {
-                "已选 ${picked.size} / $capacity　·　绿色 = 通知栏里已经有了"
+                "已选 ${picked.size} / $capacity　·　绿色=通知栏有　红色=两处都有"
             } else {
-                "已选 ${picked.size} 个　·　绿色 = 桌面上已经用上了"
+                "已选 ${picked.size} 个　·　绿色=桌面有　红色=两处都有"
             }
         }
         refreshCounter()
@@ -2752,21 +2752,28 @@ class MainActivity : AppCompatActivity() {
                 val on = picked.contains(row.id)
                 val other = otherSide.contains(row.id)
                 when {
+                    // 两边都放了：红色，提醒重复
+                    on && other -> {
+                        mask.visibility = View.VISIBLE
+                        mask.setBackgroundColor(Color.parseColor("#88E53935"))
+                        tvName.setTextColor(Color.parseColor("#E53935"))
+                    }
+                    // 只有本处有：绿色蒙版
                     on -> {
                         mask.visibility = View.VISIBLE
                         mask.setBackgroundColor(Color.parseColor("#884CAF50"))
                         tvName.setTextColor(palette.accent)
                     }
+                    // 只有另一处有：绿色文字（说明那边已经用上了）
                     other -> {
                         mask.visibility = View.GONE
-                        tvName.setTextColor(Color.parseColor("#4CAF50"))   // 另一处已用：淡绿字
+                        tvName.setTextColor(Color.parseColor("#4CAF50"))
                     }
                     else -> {
                         mask.visibility = View.GONE
-                        tvName.setTextColor(palette.textSecondary)
+                        tvName.setTextColor(if (row.isAction) palette.textPrimary else palette.textSecondary)
                     }
                 }
-                if (row.isAction) tvName.setTextColor(if (on) palette.accent else palette.textPrimary)
                 return view
             }
         }
