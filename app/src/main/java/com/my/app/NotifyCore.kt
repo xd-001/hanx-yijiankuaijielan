@@ -47,7 +47,9 @@ object NotifyCore {
     const val PAGE_ROW = 1
     const val PAGE_EXPAND = 2   // 展开全部：最多 4 行 40 格，不翻页
 
-    private const val MAX_EXPAND = 30       // 上限 30 个：3 行 × 10 格
+    // 通知栏只放 20 个：收起态内容区就 64dp 高，塞三排必定被裁，
+    // 两排能让行高回到 28dp，图标大一圈（桌面插件仍是 30 个，互不影响）
+    private const val MAX_EXPAND = 20
     private const val PAGE_SIZE = 19        // 整页翻：20 格留 1 格给页码键
     private const val ROW_FIRST_COUNT = 10  // 只翻第二行：第一行固定 10 个
     private const val ROW_SECOND_COUNT = 9  // 第二行 9 个 + 页码键占第 20 格
@@ -311,12 +313,8 @@ object NotifyCore {
             .setCategory(Notification.CATEGORY_SERVICE)
             .setSortKey("0000")
 
-        // 超过 20 个要占三行，换紧凑版，图标小一圈才不挤
-        val layoutId = if (pagePkgs.size > 20) {
-            R.layout.layout_notification_compact
-        } else {
-            R.layout.layout_notification
-        }
+        // 一律用普通版：现在最多 20 个（两排），行高 28dp 刚好卡在 64dp 内
+        val layoutId = R.layout.layout_notification
         val remoteViews = RemoteViews(context.packageName, layoutId)
 
         // 先清空两行 + 全部 20 个槽位，防止残留
