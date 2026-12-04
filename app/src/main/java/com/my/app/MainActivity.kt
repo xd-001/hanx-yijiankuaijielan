@@ -310,7 +310,7 @@ class MainActivity : AppCompatActivity() {
         maybeShowOnboarding()
 
         appsPage.addView(TextView(this).apply {
-            text = "📱 编辑应用与排序"
+            text = "编辑应用与排序"
             textSize = 20f
             setTextColor(palette.textPrimary)
             setTypeface(null, android.graphics.Typeface.BOLD)
@@ -378,7 +378,7 @@ class MainActivity : AppCompatActivity() {
         appsPage.addView(appsOption("选择列表排序", arrayOf("字母顺序", "新装在前", "用得多的在前", "最近用过的在前")[pickerSort]) { showPickerSortDialog() }, optParams)
 
         val btnHideApps = Button(this).apply {
-            text = "🚫 把不想看到的 App 关进黑名单"
+            text = "把不想看到的 App 关进黑名单"
             setTextColor(palette.textSecondary)
             setBackgroundColor(palette.track)
             val params = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -398,7 +398,7 @@ class MainActivity : AppCompatActivity() {
         // 一周没怎么用的应用：日均 < 1 次（一周总数 < 7）
         idleAppsCard()?.let { appsPage.addView(it) }
 
-        appsPage.addView(TextView(this).apply { text = "📝 已选队列（置顶 / 上移 / 下移 / 删除）："; textSize = 15f; setPadding(0, 30, 0, 10); setTextColor(palette.textSecondary) })
+        appsPage.addView(TextView(this).apply { text = "已选队列（长按置顶，行尾换图标或删除）："; textSize = 15f; setPadding(0, 30, 0, 10); setTextColor(palette.textSecondary) })
 
         selectedListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 20, 0, 0) }
         appsPage.addView(selectedListContainer)
@@ -1624,7 +1624,7 @@ class MainActivity : AppCompatActivity() {
         val wrap = ScrollView(this).apply {
             addView(grid)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(360f)
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(480f)
             )
         }
         val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
@@ -2485,15 +2485,18 @@ class MainActivity : AppCompatActivity() {
         }
         // 按实际配置取：槽位映射优先，没配过的位置用通知栏顺序兜底
         val ordered = NotifyCore.orderedForDisplay(this)
-        val capacity = widgetCols * widgetRows
-        val cellH = if (widgetCols >= 8) 30 else 36   // 列多的时候格子小一点
-        for (row in 0 until widgetRows) {
+        // 预览要跟当前编辑的那一套对齐：横版按用户设置，竖版固定 3 列 × 7 行
+        val pvCols = if (deskSet == 0) widgetCols else 3
+        val pvRows = if (deskSet == 0) widgetRows else 7
+        val capacity = pvCols * pvRows
+        val cellH = if (pvCols >= 8) 30 else 36   // 列多的时候格子小一点
+        for (row in 0 until pvRows) {
             val rowBox = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            for (col in 0 until widgetCols) {
-                val idx = row * widgetCols + col
+            for (col in 0 until pvCols) {
+                val idx = row * pvCols + col
                 val cell = ImageView(this).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     setPadding(dpToPx(2f), dpToPx(2f), dpToPx(2f), dpToPx(2f))
@@ -2529,7 +2532,7 @@ class MainActivity : AppCompatActivity() {
             box.addView(
                 rowBox,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(cellH.toFloat()))
-                    .apply { if (row < widgetRows - 1) bottomMargin = dpToPx(2f) }
+                    .apply { if (row < pvRows - 1) bottomMargin = dpToPx(2f) }
             )
         }
         // 空的时候给个提示，别让人对着白板发愣
@@ -4389,7 +4392,7 @@ class MainActivity : AppCompatActivity() {
         if (names.isEmpty()) return null
 
         val msg = buildString {
-            append("💤 一周没怎么用（日均不到 1 次）：")
+            append("一周没怎么用（日均不到 1 次）：")
             append(names.joinToString("、"))
             if (idle.size > names.size) append(" 等 ${idle.size} 个")
             append("\n想让通知栏清爽点，可以在多选里取消勾选。")
@@ -4440,7 +4443,7 @@ class MainActivity : AppCompatActivity() {
         val tempHiddenPkgs = mutableSetOf<String>().apply { addAll(hiddenApps) }
 
         val tvCounter = TextView(this).apply {
-            text = "🚫 点击加入黑名单：已屏蔽 ${tempHiddenPkgs.size} 个"
+            text = "点击加入黑名单：已屏蔽 ${tempHiddenPkgs.size} 个"
             textSize = 16f
             gravity = Gravity.CENTER
             setPadding(0, 30, 0, 20)
@@ -4493,7 +4496,7 @@ class MainActivity : AppCompatActivity() {
                 mask.visibility = View.VISIBLE
                 mask.setBackgroundColor(Color.parseColor("#88FF0000"))
             }
-            tvCounter.text = "🚫 点击加黑 · 长按卸载：已屏蔽 ${tempHiddenPkgs.size} 个"
+            tvCounter.text = "点击加黑 · 长按卸载：已屏蔽 ${tempHiddenPkgs.size} 个"
         }
 
         gridView.setOnItemLongClickListener { _, _, position, _ ->
@@ -4775,7 +4778,11 @@ class MainActivity : AppCompatActivity() {
         selectedListContainer.removeAllViews()
         val openCounts = NotifyCore.getOpenCounts(this)
         val pinnedSet = NotifyCore.getPinnedApps(this)
-        for (i in selectedApps.indices) {
+        // 置顶的先显示（排到最上），但序号仍是它在队列里的真实位置
+        val displayOrder = selectedApps.indices.sortedWith(
+            compareBy({ if (selectedApps[it] in pinnedSet) 0 else 1 }, { it })
+        )
+        for (i in displayOrder) {
             val pkg = selectedApps[i]
             val app = allApps.find { it.activityInfo.packageName == pkg }
             val isPinned = pkg in pinnedSet
@@ -4783,8 +4790,13 @@ class MainActivity : AppCompatActivity() {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dpToPx(8f), 0, dpToPx(8f))
+                setPadding(dpToPx(10f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
+                // 和桌面页同一套：每行一张小卡片，不是一整块灰底
+                background = roundedBg(palette.card, 12f)
             }
+            row.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dpToPx(6f) }
 
             // 序号（和桌面页保持同一套观感）
             row.addView(TextView(this).apply {
@@ -4798,6 +4810,23 @@ class MainActivity : AppCompatActivity() {
             row.addView(ImageView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(dpToPx(36f), dpToPx(36f))
                 setImageDrawable(IconCache.getWithOverride(this@MainActivity, pkg))
+                // 点图标 → 二级菜单（换图标 / 从队列移除），和桌面页保持一致
+                setOnClickListener {
+                    newDialog()
+                        .setTitle(app?.loadLabel(pm)?.toString() ?: QuickActions.label(pkg))
+                        .setItems(arrayOf("换图标", "从队列移除")) { _, which ->
+                            when (which) {
+                                0 -> showIconSourceDialog(pkg)
+                                else -> {
+                                    selectedApps.removeAt(i)
+                                    saveData()
+                                    refreshUI()
+                                    NotifyCore.refreshNow(this@MainActivity)
+                                }
+                            }
+                        }
+                        .show()
+                }
             })
 
             row.addView(TextView(this).apply {
@@ -4865,6 +4894,8 @@ class MainActivity : AppCompatActivity() {
         }
         NotifyCore.refreshNow(this)
         WidgetUpdater.refreshAll(this)
+        // 必须重绘列表，否则界面上还是旧的置顶状态（用户以为没生效）
+        buildDesktopPage()
     }
 
     /** 置顶开关：只动 pinned_apps，绝不动 selectedApps；首次使用自动切到置顶档 */
@@ -4875,7 +4906,7 @@ class MainActivity : AppCompatActivity() {
         val wasPinnedMode = NotifyCore.getSortMode(this) == NotifyCore.SORT_PINNED
         if (!wasPinnedMode) {
             prefs.edit().putInt("sort_mode", NotifyCore.SORT_PINNED).apply()
-            Toast.makeText(this, "已切到「📌 置顶优先」档", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "已切到「置顶优先」档", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(
                 this,
