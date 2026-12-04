@@ -24,8 +24,8 @@ object WidgetUpdater {
     private const val SLOT_POOL = 30        // 3 行 × 10 格
     private const val MAX_COLS = 10
     /** 竖版骨架是 2 列 —— 行优先折行时步长不同，不能沿用 MAX_COLS */
-    private const val TALL_COLS = 2
-    private const val MAX_ROWS = 6
+    private const val TALL_COLS = 3
+    private const val MAX_ROWS = 7
     /** 单个格子一格的理想尺寸（dp），用来把插件实际宽高换算成行列数 */
     private const val CELL_DP = 46
 
@@ -199,8 +199,8 @@ object WidgetUpdater {
     private fun measureGrid(context: Context, appWidgetId: Int): Pair<Int, Int> {
         val prefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         val isTallNow = appWidgetId in tallWidgetIds(context)
-        // 竖版骨架固定 6 行（2 列 × 6 = 12 个），横版按用户设置 1~3 排
-        val rows = if (isTallNow) 6 else prefs.getInt("widget_rows", 3).coerceIn(1, MAX_ROWS)
+        // 竖版骨架固定 7 行（3 列 × 7 = 21 个），图标和桌面原图标同尺寸
+        val rows = if (isTallNow) 7 else prefs.getInt("widget_rows", 3).coerceIn(1, MAX_ROWS)
 
         // 两档自动：宽度决定列数。
         //   窄（≤4 格 ≈ 310dp）→ 7 列，每格 39dp，图标舒服
