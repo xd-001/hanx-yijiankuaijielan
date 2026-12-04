@@ -4774,52 +4774,70 @@ class MainActivity : AppCompatActivity() {
 
         selectedListContainer.removeAllViews()
         val openCounts = NotifyCore.getOpenCounts(this)
+        val pinnedSet = NotifyCore.getPinnedApps(this)
         for (i in selectedApps.indices) {
-            val app = allApps.find { it.activityInfo.packageName == selectedApps[i] }
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 15, 0, 15) }
+            val pkg = selectedApps[i]
+            val app = allApps.find { it.activityInfo.packageName == pkg }
+            val isPinned = pkg in pinnedSet
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dpToPx(8f), 0, dpToPx(8f))
+            }
+
+            // 序号（和桌面页保持同一套观感）
+            row.addView(TextView(this).apply {
+                text = "${i + 1}"
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(palette.textTertiary)
+                minWidth = dpToPx(18f)
+            })
+
             row.addView(ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(100, 100)
-                setImageDrawable(IconCache.getWithOverride(this@MainActivity, selectedApps[i]))
-                // 点图标 = 换图标（借用 / 相册 / 恢复）
-                setOnClickListener { showIconSourceDialog(selectedApps[i]) }
+                layoutParams = LinearLayout.LayoutParams(dpToPx(36f), dpToPx(36f))
+                setImageDrawable(IconCache.getWithOverride(this@MainActivity, pkg))
             })
-            val pinnedApps = NotifyCore.getPinnedApps(this)
-            val isPinned = selectedApps[i] in pinnedApps
+
             row.addView(TextView(this).apply {
-                text = (app?.loadLabel(pm) ?: "未知").let { if (isPinned) "★ $it" else it }
-                textSize = 16f
-                setPadding(30, 0, 0, 0)
-                setTextColor(if (isPinned) palette.accent else palette.textSecondary)
-                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            })
-            row.addView(TextView(this).apply {
-                text = "${openCounts[selectedApps[i]] ?: 0} 次"
-                textSize = 12f
-                setTextColor(palette.textSecondary)
-                setPadding(8, 0, 8, 0)
-            })
-            // 【新增】置顶开关：切 pinned_apps，不改手动队列；若当前不是置顶档则自动切过去
-            row.addView(Button(this).apply {
-                text = if (isPinned) "置顶" else "星标"
-                setTextColor(if (isPinned) palette.accent else palette.textSecondary)
-                layoutParams = LinearLayout.LayoutParams(120, -2)
-                setOnClickListener { togglePin(i) }
-            })
-            row.addView(Button(this).apply { text = "↑"; layoutParams = LinearLayout.LayoutParams(120, -2); isEnabled = i > 0; setOnClickListener { swap(i, i - 1) } })
-            row.addView(Button(this).apply { text = "↓"; layoutParams = LinearLayout.LayoutParams(120, -2); isEnabled = i < selectedApps.size - 1; setOnClickListener { swap(i, i + 1) } })
-            row.addView(Button(this).apply {
-                text = "X"; setTextColor(Color.RED); layoutParams = LinearLayout.LayoutParams(120, -2)
-                setOnClickListener {
-                    val removed = selectedApps.removeAt(i)
-                    // 删除时同步清掉置顶记录，避免留下指向已删 App 的死数据
-                    val pinned = NotifyCore.getPinnedApps(this@MainActivity).toMutableSet()
-                    if (pinned.remove(removed)) {
-                        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                            .putString("pinned_apps", pinned.joinToString(",")).apply()
-                    }
-                    saveData(); refreshUI()
+                text = (app?.loadLabel(pm) ?: QuickActions.label(pkg)).let {
+                    if (isPinned) "★ $it" else it
                 }
+                textSize = 13f
+                setPadding(dpToPx(10f), 0, dpToPx(4f), 0)
+                maxLines = 1
+                setTextColor(if (isPinned) palette.accent else palette.textPrimary)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
+
+            row.addView(TextView(this).apply {
+                text = "${openCounts[pkg] ?: 0} 次"
+                textSize = 11f
+                setTextColor(palette.textTertiary)
+                setPadding(0, 0, dpToPx(6f), 0)
+            })
+
+            // 行尾两颗按钮：图标 / 删除
+            row.addView(smallTextButton("图标") { showIconSourceDialog(pkg) })
+            row.addView(smallTextButton("删除", palette.dangerText) {
+                selectedApps.removeAt(i)
+                val pinned = NotifyCore.getPinnedApps(this@MainActivity).toMutableSet()
+                if (pinned.remove(pkg)) {
+                    getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                        .putString("pinned_apps", pinned.joinToString(",")).apply()
+                }
+                saveData()
+                refreshUI()
+                NotifyCore.refreshNow(this@MainActivity)
+            })
+
+            // 长按 = 置顶（替代原来的星标按钮）
+            row.setOnLongClickListener {
+                togglePin(i)
+                true
+            }
+
             selectedListContainer.addView(row)
         }
         updateStatus()
