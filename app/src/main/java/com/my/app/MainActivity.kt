@@ -1343,8 +1343,30 @@ class MainActivity : AppCompatActivity() {
             if (pkg == null) {
                 Toast.makeText(this, "空格子，先选个应用", Toast.LENGTH_SHORT).show()
             } else {
-                togglePinByPkg(pkg)
-                buildDesktopPage()
+                val pinnedNow = NotifyCore.getPinnedApps(this).contains(AppCloner.realPkg(pkg))
+                newDialog()
+                    .setTitle(appLabelOf(pkg))
+                    .setItems(
+                        arrayOf(
+                            if (pinnedNow) "取消置顶" else "置顶（排到最前）",
+                            "换成别的应用",
+                            "换图标",
+                            "清空这一格"
+                        )
+                    ) { _, which ->
+                        when (which) {
+                            0 -> togglePinByPkg(pkg)
+                            1 -> showSlotDialog(index, pkg)
+                            2 -> showIconSourceDialog(pkg)
+                            else -> {
+                                widgetSlots[index] = null
+                                saveData()
+                                WidgetUpdater.refreshAll(this)
+                                buildDesktopPage()
+                            }
+                        }
+                    }
+                    .show()
             }
             true
         }
@@ -5047,13 +5069,16 @@ class MainActivity : AppCompatActivity() {
                 NotifyCore.refreshNow(this@MainActivity)
             })
 
-            // 整行都能点开二级菜单（之前只有图标可点，点名字没反应）
-            row.setOnClickListener {
+            val label = app?.loadLabel(pm)?.toString() ?: QuickActions.label(pkg)
+
+            // 整行菜单，和桌面页同构：换应用 / 换图标 / 移除
+            fun openMenu() {
                 newDialog()
-                    .setTitle(app?.loadLabel(pm)?.toString() ?: QuickActions.label(pkg))
-                    .setItems(arrayOf("换图标", "从队列移除")) { _, which ->
+                    .setTitle(label)
+                    .setItems(arrayOf("换成别的应用", "换图标", "从队列移除")) { _, which ->
                         when (which) {
-                            0 -> showIconSourceDialog(pkg)
+                            0 -> showUnifiedPicker(TARGET_NOTIFY)
+                            1 -> showIconSourceDialog(pkg)
                             else -> {
                                 selectedApps.removeAt(i)
                                 saveData()
@@ -5065,9 +5090,34 @@ class MainActivity : AppCompatActivity() {
                     .show()
             }
 
-            // 长按 = 置顶（替代原来的星标按钮）
+            row.setOnClickListener { openMenu() }
+
+            // 长按不再直接置顶 —— 左右划列表时太容易误触。
+            // 改成先弹菜单，点「置顶」才生效，多一步但不会手滑。
             row.setOnLongClickListener {
-                togglePin(i)
+                newDialog()
+                    .setTitle(label)
+                    .setItems(
+                        arrayOf(
+                            if (isPinned) "取消置顶" else "置顶（排到最前）",
+                            "换成别的应用",
+                            "换图标",
+                            "从队列移除"
+                        )
+                    ) { _, which ->
+                        when (which) {
+                            0 -> togglePin(i)
+                            1 -> showUnifiedPicker(TARGET_NOTIFY)
+                            2 -> showIconSourceDialog(pkg)
+                            else -> {
+                                selectedApps.removeAt(i)
+                                saveData()
+                                refreshUI()
+                                NotifyCore.refreshNow(this@MainActivity)
+                            }
+                        }
+                    }
+                    .show()
                 true
             }
 
