@@ -1729,11 +1729,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // 高度设到 GridView 自己身上：AlertDialog 会给外层 ScrollView 重设高度，
+        // 之前挂在 ScrollView 上等于没设，所以只露出四个。
+        grid.layoutParams = android.widget.AbsListView.LayoutParams(
+            android.widget.AbsListView.LayoutParams.MATCH_PARENT, dpToPx(520f)
+        )
         val wrap = ScrollView(this).apply {
             addView(grid)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(480f)
-            )
+            minimumHeight = dpToPx(520f)
         }
         val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("借哪个应用的图标")
@@ -1776,6 +1779,10 @@ class MainActivity : AppCompatActivity() {
             else -> "完整卡片"
         }) { showStatusStyleDialog() }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
+        settingsRow(
+            "插件底板",
+            WidgetUpdater.BG_COLORS.firstOrNull { it.second == widgetBgColor }?.first ?: "自定义"
+        ) { showWidgetBgDialog() }
         settingsRow("跟随系统夜间", if (AppTheme.isFollowingNight(this)) "开" else "关") { toggleFollowNight() }
         if (AppTheme.isFollowingNight(this)) {
             settingsRow(
@@ -5033,6 +5040,24 @@ class MainActivity : AppCompatActivity() {
                 refreshUI()
                 NotifyCore.refreshNow(this@MainActivity)
             })
+
+            // 整行都能点开二级菜单（之前只有图标可点，点名字没反应）
+            row.setOnClickListener {
+                newDialog()
+                    .setTitle(app?.loadLabel(pm)?.toString() ?: QuickActions.label(pkg))
+                    .setItems(arrayOf("换图标", "从队列移除")) { _, which ->
+                        when (which) {
+                            0 -> showIconSourceDialog(pkg)
+                            else -> {
+                                selectedApps.removeAt(i)
+                                saveData()
+                                refreshUI()
+                                NotifyCore.refreshNow(this@MainActivity)
+                            }
+                        }
+                    }
+                    .show()
+            }
 
             // 长按 = 置顶（替代原来的星标按钮）
             row.setOnLongClickListener {

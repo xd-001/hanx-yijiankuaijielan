@@ -80,8 +80,32 @@ object AppIcons {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** 记下「借谁家的图标」 */
+    /**
+     * 借用图标：直接读源 App 的图标存成快照，只记包名是不够的 ——
+     * 万一源 App 被卸载，实时借用就抓空了。存图之后与源 App 完全脱钩。
+     */
     fun saveBorrowed(context: Context, targetPkg: String, sourcePkg: String) {
-        prefs(context).edit().putString(KEY_PREFIX + targetPkg, BORROW_TAG + sourcePkg).apply()
+        val src = runCatching {
+            context.packageManager.getApplicationIcon(sourcePkg)
+        }.getOrNull()
+        if (src == null) {
+            // 读不到就退回记包名，至少还能显示
+            prefs(context).edit().putString(KEY_PREFIX + targetPkg, BORROW_TAG + sourcePkg).apply()
+            return
+        }
+        runCatching {
+            val size = 192
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            src.setBounds(0, 0, size, size)
+            src.draw(canvas)
+            val dir = File(context.filesDir, FAV_DIR).apply { mkdirs() }
+            val file = File(dir, "borrow_${sourcePkg.hashCode()}_${System.currentTimeMillis()}.png")
+            java.io.FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            prefs(context).edit().putString(KEY_PREFIX + targetPkg, FILE_TAG + file.absolutePath).apply()
+        }.onFailure {
+            prefs(context).edit().putString(KEY_PREFIX + targetPkg, BORROW_TAG + sourcePkg).apply()
+        }
     }
 
     /** 记下「用本地这张图」 */
