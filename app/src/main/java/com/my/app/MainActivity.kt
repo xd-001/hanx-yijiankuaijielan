@@ -3303,16 +3303,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 插件底板黑白切换 */
-    private fun showWidgetBgDialog() {
-        showChoiceDialog("插件背景色", arrayOf("白色", "黑色"), if (widgetBgDark) 1 else 0) { which ->
-            widgetBgDark = which == 1
-            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                .putBoolean("widget_bg_dark", widgetBgDark)
-            .putInt("widget_bg_color", widgetBgColor).apply()
-            WidgetUpdater.refreshAll(this)
-            buildSettingsPage()
-        }
-    }
 
     private fun showIconDialog() {
         val current = AppIcon.current(this)
