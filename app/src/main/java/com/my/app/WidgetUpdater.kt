@@ -23,7 +23,9 @@ object WidgetUpdater {
 
     private const val SLOT_POOL = 30        // 3 行 × 10 格
     private const val MAX_COLS = 10
-    private const val MAX_ROWS = 3
+    /** 竖版骨架是 2 列 —— 行优先折行时步长不同，不能沿用 MAX_COLS */
+    private const val TALL_COLS = 2
+    private const val MAX_ROWS = 6
     /** 单个格子一格的理想尺寸（dp），用来把插件实际宽高换算成行列数 */
     private const val CELL_DP = 46
 
@@ -122,7 +124,9 @@ object WidgetUpdater {
             val col = i % cols
             if (row >= rows) break
             // 槽位池是 10 列布局，按「每行实际列数」映射到对应格
-            val slotIndex = row * MAX_COLS + col
+            // 横版骨架 10 列一行，竖版骨架 2 列一行 —— 步长不同
+            val stride = if (wide) MAX_COLS else TALL_COLS
+            val slotIndex = row * stride + col
             val id = res.getIdentifier("$prefix$slotIndex", "id", pkgName)
             if (id == 0) continue
             // 这一格没配东西就留白（槽位映射里的空位是合法的）
@@ -134,12 +138,14 @@ object WidgetUpdater {
             // 图标像素尽量贴近格子像素；总量控制在 700KB 以内留余量。
             // 保守一档：ColorOS 的 launcher 会在切页/重启时反复 forceUpdate，
             // 传输量必须留足余量，否则偶发丢包就退化成白块
+            // 清晰度优先：30 个 × 72px × 4 字节 ≈ 620KB，离 1MB 还有余量。
+            // 之前 56px 放大到 34dp（约 100px）会糊，现在基本 1:1。
             val iconSize = when {
-                capacity <= 8 -> 96
-                capacity <= 12 -> 88
-                capacity <= 18 -> 72
-                capacity <= 24 -> 64
-                else -> 56
+                capacity <= 8 -> 112
+                capacity <= 12 -> 96
+                capacity <= 20 -> 80
+                capacity <= 24 -> 76
+                else -> 72
             }
             // 槽位里可能是「动作」而不是应用
             val bmp = if (QuickActions.isAction(pkg)) {
@@ -183,36 +189,45 @@ object WidgetUpdater {
      * 按尺寸算出来的结果永远是最初摆放时的样子，改了也没用。
      */
     /**
-     * 算出这个实例实际能放几列几行。
+     * 列数行数完全按用户设置来 —— 不做「按实际宽度自适应」。
      *
-     * 关键点：不再完全听用户设置。小部件被拖大拖小时，
-     * 系统会把真实尺寸记在 AppWidgetOptions 里，这里按「每格至少 46dp」
-     * 反推能放下几个 —— 拖窄了自动变少列，不会把图标挤成一条。
-     *
-     * 用户的手动设置作为上限：设 7 列就最多 7 列，但空间不够时会自动让位。
+     * 之前试过自适应，结果是「我明明设了 7 列，拖一下就变 4 列」，
+     * 用户失去控制感。空间不够就让格子挤一点，别偷偷改数字。
      */
     private fun measureGrid(context: Context, appWidgetId: Int): Pair<Int, Int> {
         val prefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        val wantCols = prefs.getInt("widget_cols", 7).coerceIn(2, MAX_COLS)
-        val wantRows = prefs.getInt("widget_rows", 2).coerceIn(1, MAX_ROWS)
+        val isTallNow = appWidgetId in tallWidgetIds(context)
+        // 竖版骨架固定 6 行（2 列 × 6 = 12 个），横版按用户设置 1~3 排
+        val rows = if (isTallNow) 6 else prefs.getInt("widget_rows", 3).coerceIn(1, MAX_ROWS)
 
-        val opts = runCatching {
-            AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId)
-        }.getOrNull()
+        // 两档自动：宽度决定列数。
+        //   窄（≤4 格 ≈ 310dp）→ 7 列，每格 39dp，图标舒服
+        //   宽（≥5 格）        → 10 列，每格 34dp，刚好塞 30 个
+        // 只分两档，不搞数学硬算 —— 避免出现「设 7 列变 4 列」那种失控感
+        val wDp = runCatching {
+            AppWidgetManager.getInstance(context)
+                .getAppWidgetOptions(appWidgetId)
+                .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+        }.getOrDefault(0)
 
-        if (opts != null) {
-            // MIN_ 是竖屏下的可用尺寸，拖拽后系统会更新
-            val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
-            val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
-            if (wDp >= 100 && hDp >= 100) {
-                val CELL_MIN = 46          // 每格至少这么宽才不挤
-                val fitCols = (wDp / CELL_MIN).coerceIn(2, MAX_COLS)
-                val fitRows = (hDp / CELL_MIN).coerceIn(1, MAX_ROWS)
-                return minOf(wantCols, fitCols) to minOf(wantRows, fitRows)
-            }
+        // 竖版（窄高）走 2 列骨架；横版按宽度两档
+        val isTall = isTallNow
+        val cols = if (isTall) {
+            TALL_COLS
+        } else when {
+            wDp in 1..310 -> 7
+            wDp > 310 -> 10
+            else -> prefs.getInt("widget_cols", 10).coerceIn(2, MAX_COLS)
         }
-        return wantCols to wantRows
+        return cols.coerceIn(2, MAX_COLS) to rows
     }
+
+    /** 这个实例属于竖版 Provider 吗（决定用 2 列骨架还是 10 列骨架） */
+    private fun tallWidgetIds(context: Context): Set<Int> = runCatching {
+        AppWidgetManager.getInstance(context)
+            .getAppWidgetIds(ComponentName(context, QuickWidgetTallProvider::class.java))
+            .toSet()
+    }.getOrDefault(emptySet())
 
     private fun selectedApps(context: Context): List<String> =
         (context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
