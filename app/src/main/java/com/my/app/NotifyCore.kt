@@ -406,7 +406,12 @@ object NotifyCore {
             }
         }
 
+        // 同时挂 contentView 和 bigContentView：
+        // 收起态受系统高度限制（ColorOS 约 40dp），展开态才能看全两排图标
         builder.setCustomContentView(remoteViews)
+        builder.setCustomBigContentView(remoteViews)
+        // 高优先级：让它排在最上面，也更容易被系统当作可展开的大通知
+        builder.setPriority(Notification.PRIORITY_HIGH)
             .setCustomBigContentView(remoteViews)
         return builder.build()
     }
