@@ -140,12 +140,14 @@ object WidgetUpdater {
             // 传输量必须留足余量，否则偶发丢包就退化成白块
             // 清晰度优先：30 个 × 72px × 4 字节 ≈ 620KB，离 1MB 还有余量。
             // 之前 56px 放大到 34dp（约 100px）会糊，现在基本 1:1。
+            // 内存优先：实测 30 个 64px 会让传输量冲到 622KB（离 1MB 太近），
+            // launcher 吃紧时可能被连坐。数量越多，单张越小。
             val iconSize = when {
-                capacity <= 8 -> 112
-                capacity <= 12 -> 96
-                capacity <= 20 -> 80
-                capacity <= 24 -> 76
-                else -> 72
+                capacity <= 12 -> 88      // 竖版 2×6：371KB
+                capacity <= 18 -> 76
+                capacity <= 21 -> 72      // 横版 7×3：435KB
+                capacity <= 24 -> 64
+                else -> 56                // 横版 10×3：376KB
             }
             // 槽位里可能是「动作」而不是应用
             val bmp = if (QuickActions.isAction(pkg)) {
@@ -215,8 +217,8 @@ object WidgetUpdater {
         val cols = if (isTall) {
             TALL_COLS
         } else when {
-            wDp in 1..310 -> 7
-            wDp > 310 -> 10
+            wDp in 1..350 -> 7
+            wDp > 350 -> 10
             else -> prefs.getInt("widget_cols", 10).coerceIn(2, MAX_COLS)
         }
         return cols.coerceIn(2, MAX_COLS) to rows
