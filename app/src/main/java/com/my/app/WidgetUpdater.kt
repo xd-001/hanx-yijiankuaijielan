@@ -93,7 +93,9 @@ object WidgetUpdater {
         val fallback = selectedApps(context)
         val apps = ArrayList<String?>(capacity)
         for (i in 0 until capacity) {
-            val configured = slotPrefs.getString("widget_slot_$i", null)
+            // 横竖各存一套：横版读 wide_slot_*，竖版读 tall_slot_*
+            val prefix = if (wide) "wide_slot" else "tall_slot"
+            val configured = slotPrefs.getString("${prefix}_$i", null)
             apps.add(configured ?: fallback.getOrNull(i))
         }
         val filled = apps.count { it != null }

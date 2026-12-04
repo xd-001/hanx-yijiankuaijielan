@@ -94,6 +94,19 @@ class MainActivity : AppCompatActivity() {
     /** 图标页预览拖动起点 */
     private var dragFromPreview = -1
     private var pendingBorrowDialog: androidx.appcompat.app.AlertDialog? = null
+    /** 当前在编辑哪一套桌面：0 = 横版，1 = 竖版 */
+    private var deskSet = 0
+    /** 存储键前缀随套切换 */
+    private fun slotKey(i: Int) = if (deskSet == 0) "wide_slot_$i" else "tall_slot_$i"
+
+    /** 按当前 deskSet 重新读一遍槽位（切换横竖、保存后调用） */
+    private fun loadWidgetSlots() {
+        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        for (i in widgetSlots.indices) {
+            widgetSlots[i] = prefs.getString(slotKey(i), null)
+        }
+    }
+
     /** 统一选择器的目标：通知栏 / 桌面槽位 */
     private val TARGET_NOTIFY = 0
     private val TARGET_WIDGET = 1
@@ -203,13 +216,23 @@ class MainActivity : AppCompatActivity() {
         widgetCols = prefs.getInt("widget_cols", 7).coerceIn(4, 10)
         pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 3)
         widgetFollowNotify = prefs.getBoolean("widget_follow_notify", false)
-        widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
+        widgetRows = prefs.getInt("widget_rows", 3).coerceIn(1, 3)
+        deskSet = prefs.getInt("desk_set", 0)
+
+        // 一次性迁移：横竖分家之前只有 widget_slot_*，统一搬进 wide_slot_*
+        if (prefs.getString("wide_slot_0", null) == null &&
+            prefs.getString("widget_slot_0", null) != null
+        ) {
+            val ed = prefs.edit()
+            for (i in 0 until 30) {
+                prefs.getString("widget_slot_$i", null)?.let { ed.putString("wide_slot_$i", it) }
+            }
+            ed.apply()
+        }
         val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
         val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..3 }
         if (parsed.size == 4) cardOrder = parsed.toIntArray()
-        for (i in widgetSlots.indices) {
-            widgetSlots[i] = prefs.getString("widget_slot_$i", null)
-        }
+        loadWidgetSlots()
         val savedApps = prefs.getString("selected_apps", "") ?: ""
         if (savedApps.isNotEmpty()) {
             selectedApps.addAll(savedApps.split(","))
@@ -971,6 +994,33 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dpToPx(14f))
         })
 
+        // 编辑哪一套：横版 / 竖版（两套槽位分开存）
+        val setRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dpToPx(4f), 0, dpToPx(8f))
+        }
+        for (i in 0..1) {
+            val on = deskSet == i
+            setRow.addView(TextView(this).apply {
+                text = if (i == 0) "横版布局" else "竖版布局"
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(if (on) palette.bg else palette.textSecondary)
+                background = if (on) roundedBg(palette.accent, 14f) else roundedBg(palette.card, 14f)
+                setPadding(0, dpToPx(8f), 0, dpToPx(8f))
+                setOnClickListener {
+                    if (deskSet == i) return@setOnClickListener
+                    deskSet = i
+                    saveData()
+                    loadWidgetSlots()
+                    buildDesktopPage()
+                }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = if (i == 0) dpToPx(8f) else 0
+            })
+        }
+        desktopPage.addView(setRow)
+
         // 快捷操作：一键灌入 / 跟随开关 / 极速多选
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1218,57 +1268,95 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 桌面页里的一行槽位：序号 + 图标 + 名称 */
+    /**
+     * 桌面槽位行：图标 + 名字 + 行尾三颗按钮。
+     *
+     * 不再有序号、星标、上下箭头 —— 换位靠预览拖动就够了，
+     * 留三个按钮把「换谁 / 长什么样 / 不要了」讲清楚。
+     * 长按整行 = 置顶（把这一格的应用钉到通知栏最前）。
+     */
     private fun desktopSlotRow(index: Int, pkg: String?): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpToPx(12f), dpToPx(10f), dpToPx(12f), dpToPx(10f))
+            setPadding(dpToPx(10f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
             background = roundedBg(palette.card, 12f)
-            setOnClickListener {
-                showSlotDialog(index, pkg)
-            }
         }
-        row.addView(TextView(this).apply {
-            text = "${index + 1}"
-            textSize = 11f
-            setTextColor(palette.textTertiary)
-        }, LinearLayout.LayoutParams(dpToPx(30f), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            rightMargin = dpToPx(6f)
-        })
-        val icon = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.FIT_CENTER
+
+        val icon = ImageView(this)
+        row.addView(icon, LinearLayout.LayoutParams(dpToPx(34f), dpToPx(34f)))
+
+        val nameView = TextView(this).apply {
+            textSize = 12f
+            maxLines = 1
+            setTextColor(palette.textPrimary)
+            setPadding(dpToPx(10f), 0, dpToPx(6f), 0)
         }
-        if (pkg != null) {
+        row.addView(nameView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        // 图标 / 名字 / 长按
+        if (pkg == null) {
+            icon.visibility = View.INVISIBLE
+            nameView.text = "空位 — 点这里选应用"
+            nameView.setTextColor(palette.textTertiary)
+        } else {
+            icon.visibility = View.VISIBLE
             if (QuickActions.isAction(pkg)) {
                 icon.setImageDrawable(QuickActions.drawable(this, pkg))
+                nameView.text = QuickActions.label(pkg)
             } else {
-                try {
+                runCatching {
                     icon.setImageDrawable(
-                        AppIcons.drawable(this@MainActivity, pkg)
-                            ?: packageManager.getApplicationIcon(pkg)
+                        IconCache.getWithOverride(this, AppCloner.realPkg(pkg))
                     )
-                } catch (e: Exception) {
-                    // 应用被卸载，留空
                 }
+                nameView.text = appLabelOf(pkg)
+            }
+            val pinned = NotifyCore.getPinnedApps(this).contains(AppCloner.realPkg(pkg))
+            if (pinned) {
+                nameView.text = "★ " + nameView.text
+                nameView.setTextColor(palette.accent)
             }
         }
-        row.addView(icon, LinearLayout.LayoutParams(dpToPx(28f), dpToPx(28f)).apply { rightMargin = dpToPx(10f) })
-        row.addView(TextView(this).apply {
-            text = when {
-                pkg == null -> "空位"
-                QuickActions.isAction(pkg) -> QuickActions.label(pkg)
-                else -> appLabelOf(pkg)
+
+        row.setOnClickListener { showSlotDialog(index, pkg) }
+        row.setOnLongClickListener {
+            if (pkg == null) {
+                Toast.makeText(this, "空格子，先选个应用", Toast.LENGTH_SHORT).show()
+            } else {
+                togglePinByPkg(pkg)
+                buildDesktopPage()
             }
-            textSize = 12f
-            setTextColor(if (pkg == null) palette.textTertiary else palette.textPrimary)
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(TextView(this).apply {
-            text = "›"
-            textSize = 16f
-            setTextColor(palette.textTertiary)
-        })
+            true
+        }
+
+        // 行尾三颗按钮：图标 / 删除（换应用就是点整行）
+        if (pkg != null) {
+            row.addView(smallTextButton("图标") { showIconSourceDialog(pkg) })
+            row.addView(smallTextButton("删除", palette.dangerText) {
+                widgetSlots[index] = null
+                saveData()
+                WidgetUpdater.refreshAll(this)
+                buildDesktopPage()
+            })
+        }
         return row
     }
+
+    /** 行尾的小文字按钮 */
+    private fun smallTextButton(text: String, color: Int = 0, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(if (color == 0) palette.textSecondary else color)
+            background = roundedBg(palette.cardSoft, 10f)
+            setPadding(dpToPx(8f), dpToPx(5f), dpToPx(8f), dpToPx(5f))
+            setOnClickListener { onClick() }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dpToPx(6f) }
+        }
 
     /**
      * 新手引导：第一次打开时把「这四条」讲清楚。
@@ -2683,7 +2771,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             (0 until 30).mapNotNull {
                 getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-                    .getString("widget_slot_$it", null)
+                    .getString(slotKey(it), null)
             }.toSet()
         }
 
@@ -4733,6 +4821,25 @@ class MainActivity : AppCompatActivity() {
         val temp = selectedApps[i]; selectedApps[i] = selectedApps[j]; selectedApps[j] = temp; saveData(); refreshUI()
     }
 
+    /** 按包名置顶（桌面槽位列表长按用，格子里的应用不一定在 selectedApps 里） */
+    private fun togglePinByPkg(pkg: String) {
+        val real = AppCloner.realPkg(pkg)
+        val nowPinned = NotifyCore.togglePinned(this, real)
+        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        if (NotifyCore.getSortMode(this) != NotifyCore.SORT_PINNED) {
+            prefs.edit().putInt("sort_mode", NotifyCore.SORT_PINNED).apply()
+            Toast.makeText(this, "已切到「置顶优先」档", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(
+                this,
+                if (nowPinned) "已置顶（排到最前）" else "已取消置顶",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        NotifyCore.refreshNow(this)
+        WidgetUpdater.refreshAll(this)
+    }
+
     /** 置顶开关：只动 pinned_apps，绝不动 selectedApps；首次使用自动切到置顶档 */
     private fun togglePin(i: Int) {
         val pkg = selectedApps[i]
@@ -4759,6 +4866,7 @@ class MainActivity : AppCompatActivity() {
             // 【P2】icon_type 不再写入新值；旧值原样保留，兼容老备份
             .putString("selected_apps", selectedApps.joinToString(","))
             .putString("hidden_apps", hiddenApps.joinToString(","))
+            .putInt("desk_set", deskSet)
             .putInt("chart_mode", chartMode)
             .putBoolean("freq_reverse", freqReverse)
             .putBoolean("widget_bg_dark", widgetBgDark)
@@ -4771,7 +4879,7 @@ class MainActivity : AppCompatActivity() {
             .also { ed ->
                 for (i in widgetSlots.indices) {
                     val v = widgetSlots[i]
-                    if (v == null) ed.remove("widget_slot_$i") else ed.putString("widget_slot_$i", v)
+                    if (v == null) ed.remove(slotKey(i)) else ed.putString(slotKey(i), v)
                 }
             }
             .apply()
@@ -4993,13 +5101,23 @@ class MainActivity : AppCompatActivity() {
         widgetCols = prefs.getInt("widget_cols", 7).coerceIn(4, 10)
         pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 3)
         widgetFollowNotify = prefs.getBoolean("widget_follow_notify", false)
-        widgetRows = prefs.getInt("widget_rows", 2).coerceIn(1, 3)
+        widgetRows = prefs.getInt("widget_rows", 3).coerceIn(1, 3)
+        deskSet = prefs.getInt("desk_set", 0)
+
+        // 一次性迁移：横竖分家之前只有 widget_slot_*，统一搬进 wide_slot_*
+        if (prefs.getString("wide_slot_0", null) == null &&
+            prefs.getString("widget_slot_0", null) != null
+        ) {
+            val ed = prefs.edit()
+            for (i in 0 until 30) {
+                prefs.getString("widget_slot_$i", null)?.let { ed.putString("wide_slot_$i", it) }
+            }
+            ed.apply()
+        }
         val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
         val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..3 }
         if (parsed.size == 4) cardOrder = parsed.toIntArray()
-        for (i in widgetSlots.indices) {
-            widgetSlots[i] = prefs.getString("widget_slot_$i", null)
-        }
+        loadWidgetSlots()
         fun splitPref(key: String) = (prefs.getString(key, "") ?: "")
             .split(",").filter { it.isNotEmpty() }
         selectedApps.clear(); selectedApps.addAll(splitPref("selected_apps"))
