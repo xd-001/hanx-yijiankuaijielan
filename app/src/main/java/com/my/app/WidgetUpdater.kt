@@ -182,11 +182,36 @@ object WidgetUpdater {
      * 不走 getAppWidgetOptions 了 —— ColorOS 只给矩形框不给缩放手柄，
      * 按尺寸算出来的结果永远是最初摆放时的样子，改了也没用。
      */
+    /**
+     * 算出这个实例实际能放几列几行。
+     *
+     * 关键点：不再完全听用户设置。小部件被拖大拖小时，
+     * 系统会把真实尺寸记在 AppWidgetOptions 里，这里按「每格至少 46dp」
+     * 反推能放下几个 —— 拖窄了自动变少列，不会把图标挤成一条。
+     *
+     * 用户的手动设置作为上限：设 7 列就最多 7 列，但空间不够时会自动让位。
+     */
     private fun measureGrid(context: Context, appWidgetId: Int): Pair<Int, Int> {
         val prefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        val cols = prefs.getInt("widget_cols", 7).coerceIn(3, MAX_COLS)
-        val rows = prefs.getInt("widget_rows", 2).coerceIn(1, MAX_ROWS)
-        return cols to rows
+        val wantCols = prefs.getInt("widget_cols", 7).coerceIn(2, MAX_COLS)
+        val wantRows = prefs.getInt("widget_rows", 2).coerceIn(1, MAX_ROWS)
+
+        val opts = runCatching {
+            AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId)
+        }.getOrNull()
+
+        if (opts != null) {
+            // MIN_ 是竖屏下的可用尺寸，拖拽后系统会更新
+            val wDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+            val hDp = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+            if (wDp >= 100 && hDp >= 100) {
+                val CELL_MIN = 46          // 每格至少这么宽才不挤
+                val fitCols = (wDp / CELL_MIN).coerceIn(2, MAX_COLS)
+                val fitRows = (hDp / CELL_MIN).coerceIn(1, MAX_ROWS)
+                return minOf(wantCols, fitCols) to minOf(wantRows, fitRows)
+            }
+        }
+        return wantCols to wantRows
     }
 
     private fun selectedApps(context: Context): List<String> =
