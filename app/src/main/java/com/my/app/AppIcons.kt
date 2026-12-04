@@ -50,6 +50,22 @@ object AppIcons {
         }.getOrNull()
     }
 
+    /** 从相册导入一张图存进收藏夹（不套给谁，先存着） */
+    fun importToFavorites(context: Context, uri: Uri): File? = runCatching {
+        val bmp = loadBitmap(context, uri) ?: return null
+        val size = 192
+        val square = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(square)
+        val scale = size.toFloat() / maxOf(bmp.width, bmp.height)
+        val w = bmp.width * scale
+        val h = bmp.height * scale
+        canvas.drawBitmap(bmp, (size - w) / 2f, (size - h) / 2f, null)
+        val dir = File(context.filesDir, FAV_DIR).apply { mkdirs() }
+        val file = File(dir, "import_${System.currentTimeMillis()}.png")
+        java.io.FileOutputStream(file).use { square.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file
+    }.getOrNull()
+
     /** 已收藏的图标，按时间倒序 */
     fun favorites(context: Context): List<File> =
         File(context.filesDir, FAV_DIR).listFiles()?.sortedByDescending { it.lastModified() }

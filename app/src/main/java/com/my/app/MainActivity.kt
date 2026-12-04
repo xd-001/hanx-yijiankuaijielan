@@ -95,6 +95,9 @@ class MainActivity : AppCompatActivity() {
     private var dragFromPreview = -1
     private var pendingBorrowDialog: androidx.appcompat.app.AlertDialog? = null
     private var favoritesDialog: androidx.appcompat.app.AlertDialog? = null
+    /** 导入收藏夹后要套给谁（null = 只存进收藏夹） */
+    private var pendingFavTarget: String? = null
+    private val REQ_FAV_IMPORT = 9107
     /** 当前在编辑哪一套桌面：0 = 横版，1 = 竖版 */
     private var deskSet = 0
     /** 存储键前缀随套切换 */
@@ -1601,6 +1604,83 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** 把目标 App 当前显示的图标收藏成快照（换主题也不变） */
+    private fun favoriteCurrentIcon(pkg: String) {
+        val file = AppIcons.saveFavorite(this, pkg)
+        if (file == null) {
+            Toast.makeText(this, "这个图标读不到，收藏失败", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AppIcons.applyFile(this, pkg, file)
+        NotifyCore.invalidateIconCache()
+        IconCache.clear()
+        NotifyCore.refreshNow(this)
+        WidgetUpdater.refreshAll(this)
+        buildDesktopPage()
+        refreshPreviews()
+        Toast.makeText(this, "已收藏并钉住这个图标", Toast.LENGTH_SHORT).show()
+    }
+
+    /** 从收藏夹里挑一张套上去（任何 App 都能用），也能从相册导入新图 */
+    private fun showFavoritesDialog(targetPkg: String?) {
+        val list = AppIcons.favorites(this)
+        val grid = GridView(this).apply {
+            numColumns = 4
+            verticalSpacing = dpToPx(6f)
+            horizontalSpacing = dpToPx(2f)
+            setPadding(dpToPx(8f), dpToPx(6f), dpToPx(8f), dpToPx(6f))
+        }
+        grid.adapter = object : BaseAdapter() {
+            override fun getCount() = list.size
+            override fun getItem(position: Int) = list[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val cell = convertView ?: layoutInflater.inflate(R.layout.item_grid_app, parent, false)
+                val file = list[position]
+                cell.findViewById<ImageView>(R.id.img_icon)
+                    .setImageBitmap(android.graphics.BitmapFactory.decodeFile(file.absolutePath))
+                cell.findViewById<TextView>(R.id.tv_name).text =
+                    java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date(file.lastModified()))
+                cell.setOnClickListener {
+                    if (targetPkg != null) {
+                        AppIcons.applyFile(this@MainActivity, targetPkg, file)
+                        NotifyCore.invalidateIconCache()
+                        IconCache.clear()
+                        NotifyCore.refreshNow(this@MainActivity)
+                        WidgetUpdater.refreshAll(this@MainActivity)
+                        buildDesktopPage()
+                        refreshPreviews()
+                        Toast.makeText(this@MainActivity, "已套上收藏的图标", Toast.LENGTH_SHORT).show()
+                    }
+                    favoritesDialog?.dismiss()
+                }
+                return cell
+            }
+        }
+        val wrap = ScrollView(this).apply {
+            addView(grid)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(420f)
+            )
+        }
+        favoritesDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(if (targetPkg == null) "收藏夹" else "收藏夹：选一张套给「${appLabelOf(targetPkg)}」")
+            .setView(wrap)
+            .setNeutralButton("从相册导入") { _, _ -> importIconToFavorites(targetPkg) }
+            .setNegativeButton("关闭", null)
+            .create()
+        favoritesDialog?.show()
+    }
+
+    /** 从相册选一张图存进收藏夹（不一定要立刻替换谁） */
+    private fun importIconToFavorites(targetPkg: String?) {
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+        pendingFavTarget = targetPkg
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent.createChooser(intent, "选一张图作为图标"), REQ_FAV_IMPORT)
+    }
+
     /** 借用：列出所有已装应用，挑一个图标给目标应用套上 */
     private fun showBorrowIconDialog(targetPkg: String) {
         val pm = packageManager
@@ -2154,6 +2234,27 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "图标已换成你选的图", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(this, "这张图读不出来，换一张试试", Toast.LENGTH_SHORT).show()
+                }
+            }
+            REQ_FAV_IMPORT -> {
+                val target = pendingFavTarget
+                pendingFavTarget = null
+                val file = AppIcons.importToFavorites(this, uri)
+                if (file == null) {
+                    Toast.makeText(this, "这张图读不出来", Toast.LENGTH_SHORT).show()
+                } else {
+                    if (target != null) {
+                        AppIcons.applyFile(this, target, file)
+                        NotifyCore.invalidateIconCache()
+                        IconCache.clear()
+                        NotifyCore.refreshNow(this)
+                        WidgetUpdater.refreshAll(this)
+                        buildDesktopPage()
+                        refreshPreviews()
+                        Toast.makeText(this, "已导入并套上", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, "已存进收藏夹", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             REQ_EXPORT_USAGE -> {
