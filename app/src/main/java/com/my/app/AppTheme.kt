@@ -39,6 +39,9 @@ data class AppTheme(
         const val APPEARANCE_DIM = 2
         const val APPEARANCE_DARK = 3
         const val APPEARANCE_GREEN = 4
+        const val APPEARANCE_SKY = 5      // 雾蓝
+        const val APPEARANCE_ROSE = 6     // 藕粉
+        const val APPEARANCE_LAVENDER = 7 // 淡紫
 
         const val ACCENT_PURPLE = 0
         const val ACCENT_BLUE = 1
@@ -54,11 +57,16 @@ data class AppTheme(
 
         /** 设置页展示顺序：浅色三档在前，深色两档在后。ID 保持不变，旧设置不会错位 */
         val appearanceOrder = intArrayOf(
-            APPEARANCE_LIGHT, APPEARANCE_WARM, APPEARANCE_GREEN, APPEARANCE_DIM, APPEARANCE_DARK
+            APPEARANCE_LIGHT, APPEARANCE_WARM, APPEARANCE_GREEN,
+            APPEARANCE_SKY, APPEARANCE_ROSE, APPEARANCE_LAVENDER,
+            APPEARANCE_DIM, APPEARANCE_DARK
         )
         /** 按 ID 顺序排（0 白天 / 1 护眼暖纸 / 2 夜间温和 / 3 夜间激进 / 4 护眼绿）。
          *  界面展示顺序另用 appearanceOrder 映射，两者别混用。 */
-        val appearanceLabels = arrayOf("白天", "护眼暖纸", "夜间温和", "夜间激进", "护眼绿")
+        val appearanceLabels = arrayOf(
+            "白天", "护眼暖纸", "夜间温和", "夜间激进", "护眼绿",
+            "雾蓝", "藕粉", "淡紫"
+        )
         val accentLabels = arrayOf(
             "紫（默认）", "海盐蓝", "蔷薇", "青柠", "落日", "鸢尾",
             "护眼暖纸", "简洁白", "少女粉", "高能红", "咸蛋黄", "草苗绿", "宝石蓝", "罗兰紫"
@@ -240,6 +248,63 @@ data class AppTheme(
                     dangerBg = Color.parseColor("#2A1518"),
                     dangerText = Color.parseColor("#E88080")
                 )
+                APPEARANCE_SKY -> AppTheme(
+                    appearance = APPEARANCE_SKY,
+                    accentId = idx,
+                    bg = Color.parseColor("#EEF3F9"),
+                    card = Color.parseColor("#FFFFFF"),
+                    cardSoft = Color.parseColor("#E3EBF5"),
+                    track = Color.parseColor("#DFE8F2"),
+                    divider = Color.parseColor("#D8E1EC"),
+                    textPrimary = Color.parseColor("#25313F"),
+                    textSecondary = Color.parseColor("#6E7C8C"),
+                    textTertiary = Color.parseColor("#B4BFCB"),
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    successBg = Color.parseColor("#EAF3DE"),
+                    successText = Color.parseColor("#27500A"),
+                    dangerBg = Color.parseColor("#FCEBEB"),
+                    dangerText = Color.parseColor("#A32D2D")
+                )
+
+                APPEARANCE_ROSE -> AppTheme(
+                    appearance = APPEARANCE_ROSE,
+                    accentId = idx,
+                    bg = Color.parseColor("#FBF1F3"),
+                    card = Color.parseColor("#FFFFFF"),
+                    cardSoft = Color.parseColor("#F5E4E8"),
+                    track = Color.parseColor("#F0DDE2"),
+                    divider = Color.parseColor("#EBD5DA"),
+                    textPrimary = Color.parseColor("#3A2C31"),
+                    textSecondary = Color.parseColor("#8C7278"),
+                    textTertiary = Color.parseColor("#C9B5BA"),
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    successBg = Color.parseColor("#EAF3DE"),
+                    successText = Color.parseColor("#27500A"),
+                    dangerBg = Color.parseColor("#FCEBEB"),
+                    dangerText = Color.parseColor("#A32D2D")
+                )
+
+                APPEARANCE_LAVENDER -> AppTheme(
+                    appearance = APPEARANCE_LAVENDER,
+                    accentId = idx,
+                    bg = Color.parseColor("#F3F0F9"),
+                    card = Color.parseColor("#FFFFFF"),
+                    cardSoft = Color.parseColor("#E8E2F3"),
+                    track = Color.parseColor("#E2DBEF"),
+                    divider = Color.parseColor("#DAD2E8"),
+                    textPrimary = Color.parseColor("#2E2A3C"),
+                    textSecondary = Color.parseColor("#7A7189"),
+                    textTertiary = Color.parseColor("#BEB5CC"),
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    successBg = Color.parseColor("#EAF3DE"),
+                    successText = Color.parseColor("#27500A"),
+                    dangerBg = Color.parseColor("#FCEBEB"),
+                    dangerText = Color.parseColor("#A32D2D")
+                )
+
                 else -> AppTheme(
                     appearance = APPEARANCE_LIGHT,
                     accentId = idx,
