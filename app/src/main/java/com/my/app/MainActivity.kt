@@ -3820,15 +3820,18 @@ class MainActivity : AppCompatActivity() {
             // 所以按「实际小时数」决定画几个标记。
             val nowHour = java.util.Calendar.getInstance()
                 .get(java.util.Calendar.HOUR_OF_DAY).coerceAtLeast(1)
+            // 今日是自然日，横轴用「钟点」而不是「N 小时前」——
+            // hourLabel(n) 算的是几小时前，套在绝对刻度上会全变成"现在"
+            fun clock(h: Int) = if (h == nowHour) "现在" else "${h} 点"
             when {
                 nowHour >= 5 -> listOf(
-                    hourLabel(nowHour * 4 / 5),
-                    hourLabel(nowHour * 3 / 5),
-                    hourLabel(nowHour * 2 / 5),
-                    hourLabel(nowHour / 5),
-                    "现在"
+                    clock(nowHour * 4 / 5),
+                    clock(nowHour * 3 / 5),
+                    clock(nowHour * 2 / 5),
+                    clock(nowHour / 5),
+                    clock(0)
                 )
-                nowHour >= 2 -> (0..nowHour).map { hourLabel(it) } + "现在"
+                nowHour >= 2 -> (0..nowHour).map { clock(it) }
                 else -> listOf("0 点", "现在")
             }
         }
