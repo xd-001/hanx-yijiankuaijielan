@@ -776,7 +776,7 @@ object NotifyCore {
         val from = if (sinceMs <= 0L) "" else dayKey(sinceMs)
         return loadDaily(context).entries.sumOf { (k, v) ->
             val p = k.split("|")
-            if (p.size == 2 && (pkg == null || p[0] == pkg) && (from.isEmpty() || p[1] >= from)) v else 0
+            if (p.size >= 2 && (pkg == null || p[0] == pkg) && (from.isEmpty() || p[1] >= from)) v else 0
         }
     }
 
@@ -792,7 +792,7 @@ object NotifyCore {
         val acc = mutableMapOf<String, Int>()
         loadDaily(context).forEach { (k, v) ->
             val p = k.split("|")
-            if (p.size == 2 && (from.isEmpty() || p[1] >= from)) {
+            if (p.size >= 2 && (from.isEmpty() || p[1] >= from)) {
                 acc[p[0]] = (acc[p[0]] ?: 0) + v
             }
         }
@@ -926,7 +926,7 @@ object NotifyCore {
         sb.append("DAILY\n")
         daily.forEach { (k, v) ->
             val p = k.split("|")
-            if (p.size == 2 && (cutoffDay.isEmpty() || p[1] >= cutoffDay)) {
+            if (p.size >= 2 && (cutoffDay.isEmpty() || p[1] >= cutoffDay)) {
                 sb.append(p[0]).append('|').append(p[1]).append('|').append(v).append('\n')
             }
         }
