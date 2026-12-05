@@ -1514,7 +1514,12 @@ class MainActivity : AppCompatActivity() {
     /** 次数胶囊：点一下换范围（今日 → 本周 → 本月 → 今日），全列表一起变 */
     private fun countChip(pkg: String, onChanged: () -> Unit): TextView =
         TextView(this).apply {
-            text = "${countInRange(pkg)} 次"
+            // 带上范围前缀：「今日 12 次」，不用点也知道在统计哪一段
+            text = when (listCountRange) {
+                0 -> "今日"
+                1 -> "本周"
+                else -> "本月"
+            } + " ${countInRange(pkg)} 次"
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(palette.textSecondary)
@@ -3773,17 +3778,22 @@ class MainActivity : AppCompatActivity() {
     /** 按时间档给刻度：今日按小时、7/30 天按日期、全部按月 */
     private fun axisLabelsFor(range: Int): List<String> = when (range) {
         0 -> {
-            // 今日是「0 点到现在」，横轴要跟着当前小时走 ——
-            // 写死 11/8/6/3/0 的话，凌晨看会有一堆不存在的刻度
+            // 今日是「0 点到现在」，横轴跟着当前小时走。
+            // 凌晨只有几小时，硬凑五个刻度会全变成同一个时刻（都显示"现在"），
+            // 所以按「实际小时数」决定画几个标记。
             val nowHour = java.util.Calendar.getInstance()
                 .get(java.util.Calendar.HOUR_OF_DAY).coerceAtLeast(1)
-            listOf(
-                hourLabel(nowHour * 4 / 5),
-                hourLabel(nowHour * 3 / 5),
-                hourLabel(nowHour * 2 / 5),
-                hourLabel(nowHour / 5),
-                "现在"
-            )
+            when {
+                nowHour >= 5 -> listOf(
+                    hourLabel(nowHour * 4 / 5),
+                    hourLabel(nowHour * 3 / 5),
+                    hourLabel(nowHour * 2 / 5),
+                    hourLabel(nowHour / 5),
+                    "现在"
+                )
+                nowHour >= 2 -> (0..nowHour).map { hourLabel(it) } + "现在"
+                else -> listOf("0 点", "现在")
+            }
         }
         5 -> listOf(hourLabel(7), hourLabel(5), hourLabel(3), hourLabel(1), "现在")
         1 -> axisLabelsForDays(7)
@@ -4256,7 +4266,7 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { leftMargin = dpToPx(6f) })
         }
-        homePage.addView(pvSwitchRow, LinearLayout.LayoutParams(
+        homePage.addView(pvSwitchRow, 0, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(12f) })
 
