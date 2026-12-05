@@ -725,10 +725,17 @@ object NotifyCore {
     private fun parseBuckets(raw: String): MutableMap<String, Int> {
         val out = mutableMapOf<String, Int>()
         raw.split(";").filter { it.isNotEmpty() }.forEach { entry ->
+            // 两种格式并存：
+            //   旧 pkg|bucket|次数          （3 段）
+            //   新 pkg|bucket|来源|次数      （4 段）
+            // 之前只认 3 段，新写入的数据读不出来，看起来就是"统计不动了"
             val p = entry.split("|")
             if (p.size == 3) {
                 val n = p[2].toIntOrNull()
                 if (n != null && n > 0) out["${p[0]}|${p[1]}"] = n
+            } else if (p.size == 4) {
+                val n = p[3].toIntOrNull()
+                if (n != null && n > 0) out["${p[0]}|${p[1]}|${p[2]}"] = n
             }
         }
         return out
