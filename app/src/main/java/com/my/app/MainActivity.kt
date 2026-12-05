@@ -97,6 +97,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingBorrowDialog: androidx.appcompat.app.AlertDialog? = null
     private var favoritesDialog: androidx.appcompat.app.AlertDialog? = null
     private var bgDialog: androidx.appcompat.app.AlertDialog? = null
+    private var statusDialog: androidx.appcompat.app.AlertDialog? = null
     /** 导入收藏夹后要套给谁（null = 只存进收藏夹） */
     private var pendingFavTarget: String? = null
     private val REQ_FAV_IMPORT = 9107
@@ -174,6 +175,13 @@ class MainActivity : AppCompatActivity() {
 
     // 应用列表偏好：是否隐藏系统应用；已添加应用在多选里的位置（0 保持 / 1 置顶 / 2 置底）
     private var hideSystemApps = false
+    /** 桌面页自己的一套选择器参数，和图标页互不影响（B 方案：两套独立系统） */
+    private var deskHideSystem = false
+    private var deskPickerSort = 0
+    /** 统计页三张预览各自是否显示（默认全关，只看用户主动打开的） */
+    private var showNotiPreview = false
+    private var showWidePreview = false
+    private var showTallPreview = false
     private var addedPosition = 0
 
     /** 本次启动新出现的应用（对比 known_apps），多选时标「新」并靠前 */
@@ -204,6 +212,11 @@ class MainActivity : AppCompatActivity() {
         statusPosition = uiPrefs.getInt("status_position", STATUS_TOP)
         statusStyle = uiPrefs.getInt("status_style", STYLE_STRIP)
         hideSystemApps = uiPrefs.getBoolean("hide_system_apps", false)
+        deskHideSystem = uiPrefs.getBoolean("desk_hide_system", false)
+        deskPickerSort = uiPrefs.getInt("desk_picker_sort", pickerSort).coerceIn(0, 3)
+        showNotiPreview = uiPrefs.getBoolean("show_noti_preview", false)
+        showWidePreview = uiPrefs.getBoolean("show_wide_preview", false)
+        showTallPreview = uiPrefs.getBoolean("show_tall_preview", false)
         addedPosition = uiPrefs.getInt("added_position", 0)
         startPage = uiPrefs.getInt("start_page", 0)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -239,9 +252,14 @@ class MainActivity : AppCompatActivity() {
             }
             ed.apply()
         }
-        val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
-        val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..3 }
-        if (parsed.size == 4) cardOrder = parsed.toIntArray()
+        val orderStr = prefs.getString("card_order", "0,1,2,3,4,5") ?: "0,1,2,3,4,5"
+        val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..5 }
+        // 老数据只有 4 张卡，补上新增的两张预览，顺序接在后面
+        cardOrder = if (parsed.size >= 4) {
+            val base = parsed.filter { it <= 3 }.toMutableList()
+            for (extra in 4..5) if (extra !in parsed) base.add(extra)
+            base.toIntArray()
+        } else intArrayOf(0, 1, 2, 3, 4, 5)
         loadWidgetSlots()
         val savedApps = prefs.getString("selected_apps", "") ?: ""
         if (savedApps.isNotEmpty()) {
@@ -1031,6 +1049,48 @@ class MainActivity : AppCompatActivity() {
         }
         desktopPage.addView(setRow)
 
+        // 桌面页自己的选择器参数（和图标页互不影响）
+        val deskOptParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(8f) }
+
+        desktopPage.addView(TextView(this).apply {
+            text = "下面几项只作用于桌面插件，和图标页各管各的"
+            textSize = 11f
+            setTextColor(palette.textTertiary)
+            setPadding(0, dpToPx(4f), 0, dpToPx(8f))
+        })
+        desktopPage.addView(
+            appsOption("隐藏系统应用", if (deskHideSystem) "开" else "关") {
+                deskHideSystem = !deskHideSystem
+                saveData()
+                buildDesktopPage()
+                Toast.makeText(
+                    this,
+                    if (deskHideSystem) "桌面选择器已隐藏系统应用" else "桌面选择器已显示全部应用",
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            deskOptParams
+        )
+        desktopPage.addView(
+            appsOption(
+                "选择列表排序",
+                arrayOf("字母顺序", "新装在前", "用得多的在前", "最近用过的在前")[deskPickerSort]
+            ) {
+                showChoiceDialog(
+                    "桌面选择器排序",
+                    arrayOf("字母顺序", "新装在前", "用得多的在前", "最近用过的在前"),
+                    deskPickerSort
+                ) { which ->
+                    deskPickerSort = which
+                    saveData()
+                    buildDesktopPage()
+                }
+            },
+            deskOptParams
+        )
+
         // 快捷操作：一键灌入 / 跟随开关 / 极速多选
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1312,6 +1372,15 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpToPx(10f), 0, dpToPx(6f), 0)
         }
         row.addView(nameView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        // 和图标页一样带次数胶囊
+        if (pkg != null) {
+            row.addView(countChip(pkg) { buildDesktopPage() }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = dpToPx(6f) }
+            })
+        }
 
         // 图标 / 名字 / 长按
         if (pkg == null) {
@@ -1830,7 +1899,6 @@ class MainActivity : AppCompatActivity() {
         settingsGroup("外观")
         settingsRow("背景", AppTheme.appearanceLabels[palette.appearance]) { showAppearanceDialog() }
         settingsRow("主题色", AppTheme.accentLabels[palette.accentId]) { showAccentDialog() }
-        settingsRow("状态卡位置", if (statusPosition == STATUS_BOTTOM) "底部" else "顶部") { showStatusPositionDialog() }
         settingsRow("状态卡形态", when (statusStyle) {
             STYLE_STRIP -> "细条"
             STYLE_BUTTON -> "仅按钮"
@@ -1838,11 +1906,35 @@ class MainActivity : AppCompatActivity() {
         }) { showStatusStyleDialog() }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
         settingsRow("跟随系统夜间", if (AppTheme.isFollowingNight(this)) "开" else "关") { toggleFollowNight() }
-        if (AppTheme.isFollowingNight(this)) {
-            settingsRow(
-                "夜间背景",
-                if (AppTheme.readNightAppearance(this) == AppTheme.APPEARANCE_DARK) "夜间激进" else "夜间温和"
-            ) { showNightAppearanceDialog() }
+        if (palette.isDark) {
+            // 暗色拆成温和/激进：两个选项直接摆出来，不再点进二级菜单
+            val nightRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dpToPx(14f), dpToPx(10f), dpToPx(14f), dpToPx(10f))
+                background = roundedBg(palette.card, 12f)
+            }
+            nightRow.addView(TextView(this).apply {
+                text = "夜间背景"
+                textSize = 13f
+                setTextColor(palette.textPrimary)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            nightRow.addView(
+                segmentControl(
+                    listOf("温和", "激进"),
+                    if (palette.appearance == AppTheme.APPEARANCE_DARK) 1 else 0
+                ) { which ->
+                    AppTheme.save(
+                        this,
+                        if (which == 1) AppTheme.APPEARANCE_DARK else AppTheme.APPEARANCE_DIM,
+                        palette.accentId
+                    )
+                    recreateKeepingPage()
+                }
+            )
+            settingsPage.addView(nightRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dpToPx(8f) })
         }
 
         settingsGroup("运行")
@@ -2667,7 +2759,8 @@ class MainActivity : AppCompatActivity() {
      * 设置页里的插件外观预览：按当前底色 + 透明度画一个迷你版。
      * 比例按真实插件缩小，图标取前 16 个已选应用。
      */
-    private fun buildWidgetPreview(): LinearLayout {
+    /** @param forTall 0 = 横版预览，1 = 竖版预览 */
+    private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(5f), dpToPx(5f), dpToPx(5f), dpToPx(5f))
@@ -2676,8 +2769,9 @@ class MainActivity : AppCompatActivity() {
         // 按实际配置取：槽位映射优先，没配过的位置用通知栏顺序兜底
         val ordered = NotifyCore.orderedForDisplay(this)
         // 预览要跟当前编辑的那一套对齐：横版按用户设置，竖版固定 3 列 × 7 行
-        val pvCols = if (deskSet == 0) widgetCols else 3
-        val pvRows = if (deskSet == 0) widgetRows else 7
+        val tallMode = if (forTall >= 0) forTall == 1 else deskSet == 1
+        val pvCols = if (!tallMode) widgetCols else 3
+        val pvRows = if (!tallMode) widgetRows else 7
         val capacity = pvCols * pvRows
         val cellH = if (pvCols >= 8) 30 else 36   // 列多的时候格子小一点
         for (row in 0 until pvRows) {
@@ -3434,14 +3528,140 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showStatusStyleDialog() {
-        showChoiceDialog("状态卡形态", arrayOf("完整卡片", "细条", "仅按钮"), statusStyle) { which ->
-            if (which != statusStyle) {
-                getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                    .putInt("status_style", which).apply()
-                recreateKeepingPage()
+    /**
+     * 状态卡迷你预览：按当前配色真实搭一个缩小版，
+     * 比画死图省事，换主题色也不用重做。
+     */
+    private fun statusThumb(style: Int): View {
+        val box = FrameLayout(this)
+        val card = when (style) {
+            STYLE_STRIP -> LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dpToPx(8f), dpToPx(6f), dpToPx(8f), dpToPx(6f))
+                background = roundedBg(palette.card, 10f)
+                addView(View(this@MainActivity).apply {
+                    background = roundedBg(palette.accent, 20f)
+                }, LinearLayout.LayoutParams(dpToPx(7f), dpToPx(7f)))
+                addView(TextView(this@MainActivity).apply {
+                    text = "运行中"
+                    textSize = 9f
+                    setTextColor(palette.textPrimary)
+                    setPadding(dpToPx(5f), 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(TextView(this@MainActivity).apply {
+                    text = "23 次"
+                    textSize = 10f
+                    setTextColor(palette.textPrimary)
+                })
+            }
+            STYLE_BUTTON -> FrameLayout(this).apply {
+                addView(View(this@MainActivity).apply {
+                    background = roundedBg(palette.accent, 30f)
+                }, FrameLayout.LayoutParams(dpToPx(38f), dpToPx(38f)))
+            }
+            else -> LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dpToPx(9f), dpToPx(8f), dpToPx(9f), dpToPx(8f))
+                background = roundedBg(palette.card, 10f)
+                addView(TextView(this@MainActivity).apply {
+                    text = "● 运行中"
+                    textSize = 9f
+                    setTextColor(palette.accent)
+                })
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, dpToPx(5f), 0, 0)
+                    listOf("#07C160", "#1677FF", "#E24B4A", "#FAC775").forEach { c ->
+                        addView(View(this@MainActivity).apply {
+                            background = roundedBg(Color.parseColor(c), 4f)
+                        }, LinearLayout.LayoutParams(dpToPx(14f), dpToPx(14f)).apply {
+                            rightMargin = dpToPx(3f)
+                        })
+                    }
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "今日 23 次"
+                    textSize = 8f
+                    setTextColor(palette.textTertiary)
+                    setPadding(0, dpToPx(4f), 0, 0)
+                })
             }
         }
+        box.addView(card, FrameLayout.LayoutParams(dpToPx(120f), FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.CENTER
+        })
+        return box
+    }
+
+    /** 形态 + 位置合并成一个菜单：上面选形态（带缩略图），下面选位置 */
+    private fun showStatusStyleDialog() {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(16f), dpToPx(12f), dpToPx(16f), dpToPx(8f))
+        }
+
+        wrap.addView(TextView(this).apply {
+            text = "形态"
+            textSize = 12f
+            setTextColor(palette.textSecondary)
+            setPadding(0, 0, 0, dpToPx(6f))
+        })
+
+        val picks = arrayOf("完整卡片", "细条", "仅按钮")
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (i in picks.indices) {
+            val on = i == statusStyle
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dpToPx(4f), dpToPx(6f), dpToPx(4f), dpToPx(6f))
+                background = if (on) roundedBg(palette.accentSoft, 10f) else null
+                addView(statusThumb(i))
+                addView(TextView(this@MainActivity).apply {
+                    text = picks[i]
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (on) palette.accent else palette.textSecondary)
+                    setPadding(0, dpToPx(5f), 0, 0)
+                })
+                setOnClickListener {
+                    if (i != statusStyle) {
+                        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+                            .edit().putInt("status_style", i).apply()
+                    }
+                    statusDialog?.dismiss()
+                    recreateKeepingPage()
+                }
+            }
+            row.addView(cell, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        wrap.addView(row)
+
+        wrap.addView(TextView(this).apply {
+            text = "位置"
+            textSize = 12f
+            setTextColor(palette.textSecondary)
+            setPadding(0, dpToPx(14f), 0, dpToPx(6f))
+        })
+        wrap.addView(
+            segmentControl(
+                listOf("顶部", "底部"),
+                if (statusPosition == STATUS_BOTTOM) 1 else 0
+            ) { which ->
+                statusPosition = if (which == 1) STATUS_BOTTOM else STATUS_TOP
+                saveData()
+                statusDialog?.dismiss()
+                recreateKeepingPage()
+            }
+        )
+
+        statusDialog = newDialog()
+            .setTitle("状态卡")
+            .setView(wrap)
+            .setNegativeButton("取消", null)
+            .create()
+        statusDialog?.show()
     }
 
     // ---------- 曲线时间刻度 ----------
@@ -3667,21 +3887,23 @@ class MainActivity : AppCompatActivity() {
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
             )
             val targetH = target.measuredHeight
-            val params = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0)
+            // 展开方向改成「从上方滑下来」：
+            // 高度一次到位，靠 translationY 从 -h 回到 0 制造下滑感。
+            // 预览卡贴在页面顶部，内容从下面往外长的话手指要往下够。
+            val params = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, targetH)
             target.layoutParams = params
-            android.animation.ValueAnimator.ofInt(0, targetH).apply {
-                duration = 180
-                addUpdateListener { a ->
-                    params.height = a.animatedValue as Int
+            target.translationY = -targetH.toFloat()
+            target.alpha = 0f
+            target.animate()
+                .translationY(0f)
+                .alpha(1f)
+                .setDuration(190)
+                .withEndAction {
+                    params.height = LinearLayout.LayoutParams.WRAP_CONTENT
                     target.layoutParams = params
+                    target.translationY = 0f
                 }
-                addListener(object : android.animation.AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: android.animation.Animator) {
-                        params.height = LinearLayout.LayoutParams.WRAP_CONTENT
-                        target.layoutParams = params
-                    }
-                })
-            }.start()
+                .start()
         }
     }
 
@@ -3855,13 +4077,32 @@ class MainActivity : AppCompatActivity() {
             })
             setOnClickListener { showPage(appsPage) }
         }
-        val previewCard = collapsibleCard(
+        // 三张预览各自独立开关，默认都关着（用户开了才显示，关了记住不再弹）
+        val notiCard = collapsibleCard(
             title = "通知栏预览",
             key = "preview",
             defaultCollapsed = true,
             content = previewContent
         )
-        enableCardReorder(previewCard, 0)
+        enableCardReorder(notiCard, 0)
+
+        val wideCard = collapsibleCard(
+            title = "桌面预览 · 横版",
+            key = "preview_wide",
+            defaultCollapsed = true,
+            content = buildWidgetPreview(0)
+        )
+        enableCardReorder(wideCard, 4)
+
+        val tallCard = collapsibleCard(
+            title = "桌面预览 · 竖版",
+            key = "preview_tall",
+            defaultCollapsed = true,
+            content = buildWidgetPreview(1)
+        )
+        enableCardReorder(tallCard, 5)
+
+        val previewCard = notiCard
         // 折叠状态下点不到内容，用长按标题补一条「直达应用页」的通道
         (previewCard.getChildAt(0) as? View)?.setOnLongClickListener {
             showPage(appsPage)
@@ -3869,15 +4110,64 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 按用户定的顺序把四张卡排进去
-        val cardRefs = arrayOf(previewCard, rankCard, chartCard, barCardLocal)
+        val cardRefs = arrayOf(previewCard, rankCard, chartCard, barCardLocal, wideCard, tallCard)
         for (id in cardOrder) {
             val card = cardRefs.getOrNull(id) ?: continue
+            // 三张预览卡各自看开关；关掉的直接不插入
+            val visible = when (id) {
+                0 -> showNotiPreview
+                4 -> showWidePreview
+                5 -> showTallPreview
+                else -> true
+            }
+            if (!visible) continue
             homePage.addView(
                 card,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                     .apply { bottomMargin = dpToPx(12f) }
             )
         }
+
+        // 三张预览的开关：放在卡片区最前面一行，随时能开回来
+        val pvSwitchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(14f), dpToPx(8f), dpToPx(14f), dpToPx(8f))
+            background = roundedBg(palette.card, 12f)
+        }
+        pvSwitchRow.addView(TextView(this).apply {
+            text = "预览"
+            textSize = 12f
+            setTextColor(palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        listOf(
+            Triple("通知栏", 0, showNotiPreview),
+            Triple("横版", 1, showWidePreview),
+            Triple("竖版", 2, showTallPreview)
+        ).forEach { (label, idx, on) ->
+            pvSwitchRow.addView(TextView(this).apply {
+                text = label
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(if (on) palette.bg else palette.textSecondary)
+                background = if (on) roundedBg(palette.accent, 9f) else roundedBg(palette.cardSoft, 9f)
+                setPadding(dpToPx(10f), dpToPx(5f), dpToPx(10f), dpToPx(5f))
+                setOnClickListener {
+                    when (idx) {
+                        0 -> showNotiPreview = !showNotiPreview
+                        1 -> showWidePreview = !showWidePreview
+                        else -> showTallPreview = !showTallPreview
+                    }
+                    saveData()
+                    buildHomeDashboard()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dpToPx(6f) })
+        }
+        homePage.addView(pvSwitchRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(12f) })
 
         // 状态卡最后处理：顶部放进第 0 位；底部回到悬浮层（用户更喜欢钉在导航上方那种）
         val statusParams = LinearLayout.LayoutParams(
@@ -4467,11 +4757,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 按设置过滤：黑名单 + 可选的系统应用 */
-    private fun visibleApps(): List<ResolveInfo> {
+    private fun visibleApps(forDesk: Boolean = false): List<ResolveInfo> {
+        val hideSystem = if (forDesk) deskHideSystem else hideSystemApps
         return allApps.filter { app ->
             val pkg = app.activityInfo.packageName
             if (hiddenApps.contains(pkg)) return@filter false
-            if (hideSystemApps) {
+            if (hideSystem) {
                 val flags = app.activityInfo.applicationInfo.flags
                 val system = flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0
                 val updated = flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP != 0
@@ -4654,7 +4945,12 @@ class MainActivity : AppCompatActivity() {
     private fun toggleHideSystem() {
         hideSystemApps = !hideSystemApps
         getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-            .putBoolean("hide_system_apps", hideSystemApps).apply()
+            .putBoolean("hide_system_apps", hideSystemApps)
+            .putBoolean("desk_hide_system", deskHideSystem)
+            .putInt("desk_picker_sort", deskPickerSort)
+            .putBoolean("show_noti_preview", showNotiPreview)
+            .putBoolean("show_wide_preview", showWidePreview)
+            .putBoolean("show_tall_preview", showTallPreview).apply()
         // 这个开关在图标页，之前误刷了设置页，导致标签一直不动
         setOptionValue(hideSystemRow, if (hideSystemApps) "开" else "关")
         Toast.makeText(
@@ -4790,11 +5086,14 @@ class MainActivity : AppCompatActivity() {
 
     /** 把已选队列画成预览（统计页和图标页共用）。按行构建，行高固定，避免第二行被压塌 */
     private fun fillPreview(container: LinearLayout) {
+        // 每次重建预览都把拖动锁放开：
+        // 之前是全局变量，拖动中途换页会卡在 true，导致别的页面既划不动也拖不动
+        previewDragLocked = false
         container.removeAllViews()
         // 与通知栏共用同一份排序结果（C 方案）：自动排序时按频率，
         // 手动排序时按你拖的顺序，两边永远长得一样
         val ordered = NotifyCore.orderedForDisplay(this)
-        val previewApps = ordered.take(30)
+        val previewApps = ordered.take(20)
         if (previewApps.isEmpty()) return
 
         val rows = when {
@@ -4838,13 +5137,10 @@ class MainActivity : AppCompatActivity() {
                     setOnClickListener { onPreviewTap(idx) }
                     // 长按拖动 = 直接换位（和桌面页预览同一套手感）
                     setOnLongClickListener {
+                        // 不再拦「先切手动」：拖一下本来就是手动排序的意图，直接帮他切过去
                         if (NotifyCore.getSortMode(this@MainActivity) != NotifyCore.SORT_MANUAL) {
-                            Toast.makeText(
-                                this@MainActivity,
-                                "先到「排序方式」切成手动，才能拖",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            return@setOnLongClickListener true
+                            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+                                .edit().putInt("sort_mode", NotifyCore.SORT_MANUAL).apply()
                         }
                         dragFromPreview = idx
                         android.view.View.DragShadowBuilder(it).let { sh ->
@@ -5068,11 +5364,11 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
 
-            row.addView(TextView(this).apply {
-                text = "${openCounts[pkg] ?: 0} 次"
-                textSize = 11f
-                setTextColor(palette.textTertiary)
-                setPadding(0, 0, dpToPx(6f), 0)
+            // 次数胶囊：点一下在 今日 / 本周 / 本月 之间切（全局一起变）
+            row.addView(countChip(pkg) { refreshUI() }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { rightMargin = dpToPx(6f) }
             })
 
             // 行尾两颗按钮：图标 / 删除
@@ -5423,9 +5719,14 @@ class MainActivity : AppCompatActivity() {
             }
             ed.apply()
         }
-        val orderStr = prefs.getString("card_order", "0,1,2,3") ?: "0,1,2,3"
-        val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..3 }
-        if (parsed.size == 4) cardOrder = parsed.toIntArray()
+        val orderStr = prefs.getString("card_order", "0,1,2,3,4,5") ?: "0,1,2,3,4,5"
+        val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..5 }
+        // 老数据只有 4 张卡，补上新增的两张预览，顺序接在后面
+        cardOrder = if (parsed.size >= 4) {
+            val base = parsed.filter { it <= 3 }.toMutableList()
+            for (extra in 4..5) if (extra !in parsed) base.add(extra)
+            base.toIntArray()
+        } else intArrayOf(0, 1, 2, 3, 4, 5)
         loadWidgetSlots()
         fun splitPref(key: String) = (prefs.getString(key, "") ?: "")
             .split(",").filter { it.isNotEmpty() }
