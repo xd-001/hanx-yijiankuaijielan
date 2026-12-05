@@ -4173,9 +4173,13 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dpToPx(8f), 0, dpToPx(6f))
         }
+        // 自己新建一个容器 —— previewContainer 是全局单例，图标页已经占了它，
+        // 同一个 View 不能有两个父，统计页再 add 会把图标页那份抢走，这边就空了
+        val notiBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fillPreview(notiBox)
         val previewContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(previewContainer)
+            addView(notiBox)
             addView(TextView(this@MainActivity).apply {
                 text = "点按进入应用页"
                 textSize = 11f
