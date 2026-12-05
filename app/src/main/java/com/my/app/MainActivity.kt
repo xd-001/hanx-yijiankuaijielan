@@ -979,7 +979,7 @@ class MainActivity : AppCompatActivity() {
         // 只给第一行（标题）挂长按：整张卡挂会在横向滑动时误触发
         val head = (card as? android.view.ViewGroup)?.getChildAt(0) ?: card
         head.setOnLongClickListener {
-            val names = arrayOf("通知栏预览", "使用占比", "打开次数", "按应用排名")
+            val names = arrayOf("通知栏预览", "使用占比", "打开次数", "按应用排名", "桌面预览·横版", "桌面预览·竖版")
             androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle("调整「${names[cardId]}」的位置")
                 .setItems(arrayOf("移到最前", "上移一位", "下移一位", "移到最末")) { _, which ->
@@ -3245,8 +3245,13 @@ class MainActivity : AppCompatActivity() {
             } else {
                 // 上限按槽位池算（30），不按当前行列 ——
                 // 先选够再调行列，比被 21 卡住顺手
+                // 桌面最多 30（槽位池），通知栏最多 20（收起态只露出两排）
                 if (toWidget && picked.size >= 30) {
-                    Toast.makeText(this, "最多 30 个", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "桌面最多 30 个", Toast.LENGTH_SHORT).show()
+                    return@setOnItemClickListener
+                }
+                if (!toWidget && picked.size >= 20) {
+                    Toast.makeText(this, "通知栏最多 20 个（两排）", Toast.LENGTH_SHORT).show()
                     return@setOnItemClickListener
                 }
                 picked.add(row.id)
@@ -4965,6 +4970,11 @@ class MainActivity : AppCompatActivity() {
                 tempSelectedPkgs.remove(pkg)
                 mask.visibility = View.GONE
             } else {
+                // 通知栏收起态只露两排，最多 20 个
+                if (tempSelectedPkgs.size >= 20) {
+                    Toast.makeText(this, "通知栏最多 20 个（两排）", Toast.LENGTH_SHORT).show()
+                    return@setOnItemClickListener
+                }
                 tempSelectedPkgs.add(pkg)
                 mask.visibility = View.VISIBLE
                 mask.setBackgroundColor(Color.parseColor("#884CAF50"))
