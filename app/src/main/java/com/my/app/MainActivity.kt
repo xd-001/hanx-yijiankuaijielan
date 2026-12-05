@@ -4186,8 +4186,8 @@ class MainActivity : AppCompatActivity() {
         // 三张预览各自独立开关，默认都关着（用户开了才显示，关了记住不再弹）
         val notiCard = collapsibleCard(
             title = "通知栏预览",
-            key = "preview",
-            defaultCollapsed = true,
+            key = "preview_noti",   // 换 key：旧版的 fold_preview 记的是折叠，会继承过来
+            defaultCollapsed = false,
             content = previewContent
         )
         enableCardReorder(notiCard, 0)
@@ -4195,7 +4195,7 @@ class MainActivity : AppCompatActivity() {
         val wideCard = collapsibleCard(
             title = "桌面预览 · 横版",
             key = "preview_wide",
-            defaultCollapsed = true,
+            defaultCollapsed = false,
             content = buildWidgetPreview(0)
         )
         enableCardReorder(wideCard, 4)
@@ -4203,7 +4203,7 @@ class MainActivity : AppCompatActivity() {
         val tallCard = collapsibleCard(
             title = "桌面预览 · 竖版",
             key = "preview_tall",
-            defaultCollapsed = true,
+            defaultCollapsed = false,
             content = buildWidgetPreview(1)
         )
         enableCardReorder(tallCard, 5)
