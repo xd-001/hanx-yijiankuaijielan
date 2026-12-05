@@ -2902,6 +2902,17 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, dpToPx(16f), 0, dpToPx(16f))
             })
         }
+        // 竖版只有 3 列，撑满整行会把图标拉得很散；按实际列宽收窄并居中
+        if (forTall == 1) {
+            val warp = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            warp.addView(box, LinearLayout.LayoutParams(
+                dpToPx(3 * 56f + 24f), LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            return warp
+        }
         return box
     }
 
