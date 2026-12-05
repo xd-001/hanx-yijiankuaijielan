@@ -97,7 +97,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingBorrowDialog: androidx.appcompat.app.AlertDialog? = null
     private var favoritesDialog: androidx.appcompat.app.AlertDialog? = null
     private var bgDialog: androidx.appcompat.app.AlertDialog? = null
-    private var statusDialog: androidx.appcompat.app.AlertDialog? = null
+    private var statusDialog: android.app.AlertDialog? = null
     /** 导入收藏夹后要套给谁（null = 只存进收藏夹） */
     private var pendingFavTarget: String? = null
     private val REQ_FAV_IMPORT = 9107
