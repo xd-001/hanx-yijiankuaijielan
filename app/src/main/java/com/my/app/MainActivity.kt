@@ -103,6 +103,8 @@ class MainActivity : AppCompatActivity() {
     private val REQ_FAV_IMPORT = 9107
     /** 当前在编辑哪一套桌面：0 = 横版，1 = 竖版 */
     private var deskSet = 0
+    /** 列表里「N 次」的时间范围：0 今日 / 1 本周 / 2 本月（全局，点一处全列表跟着变） */
+    private var listCountRange = 0
     /** 存储键前缀随套切换 */
     private fun slotKey(i: Int) = if (deskSet == 0) "wide_slot_$i" else "tall_slot_$i"
 
@@ -1489,6 +1491,70 @@ class MainActivity : AppCompatActivity() {
             if (!slowPressFired) onClick()
             slowPressFired = false
         }
+    }
+
+    /** 按当前范围取某个 App 的打开次数 */
+    private fun countInRange(pkg: String): Int {
+        val now = System.currentTimeMillis()
+        val start = when (listCountRange) {
+            0 -> {
+                val c = java.util.Calendar.getInstance()
+                c.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                c.set(java.util.Calendar.MINUTE, 0)
+                c.set(java.util.Calendar.SECOND, 0)
+                c.set(java.util.Calendar.MILLISECOND, 0)
+                c.timeInMillis
+            }
+            1 -> now - 6L * 86_400_000L
+            else -> now - 29L * 86_400_000L
+        }
+        return NotifyCore.countSince(this, start, pkg)
+    }
+
+    /** 次数胶囊：点一下换范围（今日 → 本周 → 本月 → 今日），全列表一起变 */
+    private fun countChip(pkg: String, onChanged: () -> Unit): TextView =
+        TextView(this).apply {
+            text = "${countInRange(pkg)} 次"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(palette.textSecondary)
+            background = roundedBg(palette.cardSoft, 9f)
+            setPadding(dpToPx(8f), dpToPx(3f), dpToPx(8f), dpToPx(3f))
+            setOnClickListener {
+                listCountRange = (listCountRange + 1) % 3
+                Toast.makeText(
+                    this@MainActivity,
+                    when (listCountRange) { 0 -> "按今日统计" 1 -> "按本周统计" else -> "按本月统计" },
+                    Toast.LENGTH_SHORT
+                ).show()
+                onChanged()
+            }
+        }
+
+    /** 分段控件：两个选项就用它，别再做二级菜单 */
+    private fun segmentControl(
+        labels: List<String>,
+        current: Int,
+        onPick: (Int) -> Unit
+    ): LinearLayout {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = roundedBg(palette.cardSoft, 10f)
+            setPadding(dpToPx(3f), dpToPx(3f), dpToPx(3f), dpToPx(3f))
+        }
+        labels.forEachIndexed { i, label ->
+            val on = i == current
+            wrap.addView(TextView(this).apply {
+                text = label
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(if (on) palette.textPrimary else palette.textSecondary)
+                background = if (on) roundedBg(palette.card, 8f) else null
+                setPadding(dpToPx(14f), dpToPx(5f), dpToPx(14f), dpToPx(5f))
+                setOnClickListener { onPick(i) }
+            })
+        }
+        return wrap
     }
 
     /** 行尾的小文字按钮 */
