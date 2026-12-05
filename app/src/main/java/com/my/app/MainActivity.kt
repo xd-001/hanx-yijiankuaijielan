@@ -3606,6 +3606,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 预览卡右上角挂一个「关闭」，点了就把这张预览关掉（记忆在开关里） */
+    private fun addPreviewCardWithClose(card: View, idx: Int) {
+        val wrap = FrameLayout(this)
+        wrap.addView(card, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT
+        ))
+        wrap.addView(TextView(this).apply {
+            text = "×"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(palette.textSecondary)
+            background = roundedBg(palette.cardSoft, 11f)
+            setPadding(dpToPx(7f), dpToPx(1f), dpToPx(7f), dpToPx(3f))
+            setOnClickListener {
+                when (idx) {
+                    0 -> showNotiPreview = false
+                    1 -> showWidePreview = false
+                    else -> showTallPreview = false
+                }
+                saveData()
+                buildHomeDashboard()
+            }
+        }, FrameLayout.LayoutParams(dpToPx(26f), dpToPx(26f)).apply {
+            gravity = Gravity.TOP or Gravity.END
+            topMargin = dpToPx(8f)
+            rightMargin = dpToPx(10f)
+        })
+        homePage.addView(wrap, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(12f) })
+    }
+
     /**
      * 状态卡迷你预览：按当前配色真实搭一个缩小版，
      * 比画死图省事，换主题色也不用重做。
@@ -4221,16 +4253,19 @@ class MainActivity : AppCompatActivity() {
 
         // 按用户定的顺序把四张卡排进去
         val cardRefs = arrayOf(previewCard, rankCard, chartCard, barCardLocal, wideCard, tallCard)
+        // 三张预览固定在页面最上方，不参与「卡片排序」，各带一个关闭键
+        listOf(
+            Triple(previewCard, showNotiPreview, 0),
+            Triple(wideCard, showWidePreview, 1),
+            Triple(tallCard, showTallPreview, 2)
+        ).forEach { (card, visible, idx) ->
+            if (visible) addPreviewCardWithClose(card, idx)
+        }
+
+        // 其余三张（占比 / 折线 / 排名）仍按用户排的顺序
         for (id in cardOrder) {
+            if (id == 0 || id == 4 || id == 5) continue
             val card = cardRefs.getOrNull(id) ?: continue
-            // 三张预览卡各自看开关；关掉的直接不插入
-            val visible = when (id) {
-                0 -> showNotiPreview
-                4 -> showWidePreview
-                5 -> showTallPreview
-                else -> true
-            }
-            if (!visible) continue
             homePage.addView(
                 card,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
