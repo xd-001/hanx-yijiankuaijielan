@@ -182,6 +182,8 @@ class MainActivity : AppCompatActivity() {
     private var showNotiPreview = false
     private var showWidePreview = false
     private var showTallPreview = false
+    /** 折线图的来源过滤：null 合计 / "n" 通知栏 / "w" 桌面 */
+    private var chartSource: String? = null
     private var addedPosition = 0
 
     /** 本次启动新出现的应用（对比 known_apps），多选时标「新」并靠前 */
@@ -3938,7 +3940,30 @@ class MainActivity : AppCompatActivity() {
             textSize = 11f
             setTextColor(palette.textSecondary)
         }
-        chartCard.addView(tvChartTitle)
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(tvChartTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        // 右上角来源切换：合计 / 通知栏 / 桌面
+        listOf(null to "合计", "n" to "通知栏", "w" to "桌面").forEach { (src, label) ->
+            val on = chartSource == src
+            titleRow.addView(TextView(this).apply {
+                text = label
+                textSize = 10f
+                gravity = Gravity.CENTER
+                setTextColor(if (on) palette.bg else palette.textTertiary)
+                background = if (on) roundedBg(palette.accent, 8f) else null
+                setPadding(dpToPx(7f), dpToPx(3f), dpToPx(7f), dpToPx(3f))
+                setOnClickListener {
+                    chartSource = src
+                    buildHomeDashboard()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dpToPx(4f) })
+        }
+        chartCard.addView(titleRow)
         val numRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
         tvChartNumber = TextView(this).apply {
             text = "0"
@@ -4308,11 +4333,11 @@ class MainActivity : AppCompatActivity() {
         val values: List<Int>
         val focus = selectedPkg
         when (chartRange) {
-            0 -> values = NotifyCore.seriesHourlyToday(this, focus)
-            5 -> values = NotifyCore.seriesHourly(this, 8, focus)
-            1 -> values = NotifyCore.seriesDaily(this, 7, focus)
-            2 -> values = NotifyCore.seriesDaily(this, 30, focus)
-            else -> values = NotifyCore.seriesMonthly(this, 12, focus)
+            0 -> values = NotifyCore.seriesHourlyToday(this, focus, chartSource)
+            5 -> values = NotifyCore.seriesHourly(this, 8, focus, chartSource)
+            1 -> values = NotifyCore.seriesDaily(this, 7, focus, chartSource)
+            2 -> values = NotifyCore.seriesDaily(this, 30, focus, chartSource)
+            else -> values = NotifyCore.seriesMonthly(this, 12, focus, chartSource)
         }
         // 聚焦某个应用时，总数就是这条曲线的总和，跟图对得上
         val total = values.sum()

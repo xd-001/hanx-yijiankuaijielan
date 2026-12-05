@@ -640,14 +640,16 @@ object NotifyCore {
         counts[pkg] = (counts[pkg] ?: 0) + 1
 
         // 按天 + 按小时聚合：长周期（一个月/全部）统计靠它，不受明细上限影响
-        val dk = "$pkg|${dayKey(now)}"
+        // 聚合也带来源（第三段），折线图才能分「通知栏/桌面」。
+        // 老数据是 pkg|bucket 两段，读取时按「缺来源 = 合计」处理，不用清库。
+        val dk = "$pkg|${dayKey(now)}|$source"
         val daily = parseBuckets(prefs.getString(KEY_DAILY_COUNTS, "") ?: "")
         daily[dk] = (daily[dk] ?: 0) + 1
 
-        val hk = "$pkg|${hourKey(now)}"
+        val hk = "$pkg|${hourKey(now)}|$source"
         val cutoffHour = hourKey(now - HOURLY_KEEP_HOURS * 3_600_000L)
         val hourly = parseBuckets(prefs.getString(KEY_HOURLY_COUNTS, "") ?: "")
-            .filterKeys { it.substringAfterLast('|') >= cutoffHour }.toMutableMap()
+            .filterKeys { it.split("|").getOrNull(1).orEmpty() >= cutoffHour }.toMutableMap()
         hourly[hk] = (hourly[hk] ?: 0) + 1
 
         prefs.edit()
@@ -793,27 +795,40 @@ object NotifyCore {
     }
 
     /** 最近 days 天的每日次数（含今天） */
-    fun seriesDaily(context: Context, days: Int, pkg: String? = null): List<Int> {
+    fun seriesDaily(context: Context, days: Int, pkg: String? = null, src: String? = null): List<Int> {
         val map = loadDaily(context)
         val base = dayStart(System.currentTimeMillis())
         return (days - 1 downTo 0).map { d ->
             val key = dayKey(base - d * 86_400_000L)
             map.entries.sumOf { (k, v) ->
-                val p = k.split("|")
-                if (p.size == 2 && p[1] == key && (pkg == null || p[0] == pkg)) v else 0
+                val parts = k.split("|")
+                val bucket = parts.getOrNull(1)
+                val kSrc = parts.getOrNull(2)
+                val okPkg = pkg == null || parts.getOrNull(0) == pkg
+                val okSrc = src == null || kSrc == src
+                if (bucket == key && okPkg && okSrc) v else 0
             }
         }
     }
 
     /** 最近 hours 小时的每小时次数（含当前小时） */
-    fun seriesHourly(context: Context, hours: Int, pkg: String? = null): List<Int> {
+    /**
+     * 按小时序列。src 传 "n"/"w" 只看那个来源；传 null = 合计。
+     * key 有两种：老数据 pkg|bucket（两段），新数据 pkg|bucket|src（三段）。
+     * 两段的老数据在「合计」里照样算，在分来源里算不进去 —— 这是不重置数据的代价。
+     */
+    fun seriesHourly(context: Context, hours: Int, pkg: String? = null, src: String? = null): List<Int> {
         val map = loadHourly(context)
         val now = System.currentTimeMillis()
         return (hours - 1 downTo 0).map { h ->
             val key = hourKey(now - h * 3_600_000L)
             map.entries.sumOf { (k, v) ->
-                val p = k.split("|")
-                if (p.size == 2 && p[1] == key && (pkg == null || p[0] == pkg)) v else 0
+                val parts = k.split("|")
+                val bucket = parts.getOrNull(1)
+                val kSrc = parts.getOrNull(2)
+                val okPkg = pkg == null || parts.getOrNull(0) == pkg
+                val okSrc = src == null || kSrc == src
+                if (bucket == key && okPkg && okSrc) v else 0
             }
         }
     }
@@ -824,7 +839,7 @@ object NotifyCore {
      * 和 seriesHourly 的区别：那个是「从此刻往前推 N 小时」的滚动窗口，会跨天；
      * 这个是自然日口径 —— 今天几点就是几点，和「今日」这个标签一致。
      */
-    fun seriesHourlyToday(context: Context, pkg: String? = null): List<Int> {
+    fun seriesHourlyToday(context: Context, pkg: String? = null, src: String? = null): List<Int> {
         val map = loadHourly(context)
         val cal = java.util.Calendar.getInstance()
         val nowHour = cal.get(java.util.Calendar.HOUR_OF_DAY)
@@ -839,13 +854,17 @@ object NotifyCore {
             val key = hourKey(dayStart + h * 3_600_000L)
             map.entries.sumOf { (k, v) ->
                 val parts = k.split("|")
-                if (parts.size == 2 && parts[1] == key && (pkg == null || parts[0] == pkg)) v else 0
+                val bucket = parts.getOrNull(1)
+                val kSrc = parts.getOrNull(2)
+                val okPkg = pkg == null || parts.getOrNull(0) == pkg
+                val okSrc = src == null || kSrc == src
+                if (bucket == key && okPkg && okSrc) v else 0
             }
         }
     }
 
     /** 最近 months 个月的每月次数（含本月） */
-    fun seriesMonthly(context: Context, months: Int, pkg: String? = null): List<Int> {
+    fun seriesMonthly(context: Context, months: Int, pkg: String? = null, src: String? = null): List<Int> {
         val map = loadDaily(context)
         val today = java.time.Instant.ofEpochMilli(System.currentTimeMillis())
             .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
@@ -853,8 +872,12 @@ object NotifyCore {
             val ym = today.minusMonths(m.toLong())
             val prefix = "%04d%02d".format(ym.year, ym.monthValue)
             map.entries.sumOf { (k, v) ->
-                val p = k.split("|")
-                if (p.size == 2 && p[1].startsWith(prefix) && (pkg == null || p[0] == pkg)) v else 0
+                val parts = k.split("|")
+                val bucket = parts.getOrNull(1).orEmpty()
+                val kSrc = parts.getOrNull(2)
+                val okPkg = pkg == null || parts.getOrNull(0) == pkg
+                val okSrc = src == null || kSrc == src
+                if (bucket.startsWith(prefix) && okPkg && okSrc) v else 0
             }
         }
     }
