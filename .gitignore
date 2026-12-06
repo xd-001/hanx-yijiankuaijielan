@@ -1,0 +1,6 @@
+
+# 本地环境（不能提交）
+local.properties
+.gradle/
+build/
+*.keystore
