@@ -132,8 +132,7 @@ class MainActivity : AppCompatActivity() {
     /** 桌面插件是否跟随通知栏（开着时槽位自动对齐已选列表） */
     private var widgetFollowNotify = false
     private var srcChips: List<Pair<TextView, Int>> = emptyList()
-    /** 图标页里「隐藏系统应用」「常用靠右」两行，切换后要就地改值文字 */
-    private var hideSystemRow: View? = null
+    /** 图标页里「常用靠右」行，切换后要就地改值文字 */
     private var freqReverseRow: View? = null
     private var barBox: LinearLayout? = null
     private var barCard: LinearLayout? = null
@@ -446,12 +445,7 @@ class MainActivity : AppCompatActivity() {
             )
             appsPage.addView(freqRow, optParams)
         }
-        appsPage.addView(appsOption("点击震动", vibrateLabel()) { showVibrateDialog() }, optParams)
-        hideSystemRow = appsOption("隐藏系统应用", if (hideSystemApps) "开" else "关") { toggleHideSystem() }
-        appsPage.addView(hideSystemRow, optParams)
-        appsPage.addView(appsOption("已添加的位置", arrayOf("保持现状", "置顶", "置底")[addedPosition]) { showAddedPositionDialog() }, optParams)
-        appsPage.addView(appsOption("选择列表排序", arrayOf("字母顺序", "新装在前", "用得多的在前", "最近用过的在前")[pickerSort]) { showPickerSortDialog() }, optParams)
-
+        // 点击震动已移到设置页；隐藏系统/已添加位置/列表排序移进了极速多选的工具条
         val btnHideApps = Button(this).apply {
             text = "把不想看到的 App 关进黑名单"
             setTextColor(palette.textSecondary)
@@ -463,12 +457,9 @@ class MainActivity : AppCompatActivity() {
         }
         appsPage.addView(btnHideApps)
 
-        val btnAdd = Button(this).apply {
-            text = "打开网格极速多选"
-            setPadding(0, 20, 0, 20)
-            setOnClickListener { showUnifiedPicker(TARGET_NOTIFY) }
-        }
-        appsPage.addView(btnAdd)
+        appsPage.addView(heroButton("打开网格极速多选") { showUnifiedPicker(TARGET_NOTIFY) }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(12f) })
 
         // 一周没怎么用的应用：日均 < 1 次（一周总数 < 7）
         idleAppsCard()?.let { appsPage.addView(it) }
@@ -926,6 +917,75 @@ class MainActivity : AppCompatActivity() {
     private fun alphaOf(color: Int, alpha: Int): Int =
         (color and 0x00FFFFFF) or ((alpha and 0xFF) shl 24)
 
+    /** 把色相偏转若干度（渐变按钮的第二端点），饱和度明度不动 */
+    private fun shiftHue(color: Int, degrees: Float): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(color, hsv)
+        hsv[0] = (hsv[0] + degrees + 360f) % 360f
+        return Color.HSVToColor(hsv)
+    }
+
+    /** 白字可读性兜底：明度封顶，太浅的强调色压暗一点 */
+    private fun ensureReadable(color: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(color, hsv)
+        if (hsv[2] > 0.75f) hsv[2] = 0.75f
+        return Color.HSVToColor(hsv)
+    }
+
+    /** 极速多选的四宫格小图标（纯代码画，不进资源文件） */
+    private class GridIconDrawable(private val color: Int) : android.graphics.drawable.Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = this@GridIconDrawable.color }
+        override fun draw(canvas: Canvas) {
+            val gap = bounds.width() * 0.18f
+            val cell = (bounds.width() - gap) / 2f
+            val r = cell * 0.28f
+            for (dx in 0..1) for (dy in 0..1) {
+                val left = bounds.left + dx * (cell + gap)
+                val top = bounds.top + dy * (cell + gap)
+                canvas.drawRoundRect(left, top, left + cell, top + cell, r, r, paint)
+            }
+        }
+        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+        override fun setColorFilter(cf: android.graphics.ColorFilter?) { paint.colorFilter = cf }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+        override fun getIntrinsicWidth(): Int = 44
+        override fun getIntrinsicHeight(): Int = 44
+    }
+
+    /**
+     * 核心入口按钮：主题色渐变 + 白字 + 四宫格图标。
+     * 比普通行大一圈、整块渐变填充，滚动时一眼锁定（用户定的方案 C）。
+     * 两个端点都从当前主题色算，14 种强调色自动跟随，不写死颜色。
+     */
+    private fun heroButton(label: String, onClick: () -> Unit): LinearLayout {
+        val start = ensureReadable(palette.accent)
+        val end = ensureReadable(shiftHue(palette.accent, 36f))
+        val bg = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(start, end)
+        ).apply { cornerRadius = dpToPx(16f).toFloat() }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dpToPx(18f), dpToPx(14f), dpToPx(18f), dpToPx(14f))
+            background = bg
+            elevation = dpToPx(3f).toFloat()
+            setOnClickListener { onClick() }
+            addView(ImageView(this@MainActivity).apply {
+                setImageDrawable(GridIconDrawable(Color.WHITE))
+                layoutParams = LinearLayout.LayoutParams(dpToPx(18f), dpToPx(18f)).apply { rightMargin = dpToPx(8f) }
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = label
+                textSize = 15f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            })
+        }
+    }
+
     /**
      * 毛玻璃底板：竖向渐变 + 两团主题色光斑。
      * Android 12+ 用 RenderEffect 真模糊；老系统光斑本身是径向渐变，
@@ -1142,49 +1202,6 @@ class MainActivity : AppCompatActivity() {
         }
         desktopPage.addView(setRow)
 
-        // 桌面页自己的选择器参数（和图标页互不影响）
-        val deskOptParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dpToPx(8f) }
-
-        desktopPage.addView(TextView(this).apply {
-            text = "下面几项只作用于桌面插件，和图标页各管各的"
-            textSize = 11f
-            setTextColor(palette.textTertiary)
-            setPadding(0, dpToPx(4f), 0, dpToPx(8f))
-        })
-        desktopPage.addView(
-            appsOption("隐藏系统应用", if (deskHideSystem) "开" else "关") {
-                deskHideSystem = !deskHideSystem
-                saveData()
-                buildDesktopPage()
-                Toast.makeText(
-                    this,
-                    if (deskHideSystem) "桌面选择器已隐藏系统应用" else "桌面选择器已显示全部应用",
-                    Toast.LENGTH_SHORT
-                ).show()
-            },
-            deskOptParams
-        )
-        desktopPage.addView(
-            appsOption(
-                "选择列表排序",
-                arrayOf("字母顺序", "新装在前", "用得多的在前", "最近用过的在前")[deskPickerSort]
-            ) {
-                showChoiceDialog(
-                    "桌面选择器排序",
-                    arrayOf("字母顺序", "新装在前", "用得多的在前", "最近用过的在前"),
-                    deskPickerSort
-                ) { which ->
-                    deskPickerSort = which
-                    saveData()
-                    buildDesktopPage()
-                }
-            },
-            deskOptParams
-        )
-
-        // 快捷操作：一键灌入 / 跟随开关 / 极速多选
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1214,16 +1231,8 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         desktopPage.addView(actionRow)
 
-        // 极速多选：一次勾一批塞进槽位
-        desktopPage.addView(TextView(this).apply {
-            text = "极速多选（一次选多个填进槽位）"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(palette.textPrimary)
-            background = roundedBg(palette.card, 12f)
-            setPadding(0, dpToPx(12f), 0, dpToPx(12f))
-            setOnClickListener { showUnifiedPicker(TARGET_WIDGET) }
-        }, LinearLayout.LayoutParams(
+        // 极速多选：一次勾一批塞进槽位（隐藏系统/排序在多选里的工具条上）
+        desktopPage.addView(heroButton("极速多选 · ${if (deskSet == 0) "横版" else "竖版"}") { showUnifiedPicker(TARGET_WIDGET) }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(10f) })
 
@@ -2146,6 +2155,8 @@ class MainActivity : AppCompatActivity() {
 
         settingsGroup("运行")
         settingsRow("掉线自检", watchdogLabel()) { showWatchdogDialog() }
+        // 点击震动是全局行为（通知栏/桌面点图标都震），从图标页挪过来归口到设置
+        settingsRow("点击震动", vibrateLabel()) { showVibrateDialog() }
 
         settingsGroup("启动页")
         settingsRow("打开时进入", if (startPage == 1) "图标" else "统计") { showStartPageDialog() }
@@ -3330,15 +3341,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 桌面页专属的极速多选：勾一批应用，按勾选顺序依次塞进空槽位。
-     * 跟图标页那个相比少了「排序/位置」的复杂度，只做「填进去」这件事。
-     */
-    /**
-     * 统一选择器：通知栏和桌面槽位共用同一套外观和手势。
+     * 统一极速多选：图标页（通知栏）、桌面横版、桌面竖版共用这一套。
      *
-     * 差别只在「改谁」和「长按能干什么」：
-     *   通知栏  → 改 selectedApps（有序），长按可卸载 / 换图标
-     *   桌面    → 按勾选顺序填 widgetSlots，长按可换图标 / 清空该格
+     * 差别只在「改谁」和「上限」：
+     *   通知栏  → 改 selectedApps（有序），上限 20
+     *   横版    → 填 widgetSlots（wide_slot_*），上限 30
+     *   竖版    → 填 widgetSlots（tall_slot_*），上限 21（3 列 × 7 行）
+     * 数据靠 slotKey 按 deskSet 分家，三处互不窜。
+     *
+     * 工具条（隐藏系统 / 列表排序 / 已添加位置）就在多选里，
+     * 通知栏用图标页那套参数、桌面用桌面页那套参数，改完当场重排。
      *
      * 交叉提示：另一处已经用上的应用，这里用浅绿字标出来，
      * 避免两边各选一套完全不搭的组合。
@@ -3346,44 +3358,77 @@ class MainActivity : AppCompatActivity() {
     private fun showUnifiedPicker(target: Int) {
         val pm = packageManager
         val toWidget = target == TARGET_WIDGET
-        val capacity = widgetCols * widgetRows
+        val isTall = toWidget && deskSet == 1
+        // 竖版骨架固定 3 列 × 7 行；横版按用户行列（槽位池上限 30）
+        val capacity = if (isTall) 21 else widgetCols * widgetRows
+        val poolCap = if (isTall) 21 else 30
 
-        // 另一处的已选集合，用于交叉提示
+        // 另一处的已选集合，用于交叉提示（桌面 → 通知栏；通知栏 → 横竖两套槽位都算）
+        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         val otherSide: Set<String> = if (toWidget) {
             selectedApps.toSet()
         } else {
-            (0 until 30).mapNotNull {
-                getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-                    .getString(slotKey(it), null)
-            }.toSet()
+            (0 until 30).flatMap { i ->
+                listOf(prefs.getString("wide_slot_$i", null), prefs.getString("tall_slot_$i", null))
+            }.filterNotNull().toSet()
         }
 
         // 这一处的已选（保持顺序）
         val picked = LinkedHashSet<String>()
         if (toWidget) {
-            for (i in 0 until capacity) widgetSlots.getOrNull(i)?.let { picked.add(it) }
+            for (i in 0 until poolCap) widgetSlots.getOrNull(i)?.let { picked.add(it) }
         } else {
             picked.addAll(selectedApps)
         }
 
-        // 候选：动作（仅桌面）+ 可见应用
+        // 候选行：动作（仅桌面）+ 可见应用
         data class Row(val id: String, val label: String, val drawable: android.graphics.drawable.Drawable?, val isAction: Boolean)
         val rows = ArrayList<Row>()
-        if (toWidget) {
-            for (a in QuickActions.ALL) {
-                rows.add(Row(a.id, a.label, QuickActions.drawable(this, a.id), true))
+
+        // 本处的排序维度 / 隐藏系统开关：通知栏跟图标页，桌面跟桌面页，各管各的
+        fun dimSort() = if (toWidget) deskPickerSort else pickerSort
+        fun sortLabels() = arrayOf("字母顺序", "新装在前", "用得多的在前", "最近用过的在前")
+
+        fun sortAppRows(list: List<Row>): List<Row> {
+            val byDim = when (dimSort()) {
+                1 -> list.sortedByDescending {
+                    runCatching { pm.getPackageInfo(it.id, 0).firstInstallTime }.getOrDefault(0L)
+                }
+                2 -> {
+                    val counts = NotifyCore.getOpenCounts(this)
+                    list.sortedByDescending { counts[it.id] ?: 0 }
+                }
+                3 -> {
+                    val lastUsed = HashMap<String, Long>()
+                    for (r in NotifyCore.getOpenRecordsWithSource(this)) {
+                        if ((lastUsed[r.first] ?: 0L) < r.second) lastUsed[r.first] = r.second
+                    }
+                    list.sortedByDescending { lastUsed[it.id] ?: 0L }
+                }
+                else -> list.sortedBy { it.label.lowercase() }
+            }
+            return when (addedPosition) {
+                1 -> byDim.sortedByDescending { picked.contains(it.id) }
+                2 -> byDim.sortedBy { picked.contains(it.id) }
+                else -> byDim
             }
         }
-        for (r in visibleApps()) {
-            val pkg = r.activityInfo.packageName
-            rows.add(Row(pkg, r.loadLabel(pm).toString(), IconCache.getWithOverride(this, pkg), false))
+
+        fun rebuildRows() {
+            rows.clear()
+            if (toWidget) {
+                for (a in QuickActions.ALL) {
+                    rows.add(Row(a.id, a.label, QuickActions.drawable(this, a.id), true))
+                }
+            }
+            rows.addAll(sortAppRows(
+                visibleApps(toWidget).map { r ->
+                    val pkg = r.activityInfo.packageName
+                    Row(pkg, r.loadLabel(pm).toString(), IconCache.getWithOverride(this, pkg), false)
+                }
+            ))
         }
-        // 排序：已选（本处）置顶，其次另一处已选，最后字母
-        rows.sortWith(compareBy(
-            { val a = picked.contains(it.id); val b = otherSide.contains(it.id)
-              if (a && b) 0 else if (a) 1 else if (b) 2 else 3 },
-            { it.label.lowercase() }
-        ))
+        rebuildRows()
 
         val counter = TextView(this).apply {
             textSize = 13f
@@ -3394,12 +3439,24 @@ class MainActivity : AppCompatActivity() {
 
         fun refreshCounter() {
             counter.text = if (toWidget) {
-                "已选 ${picked.size} / 30　·　当前布局显示 $capacity 个　·　绿=通知栏有 红=两边都有"
+                "已选 ${picked.size} / $poolCap　·　${if (isTall) "竖版" else "横版"}显示 $capacity 个　·　绿=通知栏有 红=两边都有"
             } else {
                 "已选 ${picked.size} 个　·　绿色=桌面有　红色=两处都有"
             }
         }
         refreshCounter()
+
+        // 工具条：隐藏系统 / 排序 / 已添加位置，改完当场重排不用退出
+        fun toolbarChip(text: String, active: Boolean, onClick: () -> Unit): TextView =
+            TextView(this).apply {
+                this.text = text
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(if (active) palette.bg else palette.textSecondary)
+                background = if (active) roundedBg(palette.accent, 12f) else roundedBg(palette.cardSoft, 12f)
+                setPadding(dpToPx(10f), dpToPx(5f), dpToPx(10f), dpToPx(5f))
+                setOnClickListener { onClick() }
+            }
 
         val grid = GridView(this).apply {
             numColumns = 4
@@ -3407,7 +3464,6 @@ class MainActivity : AppCompatActivity() {
             horizontalSpacing = dpToPx(2f)
             setPadding(dpToPx(8f), 0, dpToPx(8f), dpToPx(8f))
         }
-
         val adapter = object : BaseAdapter() {
             override fun getCount() = rows.size
             override fun getItem(position: Int) = rows[position]
@@ -3457,11 +3513,10 @@ class MainActivity : AppCompatActivity() {
             if (picked.contains(row.id)) {
                 picked.remove(row.id)
             } else {
-                // 上限按槽位池算（30），不按当前行列 ——
-                // 先选够再调行列，比被 21 卡住顺手
-                // 桌面最多 30（槽位池），通知栏最多 20（收起态只露出两排）
-                if (toWidget && picked.size >= 30) {
-                    Toast.makeText(this, "桌面最多 30 个", Toast.LENGTH_SHORT).show()
+                // 上限按槽位池算，不按当前行列 —— 先选够再调行列，比被布局卡住顺手
+                // 桌面横版最多 30（槽位池）、竖版 21（3×7），通知栏 20（收起态两排）
+                if (toWidget && picked.size >= poolCap) {
+                    Toast.makeText(this, "${if (isTall) "竖版" else "桌面"}最多 $poolCap 个", Toast.LENGTH_SHORT).show()
                     return@setOnItemClickListener
                 }
                 if (!toWidget && picked.size >= 20) {
@@ -3504,15 +3559,57 @@ class MainActivity : AppCompatActivity() {
             true
         }
 
+        // 工具条装进这里：隐藏系统 / 排序 / 已添加位置，点了当场生效
+        val toolbar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(8f), dpToPx(4f), dpToPx(8f), 0)
+        }
+        fun rebuildToolbar() {
+            toolbar.removeAllViews()
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dpToPx(6f) }
+            val hideOn = if (toWidget) deskHideSystem else hideSystemApps
+            toolbar.addView(toolbarChip(if (hideOn) "已隐藏系统" else "隐藏系统", hideOn) {
+                if (toWidget) deskHideSystem = !deskHideSystem else hideSystemApps = !hideSystemApps
+                saveData()
+                rebuildRows()
+                adapter.notifyDataSetChanged()
+                rebuildToolbar()
+                refreshCounter()
+            }, lp)
+            toolbar.addView(toolbarChip("排序·${sortLabels()[dimSort()]}", false) {
+                showChoiceDialog("选择列表排序", sortLabels(), dimSort()) { which ->
+                    if (toWidget) deskPickerSort = which else pickerSort = which
+                    saveData()
+                    rebuildRows()
+                    adapter.notifyDataSetChanged()
+                    rebuildToolbar()
+                }
+            }, lp)
+            toolbar.addView(toolbarChip("位置·${arrayOf("保持", "置顶", "置底")[addedPosition]}", addedPosition != 0) {
+                showChoiceDialog("已添加应用的位置", arrayOf("保持现状", "置顶", "置底"), addedPosition) { which ->
+                    addedPosition = which
+                    saveData()
+                    rebuildRows()
+                    adapter.notifyDataSetChanged()
+                    rebuildToolbar()
+                }
+            }, lp)
+        }
+        rebuildToolbar()
+
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(toolbar)
             addView(counter)
             addView(grid, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(380f)
             ))
         }
 
-        val title = if (toWidget) "选择桌面图标（最多 30 个）" else "选择通知栏应用"
+        val title = if (toWidget) "极速多选 · ${if (isTall) "竖版（最多 21 个）" else "横版（最多 30 个）"}" else "选择通知栏应用"
         newDialog()
             .setTitle(title)
             .setView(body)
@@ -3558,99 +3655,6 @@ class MainActivity : AppCompatActivity() {
                     refreshUI()
                     NotifyCore.refreshNow(this)
                 }
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun showWidgetMultiPicker() {
-        val pm = packageManager
-        // 快捷动作和应用放同一个列表里勾选，动作排最前
-        val actions = QuickActions.ALL.map {
-            Triple(it.id, it.label, QuickActions.drawable(this, it.id))
-        }
-        val all = actions + visibleApps().mapNotNull { r ->
-            val pkg = r.activityInfo.packageName
-            runCatching {
-                Triple(pkg, r.loadLabel(pm).toString(), IconCache.get(this@MainActivity, pkg))
-            }.getOrNull()
-        }.sortedBy { it.second }
-
-        val picked = LinkedHashSet<String>()
-        // 已在槽位里的先勾上，形成「现在的样子」
-        val capacity = widgetCols * widgetRows
-        for (i in 0 until capacity) {
-            widgetSlots[i]?.let { if (!it.contains("@")) picked.add(it) }
-        }
-
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dpToPx(16f), dpToPx(6f), dpToPx(16f), 0)
-        }
-        val counter = TextView(this).apply {
-            text = "已选 ${picked.size} / $capacity"
-            textSize = 13f
-            setTextColor(palette.textPrimary)
-            setPadding(0, 0, 0, dpToPx(8f))
-        }
-        box.addView(counter)
-
-        val grid = GridView(this).apply {
-            numColumns = 4
-            verticalSpacing = dpToPx(10f)
-            horizontalSpacing = dpToPx(6f)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(340f)
-            )
-        }
-        grid.adapter = object : BaseAdapter() {
-            override fun getCount() = all.size
-            override fun getItem(position: Int) = all[position]
-            override fun getItemId(position: Int) = position.toLong()
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-                val ctx = this@MainActivity
-                val cell = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    setPadding(dpToPx(4f), dpToPx(6f), dpToPx(4f), dpToPx(6f))
-                }
-                val item = all[position]
-                val on = picked.contains(item.first)
-                cell.addView(ImageView(ctx).apply {
-                    setImageDrawable(item.third)
-                    alpha = if (on) 1f else 0.55f
-                }, LinearLayout.LayoutParams(dpToPx(40f), dpToPx(40f)))
-                cell.addView(TextView(ctx).apply {
-                    text = item.second
-                    textSize = 9f
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    gravity = Gravity.CENTER
-                    setTextColor(if (on) palette.accent else palette.textTertiary)
-                })
-                cell.setOnClickListener {
-                    if (picked.contains(item.first)) picked.remove(item.first)
-                    else if (picked.size < capacity) picked.add(item.first)
-                    else Toast.makeText(ctx, "最多 $capacity 个，先取消几个", Toast.LENGTH_SHORT).show()
-                    counter.text = "已选 ${picked.size} / $capacity"
-                    notifyDataSetChanged()
-                }
-                return cell
-            }
-        }
-        box.addView(grid)
-
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("极速多选填槽位")
-            .setView(box)
-            .setPositiveButton("填入") { _, _ ->
-                val orderedList = picked.toList()
-                for (i in widgetSlots.indices) {
-                    widgetSlots[i] = if (i < capacity) orderedList.getOrNull(i) else null
-                }
-                saveData()
-                WidgetUpdater.refreshAll(this)
-                buildDesktopPage()
             }
             .setNegativeButton("取消", null)
             .show()
@@ -5401,47 +5405,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun toggleHideSystem() {
-        hideSystemApps = !hideSystemApps
-        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-            .putBoolean("hide_system_apps", hideSystemApps)
-            .putBoolean("desk_hide_system", deskHideSystem)
-            .putInt("desk_picker_sort", deskPickerSort)
-            .putBoolean("show_noti_preview", showNotiPreview)
-            .putBoolean("show_wide_preview", showWidePreview)
-            .putBoolean("show_tall_preview", showTallPreview).apply()
-        // 这个开关在图标页，之前误刷了设置页，导致标签一直不动
-        setOptionValue(hideSystemRow, if (hideSystemApps) "开" else "关")
-        Toast.makeText(
-            this,
-            if (hideSystemApps) "多选列表已隐藏系统应用" else "已显示全部应用",
-            Toast.LENGTH_SHORT
-        ).show()
-    }
-
-    private fun showPickerSortDialog() {
-        showChoiceDialog(
-            "选择列表排序", arrayOf("字母顺序", "新装在前", "用得多的在前", "最近用过的在前"), pickerSort,
-            hint = "只影响「打开网格」里应用怎么排，不动通知栏的实际顺序。"
-        ) { which ->
-            pickerSort = which
-            saveData()
-            refreshUI()
-        }
-    }
-
-    private fun showAddedPositionDialog() {
-        showChoiceDialog(
-            "已添加应用的位置", arrayOf("保持现状（字母序）", "置顶", "置底"), addedPosition,
-            hint = "往队列里加新应用时，它插到哪儿。已经加过的位置不受影响。"
-        ) { which ->
-            addedPosition = which
-            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                .putInt("added_position", which).apply()
-            buildSettingsPage()
-        }
-    }
-
     private fun showHideAppsDialog() {
         val pm = packageManager
         val displayApps = allApps
@@ -5945,6 +5908,10 @@ class MainActivity : AppCompatActivity() {
             .putInt("widget_bg_alpha", widgetAlpha)
             .putInt("widget_cols", widgetCols)
             .putInt("picker_sort", pickerSort)
+            .putInt("added_position", addedPosition)
+            .putBoolean("hide_system_apps", hideSystemApps)
+            .putBoolean("desk_hide_system", deskHideSystem)
+            .putInt("desk_picker_sort", deskPickerSort)
             .putBoolean("widget_follow_notify", widgetFollowNotify)
             .putInt("widget_rows", widgetRows)
             .putString("card_order", cardOrder.joinToString(","))
