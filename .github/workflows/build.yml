@@ -3,7 +3,8 @@ name: Android Build
 on:
   push:
     branches: [ "main", "master" ]
-  workflow_dispatch: 
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -27,19 +28,15 @@ jobs:
         java-version: '17'
         distribution: 'temurin'
 
-    # 💥 终极锁死签名：如果没有签名文件，就当场生成一个，并永久保存到你的代码仓库里！
-    - name: Generate and Save Keystore Permanently
+    - name: Restore signing keystore from secrets
+      env:
+        KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
       run: |
-        if [ ! -f "app/keystore.jks" ]; then
-          echo "Keystore not found, generating a new one..."
-          keytool -genkey -v -keystore app/keystore.jks -storepass 123456 -alias mykey -keypass 123456 -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Quick, OU=App, O=App, L=City, ST=State, C=US"
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add app/keystore.jks
-          git commit -m "Auto-generate permanent keystore"
-          git push
+        if [ -n "$KEYSTORE_BASE64" ]; then
+          echo "$KEYSTORE_BASE64" | base64 -d > app/keystore.jks
+          echo "keystore restored"
         else
-          echo "Keystore already exists! Reusing the permanent signature."
+          echo "KEYSTORE_BASE64 not set; building unsigned APK (compile check only)"
         fi
 
     - name: Setup Gradle
@@ -48,6 +45,10 @@ jobs:
         gradle-version: '8.4'
 
     - name: Build Release APK
+      env:
+        KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       run: gradle assembleRelease
 
     - name: Upload APK
@@ -60,18 +61,11 @@ jobs:
       if: github.ref == 'refs/heads/main'
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: v3.15.0
-        name: 快捷通知.3.15
-        body: |
-          快捷通知.1.4
-          - 新增「关于」：版本信息、隐私说明、完整更新记录
-          - 新增「使用说明」：自启动、电池白名单、锁定任务、通知权限，可一键跳转
-          - 新增使用记录导出 / 导入：7 天 / 30 天 / 全部，走系统文件选择器（零权限零 root）
-          - 新增 4 档背景：白天 / 护眼（暖纸）/ 夜间温和 / 夜间激进
-          - 新增 6 种主题色：紫 / 苹果蓝 / 苹果粉 / 苹果绿 / 苹果橙 / 苹果紫
-          - 背景与主题色相互独立，可自由组合（4 × 6 = 24 种）
-          - 全界面颜色统一收到 AppTheme 令牌，深色下强调色自动提亮
-          - 状态栏 / 导航栏跟随底色，深色下图标自动刷亮
-          - 悬浮底栏改为跟随卡片的半透色，深色下不再是白板
-        files: app/build/outputs/apk/release/app-release.apk
+        tag_name: latest
+        name: 快捷通知-最新版
+        allow_updates: true
         make_latest: true
+        body: |
+          每次 main 有新改动，这里会自动更新成最新的已签名 APK，直接下载 app-release.apk 覆盖安装。
+          完整改动说明见仓库根目录「改动说明.md」。
+        files: app/build/outputs/apk/release/app-release.apk

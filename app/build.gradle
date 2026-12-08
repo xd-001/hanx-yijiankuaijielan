@@ -2,17 +2,30 @@ plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android' 
 }
+
+// 签名信息不再写死在仓库里（keystore 已从仓库移除）：
+// 本地构建 → 项目根目录放 keystore.properties（已被 .gitignore 忽略）；
+// CI 构建 → 由仓库 Secrets 提供环境变量（见 .github/workflows/build.yml）。
+// 两者都没有时 release 不签名，只做编译检查。
+def ksPropsFile = rootProject.file("keystore.properties")
+def ksProps = new Properties()
+if (ksPropsFile.exists()) {
+    ksPropsFile.withInputStream { ksProps.load(it) }
+}
+def hasSigning = ksPropsFile.exists() || System.getenv("KEYSTORE_PASSWORD") != null
+
 android {
     namespace 'com.my.app'
     compileSdk 34 
 
-    // 💥 新增：永久固定签名配置！只要这个在，永远可以覆盖安装！
     signingConfigs {
         release {
-            storeFile file("keystore.jks")
-            storePassword "123456"
-            keyAlias "mykey"
-            keyPassword "123456"
+            if (hasSigning) {
+                storeFile file(ksProps.getProperty("storeFile", "keystore.jks"))
+                storePassword ksProps.getProperty("storePassword", System.getenv("KEYSTORE_PASSWORD"))
+                keyAlias ksProps.getProperty("keyAlias", System.getenv("KEY_ALIAS") ?: "mykey")
+                keyPassword ksProps.getProperty("keyPassword", System.getenv("KEY_PASSWORD"))
+            }
         }
     }
 
@@ -21,8 +34,8 @@ android {
         minSdk 26
         targetSdk 30 
         // 必须大于手机上已安装的版本，否则覆盖安装会被系统拒绝
-        versionCode 154
-        versionName "3.15.0"
+        versionCode 155
+        versionName "3.15.1"
         resConfigs "zh"
     }
 
@@ -39,7 +52,7 @@ android {
         release {
             minifyEnabled false
             shrinkResources false
-            signingConfig signingConfigs.release // 绑定上面的专属签名
+            if (hasSigning) signingConfig signingConfigs.release // 绑定上面的专属签名
         }
     }
     
