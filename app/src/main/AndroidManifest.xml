@@ -122,12 +122,6 @@
             </intent-filter>
         </receiver>
 
-        <!-- 【新增】翻页键：点通知右下角页码切下一页 -->
-        <receiver android:name=".PageReceiver" android:enabled="true" android:exported="false">
-            <intent-filter>
-                <action android:name="com.my.app.PAGE_NEXT" />
-            </intent-filter>
-        </receiver>
         <receiver
             android:name=".WidgetClickReceiver"
             android:exported="false" />
