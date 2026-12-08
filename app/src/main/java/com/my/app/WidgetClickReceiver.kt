@@ -3,13 +3,10 @@ package com.my.app
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
-import android.view.View
-import android.widget.RemoteViews
 
 /**
  * 桌面插件图标的点击中转站。
@@ -59,17 +56,16 @@ class WidgetClickReceiver : BroadcastReceiver() {
         }, HIGHLIGHT_MS)
     }
 
-    /** 把某一格临时染个底色，模拟按下的反馈 */
+    /**
+     * 把某一格临时染个底色，模拟按下的反馈。
+     *
+     * 必须构建完整视图再染那一格：updateAppWidget 是整体替换，
+     * 之前发一个只带背景色的空壳布局，点一下整个插件就变白板，
+     * 直到下次刷新才恢复 —— 这就是「桌面白块」的来源。
+     */
     private fun setHighlight(context: Context, widgetId: Int, wide: Boolean, slot: Int, on: Boolean) {
         runCatching {
-            val rv = RemoteViews(context.packageName, if (wide) R.layout.widget_quick_wide else R.layout.widget_quick_tall)
-            val id = context.resources.getIdentifier("wc$slot", "id", context.packageName)
-            if (id == 0) return
-            if (on) {
-                rv.setInt(id, "setBackgroundColor", 0x33FFFFFF)
-            } else {
-                rv.setInt(id, "setBackgroundColor", 0x00000000)
-            }
+            val rv = WidgetUpdater.build(context, widgetId, wide, if (on) slot else -1)
             AppWidgetManager.getInstance(context).updateAppWidget(widgetId, rv)
         }
     }

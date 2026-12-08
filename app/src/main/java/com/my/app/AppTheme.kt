@@ -33,6 +33,17 @@ data class AppTheme(
 ) {
     val isDark: Boolean get() = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK
 
+    /**
+     * 毛玻璃面材：卡片改半透明，透出底下的渐变底板和光斑。
+     * 只动面材不动文字色，对比度靠底板和卡片的明度差兜底。
+     */
+    fun glassify(): AppTheme = copy(
+        card = card.withAlpha(if (isDark) 0xA6 else 0x80),
+        cardSoft = cardSoft.withAlpha(if (isDark) 0xB8 else 0x99)
+    )
+
+    private fun Int.withAlpha(a: Int): Int = (this and 0x00FFFFFF) or ((a and 0xFF) shl 24)
+
     companion object {
         const val APPEARANCE_LIGHT = 0
         const val APPEARANCE_WARM = 1
@@ -158,17 +169,15 @@ data class AppTheme(
         }
 
         /**
-         * 跟随系统时：系统深色 → 夜间温和；系统浅色 → 用用户选的浅色档
-         * （用户若选的是夜间档，浅色时段退回白天，避免大白天一片黑）
+         * 跟随系统时：系统深色 → 夜间档（温和/激进自选）；系统浅色 → 用你选的那档。
+         * 白天想选深色就给深色，不再强制掰回浅色。
          */
         fun current(context: Context): AppTheme {
             val accent = readAccent(context)
             if (!isFollowingNight(context)) return build(readAppearance(context), accent)
 
             if (isSystemDark(context)) return build(readNightAppearance(context), accent)
-            val chosen = readAppearance(context)
-            val light = if (chosen == APPEARANCE_DIM || chosen == APPEARANCE_DARK) APPEARANCE_LIGHT else chosen
-            return build(light, accent)
+            return build(readAppearance(context), accent)
         }
 
         fun build(appearance: Int, accentId: Int): AppTheme {

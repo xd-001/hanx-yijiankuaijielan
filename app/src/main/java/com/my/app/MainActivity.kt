@@ -12,6 +12,11 @@ import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
@@ -212,7 +217,8 @@ class MainActivity : AppCompatActivity() {
         // 打开 App 也是一次唤醒机会：杀掉后用户点进来，顺手把服务拉起来
         runCatching { NotifyCore.ensureRunning(this) }
         super.onCreate(savedInstanceState)
-        palette = AppTheme.current(this)
+        // glassify：卡片改半透明，透出底层的渐变底板和光斑（毛玻璃观感）
+        palette = AppTheme.current(this).glassify()
         val uiPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         statusPosition = uiPrefs.getInt("status_position", STATUS_TOP)
         statusStyle = uiPrefs.getInt("status_style", STYLE_STRIP)
@@ -299,7 +305,12 @@ class MainActivity : AppCompatActivity() {
         pageScrolls[guidePage] = attachPage(guidePage, visible = false)
         rootScroll = pageScrolls[homePage]!!
 
-        rootFrame = FrameLayout(this).apply { setBackgroundColor(palette.bg) }
+        rootFrame = FrameLayout(this)
+        // 毛玻璃底板铺在最底层：渐变 + 主题色光斑，卡片半透明地浮在上面
+        rootFrame.addView(
+            buildGlassBackground(),
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
         rootFrame.addView(
             pageStack,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -915,11 +926,56 @@ class MainActivity : AppCompatActivity() {
     private fun alphaOf(color: Int, alpha: Int): Int =
         (color and 0x00FFFFFF) or ((alpha and 0xFF) shl 24)
 
+    /**
+     * 毛玻璃底板：竖向渐变 + 两团主题色光斑。
+     * Android 12+ 用 RenderEffect 真模糊；老系统光斑本身是径向渐变，
+     * 自带晕开，观感八九成像。
+     */
+    private fun buildGlassBackground(): View {
+        val dark = palette.isDark
+        val base = palette.bg
+        val tint = palette.accentSoft
+        val bg = object : View(this) {
+            override fun onDraw(canvas: Canvas) {
+                val w = width.toFloat()
+                val h = height.toFloat()
+                if (w <= 0f || h <= 0f) return
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                // 底：竖向渐变，从底色缓慢偏向主题浅色
+                paint.shader = LinearGradient(
+                    0f, 0f, w * 0.35f, h, base, tint, Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+                // 光斑一：右上大团，主题浅色
+                paint.shader = RadialGradient(
+                    w * 0.86f, h * 0.10f, maxOf(w, h) * 0.55f,
+                    alphaOf(tint, if (dark) 0x80 else 0x66), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+                // 光斑二：左下小团，主题强调色
+                paint.shader = RadialGradient(
+                    w * 0.08f, h * 0.92f, maxOf(w, h) * 0.40f,
+                    alphaOf(palette.accent, if (dark) 0x59 else 0x2E), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+            }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            bg.setRenderEffect(
+                RenderEffect.createBlurEffect(
+                    dpToPx(22f).toFloat(), dpToPx(22f).toFloat(), null
+                )
+            )
+        }
+        return bg
+    }
+
     private fun roundedBg(color: Int, radiusDp: Float, strokeColor: Int? = null): android.graphics.drawable.GradientDrawable =
         android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = dpToPx(radiusDp).toFloat()
             setColor(color)
-            if (strokeColor != null) setStroke(dpToPx(1f), strokeColor)
+            // 毛玻璃边缘：默认带一圈细亮边；显式传了描边色就听调用方的
+            setStroke(dpToPx(1f), strokeColor ?: alphaOf(Color.WHITE, if (palette.isDark) 0x1F else 0x42))
         }
 
     /** 把一页内容包进独立 ScrollView，叠进 pageStack */
@@ -1582,18 +1638,31 @@ class MainActivity : AppCompatActivity() {
             background = roundedBg(palette.cardSoft, 20f)
             setPadding(dpToPx(pad.toFloat()), dpToPx(pad.toFloat()), dpToPx(pad.toFloat()), dpToPx(pad.toFloat()))
         }
+        // 选中态要就地刷新：回调里不一定重建整页（比如「常用靠左/靠右」只刷数据），
+        // 不刷新的话高亮停在旧选项上，看着像没点上
+        val cells = mutableListOf<TextView>()
+        fun applySelection(sel: Int) {
+            cells.forEachIndexed { i, c ->
+                val on = i == sel
+                c.setTextColor(if (on) palette.textPrimary else palette.textSecondary)
+                c.background = if (on) roundedBg(palette.card, 17f) else null
+            }
+        }
         labels.forEachIndexed { i, label ->
-            val on = i == current
-            wrap.addView(TextView(this).apply {
+            val tv = TextView(this).apply {
                 text = label
                 textSize = 12f
                 gravity = Gravity.CENTER
-                setTextColor(if (on) palette.textPrimary else palette.textSecondary)
-                background = if (on) roundedBg(palette.card, 17f) else null
                 setPadding(dpToPx(16f), dpToPx(6f), dpToPx(16f), dpToPx(6f))
-                setOnClickListener { onPick(i) }
-            })
+            }
+            tv.setOnClickListener {
+                applySelection(i)
+                onPick(i)
+            }
+            cells.add(tv)
+            wrap.addView(tv)
         }
+        applySelection(current)
         return wrap
     }
 

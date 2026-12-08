@@ -1,15 +1,12 @@
 package com.my.app
 
-import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Path
+import android.util.LruCache
 import android.view.View
 import android.widget.RemoteViews
 
@@ -74,7 +71,12 @@ object WidgetUpdater {
         }
     }
 
-    fun build(context: Context, appWidgetId: Int, wide: Boolean): RemoteViews {
+    fun build(
+        context: Context,
+        appWidgetId: Int,
+        wide: Boolean,
+        highlightSlot: Int = -1
+    ): RemoteViews {
         val layoutRes = if (wide) R.layout.widget_quick_wide else R.layout.widget_quick_tall
         val rv = RemoteViews(context.packageName, layoutRes)
         val slots = SLOT_POOL
@@ -180,6 +182,13 @@ object WidgetUpdater {
         )
         rv.setInt(R.id.widget_root, "setBackgroundColor", argb)
 
+        // 点击反馈：给被点的格子染个半透明白底。必须构建完整视图再染，
+        // 只发一个空壳布局会把整个插件刷成白板
+        if (highlightSlot >= 0) {
+            val id = res.getIdentifier("$prefix$highlightSlot", "id", pkgName)
+            if (id != 0) rv.setInt(id, "setBackgroundColor", 0x33FFFFFF)
+        }
+
         return rv
     }
 
@@ -262,7 +271,18 @@ object WidgetUpdater {
             .getString("selected_apps", "") ?: "")
             .split(",").filter { it.isNotEmpty() }
 
-    private fun iconBitmap(context: Context, pkg: String, size: Int): Bitmap? = try {
+    /** 插件图标位图缓存：build 每次重画最多 30 个格子，不缓存的话点一下高亮就全量解码一遍 */
+    private val iconCache = LruCache<String, Bitmap>(48)
+
+    private fun iconBitmap(context: Context, pkg: String, size: Int): Bitmap? {
+        val key = "$pkg@$size"
+        synchronized(iconCache) { iconCache.get(key) }?.let { return it }
+        val bmp = decodeIconBitmap(context, pkg, size) ?: return null
+        synchronized(iconCache) { iconCache.put(key, bmp) }
+        return bmp
+    }
+
+    private fun decodeIconBitmap(context: Context, pkg: String, size: Int): Bitmap? = try {
         // 自定义图标优先（借用 / 相册）
         val drawable = AppIcons.drawable(context, pkg) ?: context.packageManager.getApplicationIcon(pkg)
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
@@ -273,61 +293,5 @@ object WidgetUpdater {
     } catch (e: Exception) {
         null
     }
-
-
-    private fun curveBitmap(context: Context, w: Int, h: Int): Bitmap {
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-
-        val data = runCatching { NotifyCore.seriesDaily(context, 7) }.getOrDefault(emptyList())
-        if (data.isEmpty()) return bmp
-
-        val accent = Color.parseColor("#6C5CE7")
-        val soft = Color.parseColor("#33FFFFFF")
-        val guide = Color.parseColor("#1F000000")
-
-        val padTop = h * 0.12f
-        val padBottom = h * 0.10f
-        val usable = h - padTop - padBottom
-        val maxValue = maxOf(1, data.maxOrNull() ?: 1)
-        val step = w.toFloat() / (data.size - 1).coerceAtLeast(1)
-
-        // 基线
-        val basePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = guide
-            strokeWidth = 1f
-        }
-        canvas.drawLine(0f, h - padBottom, w.toFloat(), h - padBottom, basePaint)
-
-        val path = Path()
-        val area = Path()
-        for (i in data.indices) {
-            val x = step * i
-            val y = padTop + usable * (1f - data[i].toFloat() / maxValue)
-            if (i == 0) {
-                path.moveTo(x, y)
-                area.moveTo(x, h - padBottom)
-                area.lineTo(x, y)
-            } else {
-                path.lineTo(x, y)
-                area.lineTo(x, y)
-            }
-        }
-        area.lineTo(step * (data.size - 1), h - padBottom)
-        area.close()
-
-        canvas.drawPath(area, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = soft
-            style = Paint.Style.FILL
-        })
-        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accent
-            style = Paint.Style.STROKE
-            strokeWidth = 3f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        })
-
-        return bmp
-    }
 }
+
