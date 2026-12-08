@@ -31,7 +31,7 @@ data class AppTheme(
     val dangerBg: Int,
     val dangerText: Int
 ) {
-    val isDark: Boolean get() = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK
+    val isDark: Boolean get() = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK || appearance == APPEARANCE_GRAPHITE
 
     /**
      * 毛玻璃面材：卡片改半透明，透出底下的渐变底板和光斑。
@@ -47,12 +47,16 @@ data class AppTheme(
     companion object {
         const val APPEARANCE_LIGHT = 0
         const val APPEARANCE_WARM = 1
-        const val APPEARANCE_DIM = 2
+        const val APPEARANCE_DIM = 2    // 夜间温和（深灰）。列表里不出现，只能由设置页 温和/激进 分段写入；激进=DARK 纯黑
         const val APPEARANCE_DARK = 3
         const val APPEARANCE_GREEN = 4
         const val APPEARANCE_SKY = 5      // 雾蓝
         const val APPEARANCE_ROSE = 6     // 藕粉
         const val APPEARANCE_LAVENDER = 7 // 淡紫
+        const val APPEARANCE_PEACH = 8    // 蜜桃
+        const val APPEARANCE_TEAL = 9     // 青瓷
+        const val APPEARANCE_LATTE = 10   // 奶咖
+        const val APPEARANCE_GRAPHITE = 11 // 石墨（深色第二选择）
 
         const val ACCENT_PURPLE = 0
         const val ACCENT_BLUE = 1
@@ -66,17 +70,18 @@ data class AppTheme(
         private const val KEY_ACCENT = "accent_id"
         private const val KEY_FOLLOW_NIGHT = "follow_system_night"
 
-        /** 设置页展示顺序：浅色三档在前，深色两档在后。ID 保持不变，旧设置不会错位 */
+        /** 设置页展示顺序：浅色档在前、深色档在后。ID 保持不变，旧设置不会错位 */
         val appearanceOrder = intArrayOf(
             APPEARANCE_LIGHT, APPEARANCE_WARM, APPEARANCE_GREEN,
             APPEARANCE_SKY, APPEARANCE_ROSE, APPEARANCE_LAVENDER,
-            APPEARANCE_DIM, APPEARANCE_DARK
+            APPEARANCE_PEACH, APPEARANCE_TEAL, APPEARANCE_LATTE,
+            APPEARANCE_DARK, APPEARANCE_GRAPHITE
         )
-        /** 按 ID 顺序排（0 白天 / 1 护眼暖纸 / 2 夜间温和 / 3 夜间激进 / 4 护眼绿）。
-         *  界面展示顺序另用 appearanceOrder 映射，两者别混用。 */
+        /** 按 ID 顺序排。夜间温和/夜间激进在列表里合并成一个「夜间」（DARK 纯黑），
+         *  DIM（温和灰）不在列表里，由设置页的 温和/激进 分段开关切换。 */
         val appearanceLabels = arrayOf(
-            "白天", "护眼暖纸", "夜间温和", "夜间激进", "护眼绿",
-            "雾蓝", "藕粉", "淡紫"
+            "白天", "护眼暖纸", "夜间", "夜间", "护眼绿",
+            "雾蓝", "藕粉", "淡紫", "蜜桃", "青瓷", "奶咖", "石墨"
         )
         val accentLabels = arrayOf(
             "紫（默认）", "海盐蓝", "蔷薇", "青柠", "落日", "鸢尾",
@@ -124,7 +129,7 @@ data class AppTheme(
                 .getInt(KEY_APPEARANCE, APPEARANCE_LIGHT)
             // 上界要跟着 appearanceOrder 走，别再写死某个常量 ——
             // 之前写成 0..APPEARANCE_GREEN，新增的雾蓝/藕粉/淡紫都被判非法了
-            return if (v in appearanceOrder) v else APPEARANCE_LIGHT
+            return normalizeAppearance(v)
         }
 
         fun readAccent(context: Context): Int {
@@ -133,11 +138,24 @@ data class AppTheme(
             return if (v in ACCENTS.indices) v else ACCENT_PURPLE
         }
 
+        /** 合法性归一：DIM 是 温和/激进 分段写进来的合法档；其他非法值回白天 */
+        fun normalizeAppearance(v: Int): Int = when {
+            v == APPEARANCE_DIM -> v
+            v in appearanceOrder -> v
+            else -> APPEARANCE_LIGHT
+        }
+
         fun save(context: Context, appearance: Int, accent: Int) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putInt(KEY_APPEARANCE, appearance)
                 .putInt(KEY_ACCENT, accent)
                 .apply()
+        }
+
+        /** 只改强调色（背景另走 save/saveNightAppearance 的场景用） */
+        fun saveAccent(context: Context, accent: Int) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(KEY_ACCENT, accent).apply()
         }
 
         /** 系统当前是否深色 */
@@ -151,11 +169,12 @@ data class AppTheme(
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getBoolean(KEY_FOLLOW_NIGHT, false)
 
-        /** 跟随系统时，深色时段用哪一档（默认夜间温和） */
+        /** 跟随时深色时段用哪一档：可以是任何背景（含雾蓝/淡紫这类浅色），
+         *  夜里选什么夜里就长什么样；默认纯夜间 */
         fun readNightAppearance(context: Context): Int {
             val v = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getInt("night_appearance", APPEARANCE_DIM)
-            return if (v == APPEARANCE_DARK) APPEARANCE_DARK else APPEARANCE_DIM
+                .getInt("night_appearance", APPEARANCE_DARK)
+            return normalizeAppearance(v)
         }
 
         fun saveNightAppearance(context: Context, appearance: Int) {
@@ -169,8 +188,8 @@ data class AppTheme(
         }
 
         /**
-         * 跟随系统时：系统深色 → 夜间档（温和/激进自选）；系统浅色 → 用你选的那档。
-         * 白天想选深色就给深色，不再强制掰回浅色。
+         * 跟随系统夜间：天黑用夜间档（夜里在背景里选什么，夜间就用什么），
+         * 天亮回到白天档。两边各自独立，谁也不钉死谁。
          */
         fun current(context: Context): AppTheme {
             val accent = readAccent(context)
@@ -314,6 +333,82 @@ data class AppTheme(
                     successText = Color.parseColor("#27500A"),
                     dangerBg = Color.parseColor("#FCEBEB"),
                     dangerText = Color.parseColor("#A32D2D")
+                )
+
+                APPEARANCE_PEACH -> AppTheme(
+                    appearance = APPEARANCE_PEACH,
+                    accentId = idx,
+                    bg = Color.parseColor("#FAF0EA"),
+                    card = Color.parseColor("#FFFFFF"),
+                    cardSoft = Color.parseColor("#F5E1D7"),
+                    track = Color.parseColor("#F0DBD0"),
+                    divider = Color.parseColor("#EBD2C5"),
+                    textPrimary = Color.parseColor("#3A2A22"),
+                    textSecondary = Color.parseColor("#8C7266"),
+                    textTertiary = Color.parseColor("#C9B2A6"),
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    successBg = Color.parseColor("#EAF3DE"),
+                    successText = Color.parseColor("#27500A"),
+                    dangerBg = Color.parseColor("#FCEBEB"),
+                    dangerText = Color.parseColor("#A32D2D")
+                )
+
+                APPEARANCE_TEAL -> AppTheme(
+                    appearance = APPEARANCE_TEAL,
+                    accentId = idx,
+                    bg = Color.parseColor("#E9F1F0"),
+                    card = Color.parseColor("#FFFFFF"),
+                    cardSoft = Color.parseColor("#DCEBE9"),
+                    track = Color.parseColor("#D5E6E3"),
+                    divider = Color.parseColor("#CCDFDB"),
+                    textPrimary = Color.parseColor("#1F3634"),
+                    textSecondary = Color.parseColor("#5F7B78"),
+                    textTertiary = Color.parseColor("#A9C2BE"),
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    successBg = Color.parseColor("#EAF3DE"),
+                    successText = Color.parseColor("#27500A"),
+                    dangerBg = Color.parseColor("#FCEBEB"),
+                    dangerText = Color.parseColor("#A32D2D")
+                )
+
+                APPEARANCE_LATTE -> AppTheme(
+                    appearance = APPEARANCE_LATTE,
+                    accentId = idx,
+                    bg = Color.parseColor("#EFE9E1"),
+                    card = Color.parseColor("#FBF8F3"),
+                    cardSoft = Color.parseColor("#E6DDD1"),
+                    track = Color.parseColor("#DFD4C5"),
+                    divider = Color.parseColor("#D7CAB9"),
+                    textPrimary = Color.parseColor("#322A20"),
+                    textSecondary = Color.parseColor("#7A6E5D"),
+                    textTertiary = Color.parseColor("#B2A491"),
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    successBg = Color.parseColor("#E8EDD8"),
+                    successText = Color.parseColor("#3E4A1C"),
+                    dangerBg = Color.parseColor("#F7E3DC"),
+                    dangerText = Color.parseColor("#8E3B24")
+                )
+
+                APPEARANCE_GRAPHITE -> AppTheme(
+                    appearance = APPEARANCE_GRAPHITE,
+                    accentId = idx,
+                    bg = Color.parseColor("#23272D"),
+                    card = Color.parseColor("#2A2E35"),
+                    cardSoft = Color.parseColor("#333840"),
+                    track = Color.parseColor("#191C21"),
+                    divider = Color.parseColor("#3A3F47"),
+                    textPrimary = Color.parseColor("#EDEFF2"),
+                    textSecondary = Color.parseColor("#A3AAB2"),
+                    textTertiary = Color.parseColor("#6C727A"),
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    successBg = Color.parseColor("#243026"),
+                    successText = Color.parseColor("#A6C98A"),
+                    dangerBg = Color.parseColor("#331F22"),
+                    dangerText = Color.parseColor("#E89090")
                 )
 
                 else -> AppTheme(

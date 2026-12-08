@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -167,6 +168,8 @@ class MainActivity : AppCompatActivity() {
         private var restoreScrollY = 0
         /** 相册选图的请求码 */
         private const val REQ_PICK_ICON = 4201
+        /** 自定义背景图（系统文件选择器） */
+        private const val REQ_BG_IMAGE = 3003
     }
 
     private val STATUS_TOP = 0
@@ -986,12 +989,73 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 自定义背景图存在私有目录，开关一个布尔；选回内置档位即恢复纯色 */
+    private fun isCustomBackgroundOn(): Boolean =
+        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).getBoolean("bg_custom", false)
+
+    private fun clearCustomBackground() {
+        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit().putBoolean("bg_custom", false).apply()
+    }
+
+    private fun customBgFile(): java.io.File = java.io.File(filesDir, "custom_bg.jpg")
+
+    private var customBgBitmap: Bitmap? = null
+
+    private fun loadCustomBgBitmap(): Bitmap? {
+        customBgBitmap?.let { return it }
+        val f = customBgFile()
+        if (!f.exists()) return null
+        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
+        customBgBitmap = bmp
+        return bmp
+    }
+
+    /** 相册/文件管理器选中的图：缩到 1080 宽以内落盘，之后不再依赖原 URI */
+    private fun saveCustomBackground(uri: Uri): Boolean = try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
+        val bmp = contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: return false
+        customBgBitmap = bmp
+        customBgFile().outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }
+        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit().putBoolean("bg_custom", true).apply()
+        true
+    } catch (e: Exception) {
+        false
+    }
+
     /**
      * 毛玻璃底板：竖向渐变 + 两团主题色光斑。
      * Android 12+ 用 RenderEffect 真模糊；老系统光斑本身是径向渐变，
      * 自带晕开，观感八九成像。
+     * 自定义图片模式：居中裁切铺满 + 按主题垫一层薄纱保对比度，不用 RenderEffect（照片糊了难看）。
      */
     private fun buildGlassBackground(): View {
+        if (isCustomBackgroundOn()) {
+            val bmp = loadCustomBgBitmap()
+            if (bmp != null) return object : View(this) {
+                override fun onDraw(canvas: Canvas) {
+                    val vw = width.toFloat()
+                    val vh = height.toFloat()
+                    if (vw <= 0f || vh <= 0f) return
+                    val scale = maxOf(vw / bmp.width, vh / bmp.height)
+                    val dw = bmp.width * scale
+                    val dh = bmp.height * scale
+                    val dx = (vw - dw) / 2f
+                    val dy = (vh - dh) / 2f
+                    canvas.drawBitmap(
+                        bmp, null,
+                        android.graphics.RectF(dx, dy, dx + dw, dy + dh),
+                        Paint(Paint.FILTER_BITMAP_FLAG)
+                    )
+                    // 浅色主题垫白纱、深色主题垫黑纱，卡片文字压上去仍然看得清
+                    canvas.drawColor(if (palette.isDark) 0x66000000 else 0x66FFFFFF)
+                }
+            }
+        }
         val dark = palette.isDark
         val base = palette.bg
         val tint = palette.accentSoft
@@ -2084,7 +2148,10 @@ class MainActivity : AppCompatActivity() {
         })
 
         settingsGroup("外观")
-        settingsRow("背景", AppTheme.appearanceLabels[palette.appearance]) { showAppearanceDialog() }
+        settingsRow(
+            "背景",
+            if (isCustomBackgroundOn()) "自定义图片" else AppTheme.appearanceLabels[palette.appearance]
+        ) { showAppearanceDialog() }
         settingsRow("主题色", AppTheme.accentLabels[palette.accentId]) { showAccentDialog() }
         settingsRow("状态卡形态", when (statusStyle) {
             STYLE_STRIP -> "细条"
@@ -2114,7 +2181,10 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) })
         if (palette.isDark) {
-            // 暗色拆成温和/激进：两个选项直接摆出来，不再点进二级菜单
+            // 夜间温和/激进：只在当前真处于夜间时出现（直接选夜间，或跟随系统夜间且天黑）。
+            // 温和=DIM 深灰，激进=DARK 纯黑。跟随夜间时改的是夜间档，直接选夜间时改的是白天档——
+            // 以前这里两个都写白天档，晚上跟随状态下切了没反应，就是那个死开关的病根。
+            val editingNight = AppTheme.isFollowingNight(this) && AppTheme.isSystemDark(this)
             val nightRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -2127,24 +2197,16 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(palette.textPrimary)
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             fun makeNightSeg(): View = run {
+                val cur = if (editingNight) AppTheme.readNightAppearance(this)
+                    else AppTheme.readAppearance(this)
                 segmentControl(
                     listOf("温和", "激进"),
-                    if (AppTheme.readAppearance(this) == AppTheme.APPEARANCE_DARK) 1 else 0
+                    if (cur == AppTheme.APPEARANCE_DARK) 1 else 0
                 ) { which ->
-                    AppTheme.save(
-                        this,
-                        if (which == 1) AppTheme.APPEARANCE_DARK else AppTheme.APPEARANCE_DIM,
-                        AppTheme.readAccent(this)
-                    )
-                    // 不重建整页：换个分段还给用户看清"确实选中了"
-                    nightRow.removeAllViews()
-                    nightRow.addView(TextView(this).apply {
-                        text = "夜间背景"
-                        textSize = 13f
-                        setTextColor(palette.textPrimary)
-                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                    nightRow.addView(makeNightSeg())
-                    Toast.makeText(this, if (which == 1) "夜间激进" else "夜间温和", Toast.LENGTH_SHORT).show()
+                    val id = if (which == 1) AppTheme.APPEARANCE_DARK else AppTheme.APPEARANCE_DIM
+                    if (editingNight) AppTheme.saveNightAppearance(this, id)
+                    else AppTheme.save(this, id, AppTheme.readAccent(this))
+                    recreateKeepingPage()
                 }
             }
             nightRow.addView(makeNightSeg())
@@ -2570,24 +2632,52 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 背景档位与强调色各自独立：5 × 14 种组合，随用户搭 */
+    /**
+     * 背景档位与强调色各自独立。白天档和夜间档分开存：
+     * 跟随系统夜间且当前是夜间时，在这里选的是夜间档，选什么夜里就是什么（雾蓝/淡紫都行），
+     * 白天档不受影响；关掉跟随后所有选择只作用于当前这一档。
+     */
     private fun showAppearanceDialog() {
         val order = AppTheme.appearanceOrder
-        val options = order.map { AppTheme.appearanceLabels[it] }.toTypedArray()
-        val current = order.indexOf(palette.appearance).coerceAtLeast(0)
-        showChoiceDialog("背景", options, current) { which ->
-            val id = order[which]
-            if (id != palette.appearance) {
-                AppTheme.save(this, id, palette.accentId)
-                recreateKeepingPage()   // 颜色在 onCreate 里取，重建最省事；但要留在原页
+        val editingNight = AppTheme.isFollowingNight(this) && AppTheme.isSystemDark(this)
+        val active = if (editingNight) AppTheme.readNightAppearance(this) else AppTheme.readAppearance(this)
+        // DIM（温和灰）不在列表里，当前是它时把「夜间」高亮
+        val activeShown = if (active == AppTheme.APPEARANCE_DIM) AppTheme.APPEARANCE_DARK else active
+        val options = (order.map { AppTheme.appearanceLabels[it] } + "自定义图片…").toTypedArray()
+        val current = order.indexOf(activeShown).coerceAtLeast(0)
+        showChoiceDialog(
+            "背景", options, current,
+            hint = if (editingNight)
+                "正在跟随系统夜间（当前是夜间）：现在选的是夜间档，立即生效；白天档白天再进来选。"
+            else
+                "自定义图片…：用自己的图当背景；选回任意档位即恢复纯色。"
+        ) { which ->
+            if (which == order.size) {
+                runCatching {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }, REQ_BG_IMAGE)
+                }.onFailure { Toast.makeText(this, "没有可用的文件管理器", Toast.LENGTH_SHORT).show() }
+                return@showChoiceDialog
             }
+            val id = order[which]
+            val changed = id != active || isCustomBackgroundOn()
+            clearCustomBackground()
+            if (id != active) {
+                if (editingNight) AppTheme.saveNightAppearance(this, id)
+                else AppTheme.save(this, id, palette.accentId)
+            }
+            if (changed) recreateKeepingPage()   // 颜色在 onCreate 里取，重建最省事；但要留在原页
         }
     }
 
     private fun showAccentDialog() {
         showChoiceDialog("主题色", AppTheme.accentLabels, palette.accentId) { which ->
             if (which != palette.accentId) {
-                AppTheme.save(this, palette.appearance, which)
+                // 只写强调色：别顺带把当前夜间档写进白天档
+                AppTheme.saveAccent(this, which)
                 recreateKeepingPage()
             }
         }
@@ -2639,6 +2729,14 @@ class MainActivity : AppCompatActivity() {
         val uri = data?.data ?: return
 
         when (requestCode) {
+            REQ_BG_IMAGE -> {
+                if (saveCustomBackground(uri)) {
+                    Toast.makeText(this, "背景已换成你选的图", Toast.LENGTH_SHORT).show()
+                    recreateKeepingPage()
+                } else {
+                    Toast.makeText(this, "这张图读不出来，换一张试试", Toast.LENGTH_SHORT).show()
+                }
+            }
             REQ_PICK_ICON -> {
                 val pkg = pendingIconPkg
                 pendingIconPkg = null
@@ -2984,26 +3082,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 跟随系统夜间：切换后重建，颜色由 AppTheme.current 按系统状态决定 */
-    private fun showNightAppearanceDialog() {
-        val opts = arrayOf("夜间温和", "夜间激进")
-        val cur = if (AppTheme.readNightAppearance(this) == AppTheme.APPEARANCE_DARK) 1 else 0
-        showChoiceDialog("夜间背景", opts, cur) { which ->
-            AppTheme.saveNightAppearance(
-                this,
-                if (which == 1) AppTheme.APPEARANCE_DARK else AppTheme.APPEARANCE_DIM
-            )
-            recreateKeepingPage()
-        }
-    }
-
     private fun toggleFollowNight() {
         val follow = !AppTheme.isFollowingNight(this)
         AppTheme.setFollowingNight(this, follow)
         recreateKeepingPage()
         Toast.makeText(
             this,
-            if (follow) "已跟随系统：系统深色时自动用夜间温和" else "已关闭跟随，使用你选的背景",
+            if (follow) "已跟随系统：天黑用夜间档，天亮回白天档；夜里选什么夜间就是什么"
+            else "已关闭跟随，白天夜间都用你选的这档",
             Toast.LENGTH_SHORT
         ).show()
     }
