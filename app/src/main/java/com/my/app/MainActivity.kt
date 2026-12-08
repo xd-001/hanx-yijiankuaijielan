@@ -2555,7 +2555,10 @@ class MainActivity : AppCompatActivity() {
         val values = intArrayOf(1, 3, 5, 10, 30, NotifyCore.WATCHDOG_OFF)
         val labels = arrayOf("1 分钟（默认）", "3 分钟", "5 分钟", "10 分钟", "30 分钟", "关闭自愈（只保留开机自启）")
         val cur = values.indexOf(NotifyCore.getWatchdogIntervalMin(this)).coerceAtLeast(0)
-        showChoiceDialog("掉线自检间隔", labels, cur) { which ->
+        showChoiceDialog(
+            "掉线自检间隔", labels, cur,
+            hint = "后台逻辑：常驻通知由前台服务维护，看门狗用系统闹钟按这个间隔自检，通知掉了就自动拉起（进程被杀也能唤醒，开机自启另算）。你在应用里点过「停止」它就不会自作主张拉起。深度休眠下系统限制最小唤醒约 9 分钟，设 1 分钟在休眠时会被合并。"
+        ) { which ->
             NotifyCore.setWatchdogIntervalMin(this, values[which])
             Toast.makeText(
                 this,
