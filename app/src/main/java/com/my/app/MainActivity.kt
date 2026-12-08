@@ -4107,7 +4107,9 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dpToPx(14f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
-                    background = roundedBg(palette.card, 26f)
+                    // 悬浮条要压得住底下的滚动内容，透明度跟底部导航一样提到接近不透明
+                    // （glassify 把 card 降到半透明，裸用会透出底下文字）
+                    background = roundedBg(alphaOf(palette.card, 242), 26f, palette.divider)
                 }
                 val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 text.addView(tvStatus)
