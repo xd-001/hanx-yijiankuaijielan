@@ -1011,20 +1011,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 相册/文件管理器选中的图：缩到 1080 宽以内落盘，之后不再依赖原 URI */
-    private fun saveCustomBackground(uri: Uri): Boolean = try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
-        val bmp = contentResolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-        } ?: return false
-        customBgBitmap = bmp
-        customBgFile().outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }
-        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit().putBoolean("bg_custom", true).apply()
-        true
-    } catch (e: Exception) {
-        false
+    private fun saveCustomBackground(uri: Uri): Boolean {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 1080) sample *= 2
+            val bmp = contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+            }
+            if (bmp == null) return false
+            customBgBitmap = bmp
+            customBgFile().outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }
+            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit().putBoolean("bg_custom", true).apply()
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 
     /**
