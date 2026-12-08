@@ -961,9 +961,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // compileSdk 34 里三参重载的第三个参数是非空 Shader.TileMode，传 null 编不过
             bg.setRenderEffect(
                 RenderEffect.createBlurEffect(
-                    dpToPx(22f).toFloat(), dpToPx(22f).toFloat(), null
+                    dpToPx(22f).toFloat(), dpToPx(22f).toFloat(), Shader.TileMode.CLAMP
                 )
             )
         }
