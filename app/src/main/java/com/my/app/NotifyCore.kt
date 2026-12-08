@@ -14,6 +14,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.LruCache
 import android.widget.RemoteViews
+import java.util.concurrent.Executors
 
 /**
  * 公共核心：通知构建 / 自愈看门狗 / 打开记录
@@ -101,21 +102,27 @@ object NotifyCore {
      * 图标 LruCache：容量按字节算，上限 1MB。
      * 20 个 80×80 ARGB_8888 图标约 512KB，翻页/自愈重建通知时不再重复解码。
      * 上限 1MB 是硬约束——即使以后 App 数翻倍，内存也不会失控。
+     * 主线程（构建通知）和后台线程（warmIconsAsync）共用，访问全部加锁。
      */
     private val iconCache = object : LruCache<String, Bitmap>(1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
 
-    /** 取图标：命中缓存直接返回，未命中解码一次后缓存。异常由调用方 try-catch 兜底。 */
-    private fun appIconBitmap(context: Context, pkg: String): Bitmap {
-        iconCache[pkg]?.let { return it }
-        // 有自定义图标（借用/相册）就先用它
-        val custom = AppIcons.bitmap(context, pkg)
-        val bitmap = custom ?: run {
+    /** 图标解码专用线程：解码是磁盘 IO + 资源解析，绝不占主线程 */
+    private val iconExecutor = Executors.newSingleThreadExecutor()
+
+    /** 只读缓存：构建通知时用，命中直接画；没命中跳过槽位，绝不在主线程触发解码 */
+    private fun cachedIconBitmap(pkg: String): Bitmap? =
+        synchronized(iconCache) { iconCache.get(pkg) }
+
+    /** 解码一个图标并写入缓存。只允许后台线程调用；失败返回 null。 */
+    private fun decodeIconBitmap(context: Context, pkg: String): Bitmap? {
+        val custom = runCatching { AppIcons.bitmap(context, pkg) }.getOrNull()
+        val bitmap = custom ?: runCatching {
             val pm = context.packageManager
             drawableToBitmap(pm.getApplicationInfo(pkg, 0).loadIcon(pm))
-        }
-        iconCache.put(pkg, bitmap)
+        }.getOrNull() ?: return null
+        synchronized(iconCache) { iconCache.put(pkg, bitmap) }
         return bitmap
     }
 
@@ -361,8 +368,10 @@ object NotifyCore {
             if (i >= realCapacity) break
 
             try {
-                // 【新增】走 1MB 上限的 LruCache，翻页/自愈重建时不再重复解码
-                val bitmap = appIconBitmap(context, pkg)
+                // 只从缓存取：解码一律交给后台 warmIconsAsync。
+                // 主线程（尤其开机拉起服务那次）绝不碰磁盘解码，否则 startForeground
+                // 会被拖住，直接触发「startForeground 超时 / ANR」
+                val bitmap = cachedIconBitmap(pkg) ?: continue
                 // 满列（每行 10 个）时就用线性槽位，跟老版本行为一致，避免映射出岔子；
                 // 只有「装不满整行」时才按 perRow 均匀铺
                 val slotRow: Int
@@ -413,7 +422,51 @@ object NotifyCore {
         // 高优先级：让它排在最上面，也更容易被系统当作可展开的大通知
         builder.setPriority(Notification.PRIORITY_HIGH)
             .setCustomBigContentView(remoteViews)
+        // 构建走的是纯缓存路径，缺的图标由后台解码补齐后重建（见 warmIconsAsync）。
+        // 放这里是因为服务启动和配置刷新都走 buildNotification，一处覆盖两个入口。
+        warmIconsAsync(context)
         return builder.build()
+    }
+
+    private var iconWarmRunning = false
+
+    /**
+     * 后台把当前要显示的全部图标解码进缓存，有新增时重建一次通知。
+     * 原因：startForeground 必须在服务启动后几秒内完成，原来的同步解码在
+     * 开机/进程被杀后的冷启动场景会把主线程拖死，直接被系统判超时/ANR。
+     * 现在构建只读缓存（缺图先跳过），由这里补完后再刷新一次。
+     */
+    fun warmIconsAsync(context: Context) {
+        if (isStoppedByUser(context)) return
+        synchronized(this) {
+            if (iconWarmRunning) return
+            iconWarmRunning = true
+        }
+        val app = context.applicationContext
+        iconExecutor.execute {
+            var decodedAny = false
+            try {
+                val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                for (pkg in orderedPackages(app, prefs).take(MAX_EXPAND)) {
+                    if (cachedIconBitmap(pkg) == null && decodeIconBitmap(app, pkg) != null) {
+                        decodedAny = true
+                    }
+                }
+            } catch (e: Exception) {
+                // 解码失败不致命，槽位保持隐藏
+            }
+            refreshHandler.post {
+                synchronized(this) { iconWarmRunning = false }
+                if (decodedAny && !isStoppedByUser(app)) {
+                    try {
+                        app.getSystemService(NotificationManager::class.java)
+                            .notify(NOTIFICATION_ID, buildNotification(app))
+                    } catch (e: Exception) {
+                        // 通知可能已被系统移除，等看门狗下次重建
+                    }
+                }
+            }
+        }
     }
 
     // ---------- 状态检查 ----------
@@ -465,7 +518,7 @@ object NotifyCore {
     /** 强制重建通知（配置变更后调用） */
     /** 换过图标后清掉位图缓存，下次重建才会用新图 */
     fun invalidateIconCache() {
-        iconCache.evictAll()
+        synchronized(iconCache) { iconCache.evictAll() }
     }
 
     fun refreshNotification(context: Context) {
@@ -624,36 +677,93 @@ object NotifyCore {
     fun recordOpen(context: Context, pkg: String, source: String = SRC_NOTIFY) {
         val limit = getRecordLimit(context)
         if (limit == RECORD_OFF) return   // 关闭：一个字节都不写
+        val app = context.applicationContext
+        synchronized(pendingLogs) {
+            pendingLogs.add(Triple(pkg, System.currentTimeMillis(), source))
+            if (!logFlushScheduled) {
+                logFlushScheduled = true
+                logExecutor.execute { flushLogs(app) }
+            }
+        }
+    }
 
-        val prefs = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
-        val list = prefs.getString(KEY_RECORDS, "") ?: ""
-        val entries = list.split(";").filter { it.isNotEmpty() }.toMutableList()
-        val now = System.currentTimeMillis()
-        entries.add("$pkg|$now|$source")
+    // ---- 打开记录的读写缓冲 ----
+    // 原来每点一次 App 就在主线程把 records/open_counts/daily/hourly 四份
+    // 字符串整个 split + 重写一遍：记录越多串越长，用得越久越卡。
+    // 现在主线程只往队列里丢一条，后台线程合并批量后统一落盘；
+    // 读统计页走内存快照，不再反复解析长串。
+    private val logExecutor = Executors.newSingleThreadExecutor()
+    private val pendingLogs = java.util.ArrayDeque<Triple<String, Long, String>>()
+    private var logFlushScheduled = false
+
+    /** 已解析的内存快照。records 为 "pkg|ts|src"、时间正序；三个 map 与磁盘格式一致 */
+    private data class LogState(
+        val records: List<String>,
+        val counts: Map<String, Int>,
+        val daily: Map<String, Int>,
+        val hourly: Map<String, Int>
+    )
+
+    @Volatile
+    private var lastLogState: LogState? = null
+
+    /** 读快照：优先内存，首次从 prefs 解析一次（通常已被后台 flush 预热过） */
+    private fun loadLogState(context: Context): LogState {
+        lastLogState?.let { return it }
+        return synchronized(this) {
+            lastLogState ?: run {
+                val prefs = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
+                val state = LogState(
+                    records = (prefs.getString(KEY_RECORDS, "") ?: "")
+                        .split(";").filter { it.isNotEmpty() },
+                    counts = parseOpenCounts(prefs.getString(KEY_OPEN_COUNTS, "") ?: ""),
+                    daily = parseBuckets(prefs.getString(KEY_DAILY_COUNTS, "") ?: ""),
+                    hourly = parseBuckets(prefs.getString(KEY_HOURLY_COUNTS, "") ?: "")
+                )
+                lastLogState = state
+                state
+            }
+        }
+    }
+
+    /** 后台批量落盘：把队列里攒的点击一次性并进快照，再写回 prefs */
+    private fun flushLogs(context: Context) {
+        val batch: List<Triple<String, Long, String>> = synchronized(pendingLogs) {
+            logFlushScheduled = false
+            val b = pendingLogs.toList()
+            pendingLogs.clear()
+            b
+        }
+        if (batch.isEmpty()) return
+        val limit = getRecordLimit(context)
+        if (limit == RECORD_OFF) return
+
+        val state = loadLogState(context)
+        val records = state.records.toMutableList()
+        val counts = state.counts.toMutableMap()
+        val daily = state.daily.toMutableMap()
+        val cutoffHour = hourKey(System.currentTimeMillis() - HOURLY_KEEP_HOURS * 3_600_000L)
+        val hourly = state.hourly
+            .filterKeys { it.split("|").getOrNull(1).orEmpty() >= cutoffHour }
+            .toMutableMap()
+
+        for ((pkg, ts, src) in batch) {
+            records.add("$pkg|$ts|$src")
+            counts[pkg] = (counts[pkg] ?: 0) + 1
+            val dk = "$pkg|${dayKey(ts)}|$src"
+            daily[dk] = (daily[dk] ?: 0) + 1
+            val hk = "$pkg|${hourKey(ts)}|$src"
+            hourly[hk] = (hourly[hk] ?: 0) + 1
+        }
         if (limit > 0) {
-            while (entries.size > limit) entries.removeAt(0)   // 只裁剪明细，不动累计次数
+            while (records.size > limit) records.removeAt(0)   // 只裁剪明细，不动累计次数
         }
         // limit == 0（无限制）：不裁剪
 
-        // 累计次数单独存：即使明细只留最近 100 条，总次数也不会被洗掉
-        val counts = getOpenCounts(context).toMutableMap()
-        counts[pkg] = (counts[pkg] ?: 0) + 1
-
-        // 按天 + 按小时聚合：长周期（一个月/全部）统计靠它，不受明细上限影响
-        // 聚合也带来源（第三段），折线图才能分「通知栏/桌面」。
-        // 老数据是 pkg|bucket 两段，读取时按「缺来源 = 合计」处理，不用清库。
-        val dk = "$pkg|${dayKey(now)}|$source"
-        val daily = parseBuckets(prefs.getString(KEY_DAILY_COUNTS, "") ?: "")
-        daily[dk] = (daily[dk] ?: 0) + 1
-
-        val hk = "$pkg|${hourKey(now)}|$source"
-        val cutoffHour = hourKey(now - HOURLY_KEEP_HOURS * 3_600_000L)
-        val hourly = parseBuckets(prefs.getString(KEY_HOURLY_COUNTS, "") ?: "")
-            .filterKeys { it.split("|").getOrNull(1).orEmpty() >= cutoffHour }.toMutableMap()
-        hourly[hk] = (hourly[hk] ?: 0) + 1
-
-        prefs.edit()
-            .putString(KEY_RECORDS, entries.joinToString(";"))
+        val newState = LogState(records, counts, daily, hourly)
+        lastLogState = newState
+        context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE).edit()
+            .putString(KEY_RECORDS, records.joinToString(";"))
             .putString(KEY_OPEN_COUNTS, serializeOpenCounts(counts))
             .putString(KEY_DAILY_COUNTS, serializeBuckets(daily))
             .putString(KEY_HOURLY_COUNTS, serializeBuckets(hourly))
@@ -662,9 +772,7 @@ object NotifyCore {
 
     /** 带来源的打开记录 */
     fun getOpenRecordsWithSource(context: Context): List<Triple<String, Long, String>> {
-        val raw = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
-            .getString(KEY_RECORDS, "") ?: ""
-        return raw.split(";").filter { it.isNotEmpty() }.mapNotNull { entry ->
+        return loadLogState(context).records.mapNotNull { entry ->
             val parts = entry.split("|")
             val ts = parts.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
             val src = parts.getOrNull(2) ?: SRC_UNKNOWN
@@ -673,27 +781,25 @@ object NotifyCore {
     }
 
     fun getOpenRecords(context: Context): List<Pair<String, Long>> {
-        val raw = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
-            .getString(KEY_RECORDS, "") ?: ""
-        return raw.split(";").filter { it.isNotEmpty() }.mapNotNull { entry ->
+        return loadLogState(context).records.mapNotNull { entry ->
             val parts = entry.split("|")
-            if (parts.size == 2) {
-                val ts = parts[1].toLongOrNull()
-                if (ts != null) parts[0] to ts else null
-            } else null
+            val ts = parts.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
+            parts[0] to ts
         }.reversed()
     }
 
     /** 累计打开次数：pkg -> 次数。老版本没有计数时，用现有明细做一次迁移。 */
     fun getOpenCounts(context: Context): Map<String, Int> {
-        val prefs = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
-        val stored = parseOpenCounts(prefs.getString(KEY_OPEN_COUNTS, "") ?: "")
-        if (stored.isNotEmpty()) return stored
+        val state = loadLogState(context)
+        if (state.counts.isNotEmpty()) return state.counts
 
-        // 兼容 1.09 及更早：从最近记录里汇总一次，并落盘
-        val derived = getOpenRecords(context).groupingBy { it.first }.eachCount()
+        // 兼容 1.09 及更早：从明细汇总一次，并落盘
+        val derived = state.records
+            .mapNotNull { it.split("|").getOrNull(0) }
+            .groupingBy { it }.eachCount()
         if (derived.isNotEmpty()) {
-            prefs.edit()
+            lastLogState = state.copy(counts = derived)
+            context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE).edit()
                 .putString(KEY_OPEN_COUNTS, serializeOpenCounts(derived))
                 .apply()
         }
@@ -745,29 +851,39 @@ object NotifyCore {
         m.entries.filter { it.value > 0 }.joinToString(";") { "${it.key}|${it.value}" }
 
     /** 读按天聚合；老版本没有这份数据时，用现有明细尽力迁移一次 */
-    private fun loadDaily(context: Context): MutableMap<String, Int> {
-        val prefs = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_DAILY_COUNTS, null)
-        if (raw != null) return parseBuckets(raw)
+    private fun loadDaily(context: Context): Map<String, Int> {
+        val state = loadLogState(context)
+        if (state.daily.isNotEmpty()) return state.daily
         val migrated = mutableMapOf<String, Int>()
-        getOpenRecords(context).forEach { (pkg, ts) ->
-            val k = "$pkg|${dayKey(ts)}"
+        state.records.forEach { entry ->
+            val parts = entry.split("|")
+            val ts = parts.getOrNull(1)?.toLongOrNull() ?: return@forEach
+            val k = "${parts[0]}|${dayKey(ts)}"
             migrated[k] = (migrated[k] ?: 0) + 1
         }
-        prefs.edit().putString(KEY_DAILY_COUNTS, serializeBuckets(migrated)).apply()
+        if (migrated.isNotEmpty()) {
+            lastLogState = state.copy(daily = migrated)
+            context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE).edit()
+                .putString(KEY_DAILY_COUNTS, serializeBuckets(migrated)).apply()
+        }
         return migrated
     }
 
-    private fun loadHourly(context: Context): MutableMap<String, Int> {
-        val prefs = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_HOURLY_COUNTS, null)
-        if (raw != null) return parseBuckets(raw)
+    private fun loadHourly(context: Context): Map<String, Int> {
+        val state = loadLogState(context)
+        if (state.hourly.isNotEmpty()) return state.hourly
         val migrated = mutableMapOf<String, Int>()
-        getOpenRecords(context).forEach { (pkg, ts) ->
-            val k = "$pkg|${hourKey(ts)}"
+        state.records.forEach { entry ->
+            val parts = entry.split("|")
+            val ts = parts.getOrNull(1)?.toLongOrNull() ?: return@forEach
+            val k = "${parts[0]}|${hourKey(ts)}"
             migrated[k] = (migrated[k] ?: 0) + 1
         }
-        prefs.edit().putString(KEY_HOURLY_COUNTS, serializeBuckets(migrated)).apply()
+        if (migrated.isNotEmpty()) {
+            lastLogState = state.copy(hourly = migrated)
+            context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE).edit()
+                .putString(KEY_HOURLY_COUNTS, serializeBuckets(migrated)).apply()
+        }
         return migrated
     }
 
@@ -890,6 +1006,8 @@ object NotifyCore {
     }
 
     fun clearOpenRecords(context: Context) {
+        synchronized(pendingLogs) { pendingLogs.clear() }
+        lastLogState = LogState(emptyList(), emptyMap(), emptyMap(), emptyMap())
         context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE).edit()
             .remove(KEY_RECORDS)
             .remove(KEY_OPEN_COUNTS)
@@ -906,10 +1024,10 @@ object NotifyCore {
 
     /** 导出使用记录：days > 0 只导最近 N 天；days <= 0 导出全部 */
     fun exportUsageText(context: Context, days: Int): String {
-        val logPrefs = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
-        val daily = parseBuckets(logPrefs.getString(KEY_DAILY_COUNTS, "") ?: "")
-        val hourly = parseBuckets(logPrefs.getString(KEY_HOURLY_COUNTS, "") ?: "")
-        val counts = parseOpenCounts(logPrefs.getString(KEY_OPEN_COUNTS, "") ?: "")
+        val state = loadLogState(context)
+        val daily = state.daily
+        val hourly = state.hourly
+        val counts = state.counts
 
         val now = System.currentTimeMillis()
         val cutoffMs = if (days > 0) dayStart(now) - (days - 1) * 86_400_000L else 0L
@@ -938,8 +1056,10 @@ object NotifyCore {
         }
 
         sb.append("RECORD\n")
-        getOpenRecords(context).asReversed().forEach { (pkg, ts) ->
-            if (cutoffMs <= 0L || ts >= cutoffMs) sb.append(pkg).append('|').append(ts).append('\n')
+        state.records.asReversed().forEach { entry ->
+            val parts = entry.split("|")
+            val ts = parts.getOrNull(1)?.toLongOrNull() ?: return@forEach
+            if (cutoffMs <= 0L || ts >= cutoffMs) sb.append(parts[0]).append('|').append(ts).append('\n')
         }
         return sb.toString()
     }
@@ -1001,17 +1121,18 @@ object NotifyCore {
         }
         if (inRecords.size > USAGE_MAX_RECORDS) return ImportResult(false, "明细超过 20 万条，已拒绝")
 
-        val logPrefs = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
-        if (!merge) logPrefs.edit().clear().apply()
-
-        val daily = if (merge) parseBuckets(logPrefs.getString(KEY_DAILY_COUNTS, "") ?: "") else mutableMapOf()
+        val state = loadLogState(context)
+        val daily = if (merge) state.daily.toMutableMap() else mutableMapOf<String, Int>()
         inDaily.forEach { (k, v) -> daily[k] = maxOf(daily[k] ?: 0, v) }
 
-        val hourly = if (merge) parseBuckets(logPrefs.getString(KEY_HOURLY_COUNTS, "") ?: "") else mutableMapOf()
+        val hourly = if (merge) state.hourly.toMutableMap() else mutableMapOf<String, Int>()
         inHourly.forEach { (k, v) -> hourly[k] = maxOf(hourly[k] ?: 0, v) }
 
         val mergedRecords = LinkedHashSet<String>()
-        if (merge) getOpenRecords(context).forEach { mergedRecords.add("${it.first}|${it.second}") }
+        if (merge) state.records.forEach {
+            val parts = it.split("|")
+            if (parts.size >= 2) mergedRecords.add("${parts[0]}|${parts[1]}")
+        }
         mergedRecords.addAll(inRecords)
         val limit = getRecordLimit(context)
         val all = mergedRecords.toList()
@@ -1025,6 +1146,9 @@ object NotifyCore {
         }
         val finalCounts = if (recomputed.isNotEmpty()) recomputed else inCounts
 
+        val logPrefs = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
+        if (!merge) logPrefs.edit().clear().apply()
+        lastLogState = LogState(kept, finalCounts, daily, hourly)
         logPrefs.edit()
             .putString(KEY_DAILY_COUNTS, serializeBuckets(daily))
             .putString(KEY_HOURLY_COUNTS, serializeBuckets(hourly))
@@ -1070,7 +1194,7 @@ object NotifyCore {
                 .putString("hidden_apps", keptHid.joinToString(","))
                 .putString("pinned_apps", keptPin.joinToString(","))
                 .apply()
-            iconCache.evictAll()   // 顺手丢掉旧图标，避免卸载后残留
+            invalidateIconCache()   // 顺手丢掉旧图标，避免卸载后残留
         }
         return removed
     }
@@ -1132,7 +1256,7 @@ object NotifyCore {
                 in BOOL_CONFIG_KEYS -> parsed[key] = value.equals("true", ignoreCase = true)
                 in STR_CONFIG_KEYS -> {
                     // 包名白名单字符，最多 200 个，拒绝注入垃圾数据
-                    if (value.isNotEmpty() && !value.matches(Regex("[A-Za-z0-9_.]+(,[A-Za-z0-9_.]+)*"))) {
+                    if (value.isNotEmpty() && !value.matches(Regex("[A-Za-z0-9_.]+(,[A-Za-z0-9_.]+)*)"))) {
                         return ImportResult(false, "应用列表格式不合法，已拒绝导入")
                     }
                     parsed[key] = value.split(",").filter { it.isNotEmpty() }.take(200).joinToString(",")
@@ -1159,7 +1283,7 @@ object NotifyCore {
             }
         }
         editor.apply()
-        iconCache.evictAll()   // 包名可能变了，旧缓存作废
+        invalidateIconCache()   // 包名可能变了，旧缓存作废
         return ImportResult(true, "已导入 ${parsed.size} 项配置")
     }
 }
