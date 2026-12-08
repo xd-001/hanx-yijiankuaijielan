@@ -30,7 +30,6 @@ object NotifyCore {
     const val ACTION_WATCHDOG = "com.my.app.WATCHDOG_TICK"
     const val ACTION_BOOT_RETRY = "com.my.app.BOOT_RETRY"
     const val ACTION_REFRESH = "com.my.app.REFRESH_NOTIFICATION"
-    const val ACTION_PAGE_NEXT = "com.my.app.PAGE_NEXT"
 
     // 震动档位：0=关闭，1=弱（默认），2=强
     const val VIBRATE_OFF = 0
@@ -43,18 +42,10 @@ object NotifyCore {
     const val SORT_HYBRID = 2
     const val SORT_PINNED = 3
 
-    // 翻页方式：0=整页翻（每页19） 1=只翻第二行（第一行10个雷打不动）
-    const val PAGE_WHOLE = 0
-    const val PAGE_ROW = 1
-    const val PAGE_EXPAND = 2   // 展开全部：最多 4 行 40 格，不翻页
-
     // 通知栏只放 20 个：收起态内容区就 64dp 高，塞三排必定被裁，
     // 两排能让行高回到 28dp，图标大一圈（桌面插件仍是 30 个，互不影响）
     private const val MAX_EXPAND = 20
-    private const val PAGE_SIZE = 19        // 整页翻：20 格留 1 格给页码键
-    private const val ROW_FIRST_COUNT = 10  // 只翻第二行：第一行固定 10 个
-    private const val ROW_SECOND_COUNT = 9  // 第二行 9 个 + 页码键占第 20 格
-    private const val PAGE_REQUEST_CODE = 2002
+    private const val ROW_FIRST_COUNT = 10  // 混合排序：第一行固定 10 个
 
     private const val PREFS = "QuickPrefs"
     private const val PREFS_LOG = "OpenLog"
@@ -126,14 +117,6 @@ object NotifyCore {
         return bitmap
     }
 
-    /** 一次构建的分页结果 */
-    private data class PageView(
-        val items: List<String>,
-        val totalPages: Int,
-        val page: Int,
-        val showPager: Boolean
-    )
-
     // ---------- 通知渠道 ----------
 
     fun ensureChannel(context: Context) {
@@ -157,24 +140,6 @@ object NotifyCore {
         val canvas = Canvas(bitmap)
         drawable.setBounds(0, 0, size, size)
         drawable.draw(canvas)
-        return bitmap
-    }
-
-    /** 把页码画成 bitmap（icon19 是 ImageView，RemoteViews 里不能换控件类型） */
-    private fun pageNumberBitmap(text: String): Bitmap {
-        val size = 80
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        canvas.drawColor(android.graphics.Color.parseColor("#E8EAF6"))
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.parseColor("#333333")
-            textAlign = android.graphics.Paint.Align.CENTER
-            textSize = 30f
-            isFakeBoldText = true
-        }
-        val fm = paint.fontMetrics
-        val baseline = size / 2f - (fm.ascent + fm.descent) / 2f
-        canvas.drawText(text, size / 2f, baseline, paint)
         return bitmap
     }
 
@@ -221,18 +186,6 @@ object NotifyCore {
         return nowPinned
     }
 
-    /** 翻页方式：0=整页翻 1=只翻第二行 */
-    fun getPagingMode(context: Context): Int {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getInt("paging_mode", PAGE_WHOLE)
-    }
-
-    /** 是否开启翻页模式（20 格变 19 格 + 右下角翻页键） */
-    fun isPagingEnabled(context: Context): Boolean {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean("paging_enabled", false)
-    }
-
     /**
      * 返回本次通知要显示的完整包名顺序（只影响显示，绝不写回 selectedApps）。
      * 混合模式：第一行 = 手动队列前 10 个定死；第二行起 = 剩余 App 按频率降序，同频保持手动原序。
@@ -271,36 +224,21 @@ object NotifyCore {
         }
     }
 
-    /** 当前页码（从 0 开始） */
-    private fun currentPage(prefs: android.content.SharedPreferences): Int =
-        prefs.getInt("current_page", 0).coerceAtLeast(0)
-
-    /** 前进一页；页数由调用方在构建通知时 clamp，这里只做循环 +1 */
-    fun nextPage(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        prefs.edit().putInt("current_page", currentPage(prefs) + 1).apply()
-    }
-
     /**
      * 构建完整通知（含图标网格）。
      * 修复点：先把 20 个槽位全部 GONE，再逐个填，避免配置变更时残留旧图标。
      * 修复点：槽位映射固定按 10 列两行（layout 本来就是 icon0~icon19），
      *         原代码 row*10+col 在 columns<10 时会跳号/越界，这里改成线性 i。
-     * 新增：频率排序（显示层）、分页（每页 19 个 + 翻页键）。
+     * 新增：频率排序（显示层）。
      */
     fun buildNotification(context: Context): Notification {
         ensureChannel(context)
 
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val pkgs = orderedPackages(context, prefs)
-        val paging = isPagingEnabled(context)
 
-        // 不再翻页：一屏最多 30 个，按「尽量均匀」铺成 1~3 行
-        val view: PageView = PageView(pkgs.take(MAX_EXPAND), 1, 0, false)
-
-        val pagePkgs = view.items
-        val totalPages = view.totalPages
-        val page = view.page
+        // 不翻页：一屏最多 20 个（两排）
+        val pagePkgs = pkgs.take(MAX_EXPAND)
 
         // 小图标：作者确认"防社死"无效，固定用系统同步图标（与旧配置 icon_type=0 一致）
         val smallIcon = android.R.drawable.stat_notify_sync
@@ -335,21 +273,11 @@ object NotifyCore {
         }
 
         val pm = context.packageManager
-        // 通知的硬约束：最多 2 行（再高会被系统裁掉曲线和下面几行）。
-        // 每行按用户设置走，但一屏最多 columns * 2 个。
-        val totalSlots = view.items.size
-        val usedCols = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getInt("columns", 3).coerceIn(1, 10)
-        // 行数与每行数量：按「尽量均匀」来分，别让最后一行只孤零零一个
-        //   21 个 → 7+7+7     25 个 → 9+8+8     30 个 → 10+10+10
-        val usedRows = when {
-            totalSlots <= 10 -> 1
-            totalSlots <= 20 -> 2
-            else -> 3
-        }
+        // 通知的硬约束：最多 2 行（再高会被系统裁掉曲线和下面几行）
+        val totalSlots = pagePkgs.size
+        // 10 个以内一行铺满，超过就两行均分
+        val usedRows = if (totalSlots <= 10) 1 else 2
         val perRow = maxOf(1, (totalSlots + usedRows - 1) / usedRows)
-        // 三行 × 10 格是布局的物理上限
-        val realCapacity = 30
 
         for (i in pagePkgs.indices) {
             val pkg = pagePkgs[i]
@@ -363,9 +291,6 @@ object NotifyCore {
                 context, i, proxy,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-
-            // 只铺满两行，超出部分这个通知放不下
-            if (i >= realCapacity) break
 
             try {
                 // 只从缓存取：解码一律交给后台 warmIconsAsync。
@@ -396,22 +321,6 @@ object NotifyCore {
                 }
             } catch (e: Exception) {
                 // 应用被卸载 / 图标加载失败：跳过这个槽位，不影响其他图标
-            }
-        }
-
-        // 翻页键：只在确实有多页时显示，占 icon19
-        if (view.showPager) {
-            val pagerId = context.resources.getIdentifier("icon19", "id", context.packageName)
-            if (pagerId != 0) {
-                remoteViews.setViewVisibility(context.resources.getIdentifier("row1", "id", context.packageName), android.view.View.VISIBLE)
-                remoteViews.setViewVisibility(pagerId, android.view.View.VISIBLE)
-                remoteViews.setImageViewBitmap(pagerId, pageNumberBitmap("${page + 1}/$totalPages"))
-                val pagePi = PendingIntent.getBroadcast(
-                    context, PAGE_REQUEST_CODE,
-                    Intent(ACTION_PAGE_NEXT).setPackage(context.packageName),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                remoteViews.setOnClickPendingIntent(pagerId, pagePi)
             }
         }
 
@@ -515,7 +424,6 @@ object NotifyCore {
         if (!isNotificationAlive(context)) startService(context)
     }
 
-    /** 强制重建通知（配置变更后调用） */
     /** 换过图标后清掉位图缓存，下次重建才会用新图 */
     fun invalidateIconCache() {
         synchronized(iconCache) { iconCache.evictAll() }
@@ -644,13 +552,11 @@ object NotifyCore {
 
     /**
      * 设置记录上限。
-     * 注意：选"关闭"时顺手清空已有记录——否则"关了却还留着历史"是最容易踩的隐私坑。
+     * 注意：选"关闭"时不再顺手清空历史。历史留着，真要清空走「清空记录」按钮。
      */
     fun setRecordLimit(context: Context, limit: Int) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putInt(KEY_RECORD_LIMIT, limit).apply()
-        // 注意：这里不再顺手清空历史。「关闭记录」= 停止记录新数据，历史留着；
-        // 真要清空走「清空记录」按钮，那里有二次确认。误删比占内存严重得多。
     }
 
     private fun parseOpenCounts(raw: String): MutableMap<String, Int> {
@@ -896,7 +802,6 @@ object NotifyCore {
         }
     }
 
-    /** 按应用汇总次数，降序。sinceMs <= 0 表示全部时间 */
     /** 预览与通知栏共用同一份排序结果，避免两边长得不一样 */
     fun orderedForDisplay(context: Context): List<String> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -934,7 +839,6 @@ object NotifyCore {
         }
     }
 
-    /** 最近 hours 小时的每小时次数（含当前小时） */
     /**
      * 按小时序列。src 传 "n"/"w" 只看那个来源；传 null = 合计。
      * key 有两种：老数据 pkg|bucket（两段），新数据 pkg|bucket|src（三段）。
@@ -1256,7 +1160,7 @@ object NotifyCore {
                 in BOOL_CONFIG_KEYS -> parsed[key] = value.equals("true", ignoreCase = true)
                 in STR_CONFIG_KEYS -> {
                     // 包名白名单字符，最多 200 个，拒绝注入垃圾数据
-                    if (value.isNotEmpty() && !value.matches(Regex("[A-Za-z0-9_.]+(,[A-Za-z0-9_.]+)*)"))) {
+                    if (value.isNotEmpty() && !value.matches(Regex("[A-Za-z0-9_.]+(,[A-Za-z0-9_.]+)*"))) {
                         return ImportResult(false, "应用列表格式不合法，已拒绝导入")
                     }
                     parsed[key] = value.split(",").filter { it.isNotEmpty() }.take(200).joinToString(",")
