@@ -69,14 +69,13 @@ jobs:
       if: github.ref == 'refs/heads/main'
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: v3.19
-        name: 快捷通知 3.19
+        tag_name: v3.19.1
+        name: 快捷通知 3.19.1
         body: |
-          快捷通知 3.19（猫猫图标包 + 背景配色解耦）
-          - 新增「猫猫图标包」开关：17 个炸炸呼呼猫原版图标按包名一键替换，没适配的 App 保持原图，单 App 自定义图标优先
-          - 另附 26 张猫图标进「收藏夹」，想给哪个 App 套哪个自己挑
-          - 背景渐变与主题色解耦，换主题色背景不再发粉；主题色只留给按钮/进度/选中态
-          - 双包：withIcons 带图标资源，noIcons 干净无图标（连开关都不显示）
+          快捷通知 3.19.1（猫图标全量高清 + 状态卡透明度补漏）
+          - 猫图标全部换成炸炸呼呼猫原版高清版（40 张全套），图标包新增酷狗、DeepSeek，收藏夹扩到 56 张
+          - 修：状态卡（卡片样式）底部悬浮时半透明透出滚动内容
+          - 3.19 全量变更见 v3.19 Release
         files: |
           app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
           app/build/outputs/apk/noIcons/release/app-noIcons-release.apk

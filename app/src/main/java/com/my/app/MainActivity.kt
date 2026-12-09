@@ -2057,14 +2057,19 @@ class MainActivity : AppCompatActivity() {
         if (!BuildConfig.HAS_ICON_PACK) return
         runCatching {
             val dir = java.io.File(filesDir, "favicons").apply { mkdirs() }
-            assets.list("bonus_icons")?.forEach { name ->
-                val f = java.io.File(dir, name)
-                if (!f.exists()) {
+            // 图标集升级后整批重灌：版本号变了就清掉旧 bonus 再复制，避免低清旧版残留
+            val p = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+            val bonusVer = 2
+            if (p.getInt("bonus_ver", 0) < bonusVer) {
+                dir.listFiles()?.filter { it.name.startsWith("bonus_") }?.forEach { it.delete() }
+                assets.list("bonus_icons")?.forEach { name ->
+                    val f = java.io.File(dir, name)
                     assets.open("bonus_icons/$name").use { input ->
                         f.outputStream().use { input.copyTo(it) }
                     }
                     f.setLastModified(1609459200000L)
                 }
+                p.edit().putInt("bonus_ver", bonusVer).apply()
             }
         }
     }
@@ -2107,15 +2112,15 @@ class MainActivity : AppCompatActivity() {
                 return cell
             }
         }
-        val wrap = ScrollView(this).apply {
-            addView(grid)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(420f)
-            )
-        }
+        // GridView 自己能滚；之前套 ScrollView 会把它压成只显示一行，
+        // 图标多了之后窗口直接改成屏高的 65%，一眼能看十来个
+        grid.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            (resources.displayMetrics.heightPixels * 0.65f).toInt()
+        )
         favoritesDialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(if (targetPkg == null) "收藏夹" else "收藏夹：选一张套给「${appLabelOf(targetPkg)}」")
-            .setView(wrap)
+            .setView(grid)
             .setNeutralButton("从相册导入") { _, _ -> importIconToFavorites(targetPkg) }
             .setNegativeButton("关闭", null)
             .create()
@@ -2224,6 +2229,7 @@ class MainActivity : AppCompatActivity() {
             else -> "完整卡片"
         }) { showStatusStyleDialog() }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
+        settingsRow("图标收藏夹", "${AppIcons.favorites(this).size} 张 · 可导入相册图") { showFavoritesDialog(null) }
         // 跟随系统夜间：直接给开关，不再点进菜单
         val followRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -4299,7 +4305,11 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dpToPx(18f), dpToPx(16f), dpToPx(14f), dpToPx(16f))
-                    background = roundedBg(palette.card, 20f)
+                    // 底部悬浮时和细条同款补偿：接近不透明+描边，压得住底下滚动内容；
+                    // 置顶随页滚动时保持毛玻璃透底，属原设计
+                    background = if (statusPosition == STATUS_BOTTOM)
+                        roundedBg(alphaOf(palette.card, 242), 20f, palette.divider)
+                    else roundedBg(palette.card, 20f)
                 }
                 val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 text.addView(tvStatus)
