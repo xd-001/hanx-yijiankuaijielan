@@ -424,6 +424,7 @@ object NotifyCore {
         if (!isNotificationAlive(context)) startService(context)
     }
 
+    /** 强制重建通知（配置变更后调用） */
     /** 换过图标后清掉位图缓存，下次重建才会用新图 */
     fun invalidateIconCache() {
         synchronized(iconCache) { iconCache.evictAll() }
@@ -557,6 +558,8 @@ object NotifyCore {
     fun setRecordLimit(context: Context, limit: Int) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putInt(KEY_RECORD_LIMIT, limit).apply()
+        // 注意：这里不再顺手清空历史。「关闭记录」= 停止记录新数据，历史留着；
+        // 真要清空走「清空记录」按钮，那里有二次确认。误删比占内存严重得多。
     }
 
     private fun parseOpenCounts(raw: String): MutableMap<String, Int> {
@@ -802,6 +805,7 @@ object NotifyCore {
         }
     }
 
+    /** 按应用汇总次数，降序。sinceMs <= 0 表示全部时间 */
     /** 预览与通知栏共用同一份排序结果，避免两边长得不一样 */
     fun orderedForDisplay(context: Context): List<String> {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -839,6 +843,7 @@ object NotifyCore {
         }
     }
 
+    /** 最近 hours 小时的每小时次数（含当前小时） */
     /**
      * 按小时序列。src 传 "n"/"w" 只看那个来源；传 null = 合计。
      * key 有两种：老数据 pkg|bucket（两段），新数据 pkg|bucket|src（三段）。

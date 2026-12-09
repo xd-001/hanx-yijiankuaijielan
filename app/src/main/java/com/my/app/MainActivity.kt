@@ -452,7 +452,7 @@ class MainActivity : AppCompatActivity() {
             ) { which ->
                 val m = if (hasCat) which else if (which == 1) 2 else 0
                 // 滑块滑完（约 230ms）再重建页面，不然动画刚起步就被拆了
-                postDelayed({ applyIconPack(m) }, 260)
+                afterJelly { applyIconPack(m) }
             })
             appsPage.addView(packRow, optParams)
         }
@@ -476,7 +476,7 @@ class MainActivity : AppCompatActivity() {
                     if (freqReverse) 1 else 0
                 ) { which ->
                     // refreshUI 会重建整页，等滑块滑完再动手
-                    postDelayed({
+                    afterJelly {
                         freqReverse = which == 1
                         getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
                             .edit().putBoolean("freq_reverse", freqReverse).apply()
@@ -487,7 +487,7 @@ class MainActivity : AppCompatActivity() {
                             if (freqReverse) "最常用的排到右边" else "最常用的回到左边",
                             Toast.LENGTH_SHORT
                         ).show()
-                    }, 260)
+                    }
                 }
             )
             appsPage.addView(freqRow, optParams)
@@ -1711,6 +1711,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    /** 等果冻滑完（230ms）再干活：重建界面/截屏要是抢在动画中间，动画就被拆了。
+     *  Activity 没有 View.postDelayed，这里统一走主线程 Handler。 */
+    private fun afterJelly(block: () -> Unit) {
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(block, 260)
+    }
+
     /** 分段控件：两个选项就用它，别再做二级菜单（滑块带果冻滑动，见 JellySegments） */
     private fun segmentControl(
         labels: List<String>,
@@ -2249,12 +2255,12 @@ class MainActivity : AppCompatActivity() {
                 ) { which, seg ->
                     val id = if (which == 1) AppTheme.APPEARANCE_DARK else AppTheme.APPEARANCE_DIM
                     // 先让滑块滑完，再截旧屏 + 重建，圆形扩散才接得上
-                    postDelayed({
+                    afterJelly {
                         if (editingNight) AppTheme.saveNightAppearance(this, id)
                         else AppTheme.save(this, id, AppTheme.readAccent(this))
                         captureForReveal(centerInContent(seg))
                         recreateKeepingPage()
-                    }, 260)
+                    }
                 }
             }
             nightRow.addView(makeNightSeg())
@@ -4268,10 +4274,10 @@ class MainActivity : AppCompatActivity() {
                 statusPosition = if (which == 1) STATUS_BOTTOM else STATUS_TOP
                 saveData()
                 // 滑块滑完再收弹窗重建，不然这点动画直接被拆掉
-                postDelayed({
+                afterJelly {
                     statusDialog?.dismiss()
                     recreateKeepingPage()
-                }, 260)
+                }
             }
         )
 
