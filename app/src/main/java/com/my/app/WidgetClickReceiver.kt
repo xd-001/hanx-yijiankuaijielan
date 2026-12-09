@@ -1,31 +1,25 @@
 package com.my.app
 
 import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Handler
-import android.os.Looper
 
 /**
  * 桌面插件图标的点击中转站。
  *
- * 为什么不直接把 PendingIntent 指向 App：那样点下去毫无反馈就跳走了，
- * 用户不知道点中的是哪个格子。这里先给被点的格子加一圈高亮，
- * 停 150ms 再启动，手上有「确实点到了」的确定感。
+ * 为什么不直接把 PendingIntent 指向 App：那样点下去毫无反馈就跳走了。
+ * 历史上这里曾做过「先染白被点格子，150ms 后恢复」的按压反馈，
+ * 但恢复那次更新跑在我们自己进程的延时任务里——ColorOS 会在这 150ms 内
+ * 把后台进程冻结，恢复永远执行不到，格子就被永久染白（v3.16 白板、
+ * v3.19 白块都是它）。RemoteViews 没有免恢复的瞬时态，所以这个
+ * 高亮机制整个删掉，点击的直接反馈就是 App 启动本身。
  */
 class WidgetClickReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION = "com.my.app.WIDGET_CLICK"
         const val EXTRA_PKG = "pkg"
-        const val EXTRA_SLOT = "slot"
-        const val EXTRA_WIDGET = "widget_id"
-        const val EXTRA_WIDE = "wide"
-
-        /** 高亮停留时长：短了看不见，长了显得卡 */
-        private const val HIGHLIGHT_MS = 150L
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -36,13 +30,7 @@ class WidgetClickReceiver : BroadcastReceiver() {
             android.widget.Toast.makeText(context, "服务已重新启动", android.widget.Toast.LENGTH_SHORT).show()
         }
         val pkg = intent.getStringExtra(EXTRA_PKG) ?: return
-        val slot = intent.getIntExtra(EXTRA_SLOT, -1)
-        val widgetId = intent.getIntExtra(EXTRA_WIDGET, -1)
-        val wide = intent.getBooleanExtra(EXTRA_WIDE, true)
-        if (slot < 0 || widgetId < 0) return
-
         val appContext = context.applicationContext
-        setHighlight(appContext, widgetId, wide, slot, on = true)
 
         // 记一笔来源为桌面插件，统计里才能分开算。
         // 动作（手电筒/扫码）不是应用，别混进「打开次数」里
@@ -50,24 +38,7 @@ class WidgetClickReceiver : BroadcastReceiver() {
             runCatching { NotifyCore.recordOpen(appContext, AppCloner.realPkg(pkg), NotifyCore.SRC_WIDGET) }
         }
 
-        Handler(Looper.getMainLooper()).postDelayed({
-            runCatching { launchApp(appContext, pkg) }
-            setHighlight(appContext, widgetId, wide, slot, on = false)
-        }, HIGHLIGHT_MS)
-    }
-
-    /**
-     * 把某一格临时染个底色，模拟按下的反馈。
-     *
-     * 必须构建完整视图再染那一格：updateAppWidget 是整体替换，
-     * 之前发一个只带背景色的空壳布局，点一下整个插件就变白板，
-     * 直到下次刷新才恢复 —— 这就是「桌面白块」的来源。
-     */
-    private fun setHighlight(context: Context, widgetId: Int, wide: Boolean, slot: Int, on: Boolean) {
-        runCatching {
-            val rv = WidgetUpdater.build(context, widgetId, wide, if (on) slot else -1)
-            AppWidgetManager.getInstance(context).updateAppWidget(widgetId, rv)
-        }
+        launchApp(appContext, pkg)
     }
 
     private fun launchApp(context: Context, pkg: String) {
@@ -75,9 +46,7 @@ class WidgetClickReceiver : BroadcastReceiver() {
         if (QuickActions.isAction(pkg)) {
             val err = QuickActions.execute(context, pkg)
             if (err != null) {
-                Handler(Looper.getMainLooper()).post {
-                    android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_SHORT).show()
-                }
+                android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_SHORT).show()
             }
             return
         }
@@ -85,26 +54,16 @@ class WidgetClickReceiver : BroadcastReceiver() {
         runCatching { AppCloner.launch(context, pkg) }
     }
 
-    /** 给某个格子生成点击用的 PendingIntent（带包名和槽位信息） */
-    fun clickIntent(
-        context: Context,
-        pkg: String,
-        slot: Int,
-        widgetId: Int,
-        wide: Boolean
-    ): PendingIntent {
+    /** 给某个格子生成点击用的 PendingIntent（带包名信息） */
+    fun clickIntent(context: Context, pkg: String): PendingIntent {
         val intent = Intent(context, WidgetClickReceiver::class.java).apply {
             action = ACTION
             putExtra(EXTRA_PKG, pkg)
-            putExtra(EXTRA_SLOT, slot)
-            putExtra(EXTRA_WIDGET, widgetId)
-            putExtra(EXTRA_WIDE, wide)
         }
-        // requestCode 必须区分槽位和实例，否则会被复用成同一个 PendingIntent
-        val code = widgetId * 100 + slot
+        // requestCode 按包名区分，否则不同格子会复用成同一个 PendingIntent
         return PendingIntent.getBroadcast(
             context,
-            code,
+            pkg.hashCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

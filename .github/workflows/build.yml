@@ -56,31 +56,25 @@ jobs:
     - name: Upload APK (withIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19.2-带猫图标
+        name: 快捷通知-3.19.4-带猫图标
         path: app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
 
     - name: Upload APK (noIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19.3-无图标
+        name: 快捷通知-3.19.4-无图标
         path: app/build/outputs/apk/noIcons/release/app-noIcons-release.apk
 
     - name: Publish APK to Release
       if: github.ref == 'refs/heads/main'
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: v3.19.3
-        name: 快捷通知 3.19.3
+        tag_name: v3.19.4
+        name: 快捷通知 3.19.4
         body: |
-          快捷通知 3.19.3（插件自由拉伸 + 换图标立刻生效 + 收藏夹删除）
-          - 桌面插件自由拉伸：宽定每行个数、高定行数，横竖版同一套逻辑 —— 横版可以拉到 10 行高（不再卡 3 行），竖版可以拉窄成一列、拉扁成一行
-          - 装不下就藏：拉小只显示放得下的图标，拉回去自动补齐，槽位数据不动；删掉「每行几个」滑条，行列全由拉伸说了算
-          - 修：换图标后桌面插件一直显示旧图（插件自己的图标缓存从不清空，得重启应用）——现在换图标/开关图标包时三处缓存一起清、当场刷新
-          - 修：猫猫图标包的美团图标装错成了微博的图，已换回正版「美」字款
-          - 图标收藏夹支持删除：长按图标确认删除，套着它的应用自动回到原图；顶部加「点一下套用 · 长按删除」提示
-          - 极速多选的工具条（隐藏系统/排序/位置）从顶部挪到底部，顶部只留已选计数
-          - 桌面页格子菜单「换成别的应用」改走极速多选网格，和图标页入口一致（旧滚动列表删除）
-          - 设置-外观：「跟随系统夜间」「夜间背景」并回外观大卡片，不再单独成块
+          快捷通知 3.19.4（修桌面插件点过的格子被永久染白）
+          - 修：点过的格子会被永久染白——旧的高亮要靠 150ms 后的一次「恢复更新」，进程被系统冻结时恢复永远执行不到，染色留在格子上擦不掉（换壁纸/重刷插件才消失）；点击时连点越多、系统冻结越快，白得越多
+          - 点击反馈改为格子自带的涟漪：按下就在那格亮起、抬手自动消失，由桌面视图自己渲染，不再发染色/恢复两次更新，从结构上杜绝留白
         files: |
           app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
           app/build/outputs/apk/noIcons/release/app-noIcons-release.apk

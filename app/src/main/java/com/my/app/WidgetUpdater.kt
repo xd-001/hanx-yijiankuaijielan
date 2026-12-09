@@ -73,8 +73,7 @@ object WidgetUpdater {
     fun build(
         context: Context,
         appWidgetId: Int,
-        wide: Boolean,
-        highlightSlot: Int = -1
+        wide: Boolean
     ): RemoteViews {
         val layoutRes = if (wide) R.layout.widget_quick_wide else R.layout.widget_quick_tall
         val rv = RemoteViews(context.packageName, layoutRes)
@@ -189,10 +188,9 @@ object WidgetUpdater {
             rv.setImageViewBitmap(id, bmp)
             rv.setViewVisibility(id, View.VISIBLE)
 
-            // 点击先发给 receiver：它负责闪一下高亮，再启动 App
-            val pi = WidgetClickReceiver().clickIntent(
-                context, pkg, slotIndex, appWidgetId, wide
-            )
+            // 点击先发给 receiver：它负责启动 App（不再做按压高亮——那套
+            // 染色/恢复机制在进程被冻结时会留下永久白块）
+            val pi = WidgetClickReceiver().clickIntent(context, pkg)
             rv.setOnClickPendingIntent(id, pi)
         }
 
@@ -208,13 +206,6 @@ object WidgetUpdater {
             Color.blue(widgetBgColorOf(prefs))
         )
         rv.setInt(R.id.widget_root, "setBackgroundColor", argb)
-
-        // 点击反馈：给被点的格子染个半透明白底。必须构建完整视图再染，
-        // 只发一个空壳布局会把整个插件刷成白板
-        if (highlightSlot >= 0) {
-            val id = res.getIdentifier("$prefix$highlightSlot", "id", pkgName)
-            if (id != 0) rv.setInt(id, "setBackgroundColor", 0x33FFFFFF)
-        }
 
         return rv
     }
