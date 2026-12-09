@@ -2056,9 +2056,9 @@ class MainActivity : AppCompatActivity() {
     private fun importBonusIcons() {
         if (!BuildConfig.HAS_ICON_PACK) return
         runCatching {
-            val dir = File(filesDir, "favicons").apply { mkdirs() }
+            val dir = java.io.File(filesDir, "favicons").apply { mkdirs() }
             assets.list("bonus_icons")?.forEach { name ->
-                val f = File(dir, name)
+                val f = java.io.File(dir, name)
                 if (!f.exists()) {
                     assets.open("bonus_icons/$name").use { input ->
                         f.outputStream().use { input.copyTo(it) }
