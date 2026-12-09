@@ -56,24 +56,24 @@ jobs:
     - name: Upload APK (withIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19.5-带猫图标
+        name: 快捷通知-3.19.6-带猫图标
         path: app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
 
     - name: Upload APK (noIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19.5-无图标
+        name: 快捷通知-3.19.6-无图标
         path: app/build/outputs/apk/noIcons/release/app-noIcons-release.apk
 
     - name: Publish APK to Release
       if: github.ref == 'refs/heads/main'
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: v3.19.5
-        name: 快捷通知 3.19.5
+        tag_name: v3.19.6
+        name: 快捷通知 3.19.6
         body: |
-          快捷通知 3.19.5（按压反馈加亮）
-          - 涟漪挪到图标上层显示：之前画在背景层、被不透明的图标挡住只剩一圈细边，现在整格盖上去看得清；浓度加深到 40% 白，按下亮起、抬手消失
+          快捷通知 3.19.6（按压涟漪加浓）
+          - 按压涟漪从 40% 白加浓到 55% 白，反馈更明显（动画时长由系统控件决定，无法调慢）
         files: |
           app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
           app/build/outputs/apk/noIcons/release/app-noIcons-release.apk
