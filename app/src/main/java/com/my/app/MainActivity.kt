@@ -348,6 +348,7 @@ class MainActivity : AppCompatActivity() {
         // 必须放在 setContentView 之后：之前 DecorView 还没建出来，
         // 调 window.insetsController 会 NPE（1.3.0 的崩溃就是这么来的）
         applySystemBars()
+        importBonusIcons()
 
 
         buildHomeDashboard()
@@ -415,6 +416,36 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) }
         appsPage.addView(appsOption("排序方式", sortModeLabel()) { showSortModeDialog() }, optParams)
+        // 猫猫图标包：内置撕纸猫图标按包名映射，映射不到的 App 保持原图；
+        // 单个 App 的自定义覆盖优先级更高，不会被包盖掉。
+        // noIcons 渠道包没有图标资源，这行也不显示。
+        if (BuildConfig.HAS_ICON_PACK) run {
+            val packRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dpToPx(14f), dpToPx(12f), dpToPx(14f), dpToPx(12f))
+                background = roundedBg(palette.card, 12f)
+            }
+            packRow.addView(TextView(this).apply {
+                text = "猫猫图标包"
+                textSize = 13f
+                setTextColor(palette.textPrimary)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            packRow.addView(android.widget.Switch(this).apply {
+                isChecked = AppIcons.catPackOn(this@MainActivity)
+                setOnCheckedChangeListener { _, checked ->
+                    AppIcons.setCatPack(this@MainActivity, checked)
+                    NotifyCore.scheduleRefresh(this@MainActivity)
+                    refreshUI()
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (checked) "猫猫图标包已开启，没适配的 App 保持原图" else "已恢复原图标",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            })
+            appsPage.addView(packRow, optParams)
+        }
         // 常用 APP 靠哪边：只在「按频率」类排序下才有意义，其它模式直接不显示
         val curSort = NotifyCore.getSortMode(this)
         if (curSort == NotifyCore.SORT_FREQ_ALL || curSort == NotifyCore.SORT_HYBRID) {
@@ -1061,28 +1092,30 @@ class MainActivity : AppCompatActivity() {
         }
         val dark = palette.isDark
         val base = palette.bg
-        val tint = palette.accentSoft
+        // 解耦：背景渐变只走底色系（底色 → 底色往白轻推一档），不再掺主题强调色，
+        // 强调色只保留给按钮/进度/选中态，背景里最多留一小团很淡的点缀
+        val lift = mixColor(base, Color.WHITE, if (dark) 0.08f else 0.30f)
         val bg = object : View(this) {
             override fun onDraw(canvas: Canvas) {
                 val w = width.toFloat()
                 val h = height.toFloat()
                 if (w <= 0f || h <= 0f) return
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-                // 底：竖向渐变，从底色缓慢偏向主题浅色
+                // 底：竖向渐变，底色缓慢提亮
                 paint.shader = LinearGradient(
-                    0f, 0f, w * 0.35f, h, base, tint, Shader.TileMode.CLAMP
+                    0f, 0f, w * 0.35f, h, base, lift, Shader.TileMode.CLAMP
                 )
                 canvas.drawRect(0f, 0f, w, h, paint)
-                // 光斑一：右上大团，主题浅色
+                // 光斑一：右上大团，同样只用底色系提亮色
                 paint.shader = RadialGradient(
                     w * 0.86f, h * 0.10f, maxOf(w, h) * 0.55f,
-                    alphaOf(tint, if (dark) 0x80 else 0x66), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                    alphaOf(lift, if (dark) 0x80 else 0x66), Color.TRANSPARENT, Shader.TileMode.CLAMP
                 )
                 canvas.drawRect(0f, 0f, w, h, paint)
-                // 光斑二：左下小团，主题强调色
+                // 光斑二：左下小团，强调色只当淡点缀
                 paint.shader = RadialGradient(
-                    w * 0.08f, h * 0.92f, maxOf(w, h) * 0.40f,
-                    alphaOf(palette.accent, if (dark) 0x59 else 0x2E), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                    w * 0.08f, h * 0.92f, maxOf(w, h) * 0.22f,
+                    alphaOf(palette.accent, if (dark) 0x26 else 0x14), Color.TRANSPARENT, Shader.TileMode.CLAMP
                 )
                 canvas.drawRect(0f, 0f, w, h, paint)
             }
@@ -1105,6 +1138,14 @@ class MainActivity : AppCompatActivity() {
             // 毛玻璃边缘：默认带一圈细亮边；显式传了描边色就听调用方的
             setStroke(dpToPx(1f), strokeColor ?: alphaOf(Color.WHITE, if (palette.isDark) 0x1F else 0x42))
         }
+
+    /** 两个颜色按比例混，背景渐变的底色系提亮全靠它，别再引入主题强调色 */
+    private fun mixColor(a: Int, b: Int, t: Float): Int = Color.argb(
+        255,
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * t).toInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * t).toInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).toInt()
+    )
 
     /** 把一页内容包进独立 ScrollView，叠进 pageStack */
     private fun attachPage(page: View, visible: Boolean): ScrollView {
@@ -2008,6 +2049,26 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "已收藏并钉住这个图标", Toast.LENGTH_SHORT).show()
     }
 
+    /**
+     * 把内置补充猫图标放进收藏夹：不主动套用，想换哪个自己在收藏夹里挑。
+     * 时间戳压到 2021 年，排序永远排在用户自己收藏的后面。
+     */
+    private fun importBonusIcons() {
+        if (!BuildConfig.HAS_ICON_PACK) return
+        runCatching {
+            val dir = File(filesDir, "favicons").apply { mkdirs() }
+            assets.list("bonus_icons")?.forEach { name ->
+                val f = File(dir, name)
+                if (!f.exists()) {
+                    assets.open("bonus_icons/$name").use { input ->
+                        f.outputStream().use { input.copyTo(it) }
+                    }
+                    f.setLastModified(1609459200000L)
+                }
+            }
+        }
+    }
+
     /** 从收藏夹里挑一张套上去（任何 App 都能用），也能从相册导入新图 */
     private fun showFavoritesDialog(targetPkg: String?) {
         val list = AppIcons.favorites(this)
@@ -2027,7 +2088,8 @@ class MainActivity : AppCompatActivity() {
                 cell.findViewById<ImageView>(R.id.img_icon)
                     .setImageBitmap(android.graphics.BitmapFactory.decodeFile(file.absolutePath))
                 cell.findViewById<TextView>(R.id.tv_name).text =
-                    java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+                    if (file.name.startsWith("bonus_")) file.nameWithoutExtension.removePrefix("bonus_")
+                    else java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
                         .format(java.util.Date(file.lastModified()))
                 cell.setOnClickListener {
                     if (targetPkg != null) {

@@ -20,9 +20,42 @@ object AppIcons {
 
     private const val PREFS = "QuickPrefs"
     private const val KEY_PREFIX = "icon_src_"
+    private const val KEY_PACK = "icon_pack"
+    private const val PACK_CAT = "cat"
     private const val BORROW_TAG = "borrow:"
     private const val FILE_TAG = "file:"
     private const val FAV_DIR = "favicons"
+    private const val CAT_ASSET_DIR = "cat_icons"
+
+    /** 猫猫图标包总开关：开着时按包名映射内置撕纸猫图标，映射不到的回落系统原图 */
+    fun catPackOn(context: Context): Boolean =
+        prefs(context).getString(KEY_PACK, "") == PACK_CAT
+
+    fun setCatPack(context: Context, on: Boolean) {
+        prefs(context).edit().putString(KEY_PACK, if (on) PACK_CAT else "").apply()
+    }
+
+    /** 这个包有没有对应的猫猫图标（设置页判断能不能开、预览判断能不能用） */
+    fun hasCatIcon(context: Context, pkg: String): Boolean {
+        if (!catPackOn(context)) return false
+        return runCatching { context.assets.list(CAT_ASSET_DIR).contains("$pkg.png") }.getOrDefault(false)
+    }
+
+    private val catBitmaps = object : android.util.LruCache<String, Bitmap>(32) {
+        override fun sizeOf(key: String, value: Bitmap): Int = 1
+    }
+
+    private fun catDrawable(context: Context, pkg: String): Drawable? {
+        catBitmaps.get(pkg)?.let { return BitmapDrawable(context.resources, it) }
+        return runCatching {
+            context.assets.open("$CAT_ASSET_DIR/$pkg.png").use {
+                BitmapFactory.decodeStream(it)
+            }
+        }.getOrNull()?.let { bmp ->
+            catBitmaps.put(pkg, bmp)
+            BitmapDrawable(context.resources, bmp)
+        }
+    }
 
     /**
      * 收藏图标：把「当前显示的」图标拍成一张 PNG 存本地。
@@ -132,23 +165,28 @@ object AppIcons {
 
     /**
      * 取这个应用「应该显示的图标」。
-     * 有覆盖就用覆盖，没有就返回 null（调用方回落到系统图标）。
+     * 优先级：用户对单个 App 的自定义覆盖 > 猫猫图标包 > null（调用方回落系统图标）。
      */
     fun drawable(context: Context, pkg: String): Drawable? {
-        val src = prefs(context).getString(KEY_PREFIX + pkg, null) ?: return null
-        return runCatching {
-            when {
-                src.startsWith(BORROW_TAG) -> {
-                    val from = src.removePrefix(BORROW_TAG)
-                    context.packageManager.getApplicationIcon(from)
+        val src = prefs(context).getString(KEY_PREFIX + pkg, null)
+        if (src != null) {
+            val d = runCatching {
+                when {
+                    src.startsWith(BORROW_TAG) -> {
+                        val from = src.removePrefix(BORROW_TAG)
+                        context.packageManager.getApplicationIcon(from)
+                    }
+                    src.startsWith(FILE_TAG) -> {
+                        val file = File(src.removePrefix(FILE_TAG))
+                        if (!file.exists()) null else BitmapDrawable(context.resources, BitmapFactory.decodeFile(file.absolutePath))
+                    }
+                    else -> null
                 }
-                src.startsWith(FILE_TAG) -> {
-                    val file = File(src.removePrefix(FILE_TAG))
-                    if (!file.exists()) null else BitmapDrawable(context.resources, BitmapFactory.decodeFile(file.absolutePath))
-                }
-                else -> null
-            }
-        }.getOrNull()
+            }.getOrNull()
+            if (d != null) return d
+        }
+        if (catPackOn(context)) return catDrawable(context, pkg)
+        return null
     }
 
     /** 取图标并统一转成 Bitmap（通知栏 RemoteViews 需要位图） */

@@ -34,9 +34,27 @@ android {
         minSdk 26
         targetSdk 30 
         // 必须大于手机上已安装的版本，否则覆盖安装会被系统拒绝
-        versionCode 160
-        versionName "3.18"
+        versionCode 161
+        versionName "3.19"
         resConfigs "zh"
+    }
+
+    // 出两个包：withIcons 带全部猫图标资源，noIcons 干净无图标（开关也不出现）。
+    // 图标资源放在 src/withIcons/assets/，只有这个渠道打包。
+    flavorDimensions "icons"
+    productFlavors {
+        withIcons {
+            dimension "icons"
+            buildConfigField "boolean", "HAS_ICON_PACK", "true"
+        }
+        noIcons {
+            dimension "icons"
+            buildConfigField "boolean", "HAS_ICON_PACK", "false"
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     lint {

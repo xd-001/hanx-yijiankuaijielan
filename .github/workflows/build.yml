@@ -4,7 +4,7 @@ on:
   push:
     branches: [ "main", "master" ]
   pull_request:
-  workflow_dispatch:
+  workflow_dispatch: 
 
 permissions:
   contents: write
@@ -28,6 +28,8 @@ jobs:
         java-version: '17'
         distribution: 'temurin'
 
+    # 签名文件从仓库 Secrets 恢复，绝不再提交到代码仓库。
+    # Secrets 未配置时退化为「只编译不签名」，保证 PR 的编译检查照常工作。
     - name: Restore signing keystore from secrets
       env:
         KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -51,21 +53,31 @@ jobs:
         KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       run: gradle assembleRelease
 
-    - name: Upload APK
+    - name: Upload APK (withIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-完美最终版
-        path: app/build/outputs/apk/release/app-release.apk
+        name: 快捷通知-3.19-带猫图标
+        path: app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
+
+    - name: Upload APK (noIcons)
+      uses: actions/upload-artifact@v4
+      with:
+        name: 快捷通知-3.19-无图标
+        path: app/build/outputs/apk/noIcons/release/app-noIcons-release.apk
 
     - name: Publish APK to Release
       if: github.ref == 'refs/heads/main'
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: latest
-        name: 快捷通知-最新版
-        allow_updates: true
-        make_latest: true
+        tag_name: v3.19
+        name: 快捷通知 3.19
         body: |
-          每次 main 有新改动，这里会自动更新成最新的已签名 APK，直接下载 app-release.apk 覆盖安装。
-          完整改动说明见仓库根目录「改动说明.md」。
-        files: app/build/outputs/apk/release/app-release.apk
+          快捷通知 3.19（猫猫图标包 + 背景配色解耦）
+          - 新增「猫猫图标包」开关：17 个炸炸呼呼猫原版图标按包名一键替换，没适配的 App 保持原图，单 App 自定义图标优先
+          - 另附 26 张猫图标进「收藏夹」，想给哪个 App 套哪个自己挑
+          - 背景渐变与主题色解耦，换主题色背景不再发粉；主题色只留给按钮/进度/选中态
+          - 双包：withIcons 带图标资源，noIcons 干净无图标（连开关都不显示）
+        files: |
+          app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
+          app/build/outputs/apk/noIcons/release/app-noIcons-release.apk
+        make_latest: true
