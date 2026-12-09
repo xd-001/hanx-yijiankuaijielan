@@ -175,8 +175,6 @@ class MainActivity : AppCompatActivity() {
         private var restoreScrollY = 0
         /** 相册选图的请求码 */
         private const val REQ_PICK_ICON = 4201
-        /** 自定义图标包选文件夹（SAF） */
-        private const val REQ_PACK_DIR = 4202
         /** 自定义背景图（系统文件选择器） */
         private const val REQ_BG_IMAGE = 3003
     }
@@ -427,8 +425,8 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) }
         appsPage.addView(appsOption("排序方式", sortModeLabel()) { showSortModeDialog() }, optParams)
-        // 图标包三选一：原生 / 猫猫（仅带图标资源的渠道包）/ 自定义文件夹（文件名 = 包名）。
-        // 单个 App 的自定义覆盖优先级更高，不会被包盖掉。
+        // 图标包三选一：原生（纯系统）/ 猫猫（仅带图标资源的渠道包）/ 自定义（你逐个挑的图标）。
+        // 「自定义」的挑法：已选队列里点行尾「图标」，收藏夹/相册/借用随便选。
         run {
             val packRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -450,12 +448,6 @@ class MainActivity : AppCompatActivity() {
                 curIdx
             ) { which ->
                 val m = if (hasCat) which else if (which == 1) 2 else 0
-                // 没选过文件夹：先去 SAF 挑，挑完在 onActivityResult 里落地再真正切过去
-                if (m == 2 && AppIcons.customPackUri(this@MainActivity) == null) {
-                    pickCustomPackDir()
-                    refreshUI()
-                    return@segmentControl
-                }
                 applyIconPack(m)
             })
             appsPage.addView(packRow, optParams)
@@ -1085,7 +1077,9 @@ class MainActivity : AppCompatActivity() {
      * 自定义图片模式：居中裁切铺满 + 按主题垫一层薄纱保对比度，不用 RenderEffect（照片糊了难看）。
      */
     private fun buildGlassBackground(): View {
-        if (isCustomBackgroundOn()) {
+        // 跟随系统夜间且天黑：背景图不生效（夜里锁温和/激进，白天档的东西夜里一概不掺和）
+        val nightFollow = AppTheme.isFollowingNight(this) && AppTheme.isSystemDark(this)
+        if (isCustomBackgroundOn() && !nightFollow) {
             val bmp = loadCustomBgBitmap()
             if (bmp != null) return object : View(this) {
                 override fun onDraw(canvas: Canvas) {
@@ -1354,9 +1348,13 @@ class MainActivity : AppCompatActivity() {
             addView(JellySwitch(this@MainActivity).apply {
                 setCheckedImmediate(widgetFollowNotify)
                 onCheckedChange = { on ->
+                    // 状态先落地，界面等果冻滑完再重建，动画才看得见；
+                    // 快速来回拨时以最后一次为准（回调时再读 widgetFollowNotify）
                     widgetFollowNotify = on
-                    if (on) copyFromNotification() else saveData()
-                    buildDesktopPage()
+                    postDelayed({
+                        if (widgetFollowNotify) copyFromNotification() else saveData()
+                        buildDesktopPage()
+                    }, 380)
                 }
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -2183,9 +2181,12 @@ class MainActivity : AppCompatActivity() {
         })
 
         settingsGroup("外观")
+        // 永远显示白天档（对话框编辑的也是白天档）；夜里跟随状态下实际观感是温和/激进，不受这里影响
+        val dayShown = if (AppTheme.readAppearance(this) == AppTheme.APPEARANCE_DIM)
+            AppTheme.APPEARANCE_DARK else AppTheme.readAppearance(this)
         settingsRow(
             "背景",
-            if (isCustomBackgroundOn()) "自定义图片" else AppTheme.appearanceLabels[palette.appearance]
+            if (isCustomBackgroundOn()) "自定义图片" else AppTheme.appearanceLabels[dayShown]
         ) { showAppearanceDialog() }
         settingsRow("主题色", AppTheme.accentLabels[palette.accentId]) { showAccentDialog() }
         settingsRow("状态卡形态", when (statusStyle) {
@@ -2212,7 +2213,8 @@ class MainActivity : AppCompatActivity() {
             setCheckedImmediate(AppTheme.isFollowingNight(this@MainActivity))
             onCheckedChange = { on ->
                 if (on != AppTheme.isFollowingNight(this@MainActivity)) {
-                    toggleFollowNight(centerInContent(this))
+                    // 等果冻滑完（约 350ms）再截屏换主题，不然动画刚起步就被 recreate 拆了
+                    postDelayed({ toggleFollowNight(centerInContent(this)) }, 380)
                 }
             }
         })
@@ -2674,22 +2676,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 背景档位与强调色各自独立。白天档和夜间档分开存：
-     * 跟随系统夜间且当前是夜间时，在这里选的是夜间档，选什么夜里就是什么（雾蓝/淡紫都行），
-     * 白天档不受影响；关掉跟随后所有选择只作用于当前这一档。
+     * 背景档位与强调色各自独立。这里永远编辑白天档（想白天用夜间也随便选）；
+     * 「跟随系统夜间」开着时夜里锁定温和/激进，这里选的白天生效、夜里不生效。
      */
     private fun showAppearanceDialog() {
         val order = AppTheme.appearanceOrder
-        val editingNight = AppTheme.isFollowingNight(this) && AppTheme.isSystemDark(this)
-        val active = if (editingNight) AppTheme.readNightAppearance(this) else AppTheme.readAppearance(this)
+        val atNight = AppTheme.isFollowingNight(this) && AppTheme.isSystemDark(this)
+        val active = AppTheme.readAppearance(this)
         // DIM（温和灰）不在列表里，当前是它时把「夜间」高亮
         val activeShown = if (active == AppTheme.APPEARANCE_DIM) AppTheme.APPEARANCE_DARK else active
         val options = (order.map { AppTheme.appearanceLabels[it] } + "自定义图片…").toTypedArray()
         val current = order.indexOf(activeShown).coerceAtLeast(0)
         showChoiceDialog(
             "背景", options, current,
-            hint = if (editingNight)
-                "正在跟随系统夜间（当前是夜间）：现在选的是夜间档，立即生效；白天档白天再进来选。"
+            hint = if (atNight)
+                "正在跟随系统夜间：夜里固定用温和/激进，这里选的只在白天生效；想夜里换背景就关掉跟随。"
             else
                 "自定义图片…：用自己的图当背景；选回任意档位即恢复纯色。"
         ) { which ->
@@ -2707,10 +2708,11 @@ class MainActivity : AppCompatActivity() {
             val changed = id != active || isCustomBackgroundOn()
             clearCustomBackground()
             if (id != active) {
-                if (editingNight) AppTheme.saveNightAppearance(this, id)
-                else AppTheme.save(this, id, palette.accentId)
+                AppTheme.save(this, id, palette.accentId)
             }
-            if (changed) recreateKeepingPage()   // 颜色在 onCreate 里取，重建最省事；但要留在原页
+            // 颜色在 onCreate 里取，重建最省事；但要留在原页。
+            // 夜里跟随状态下改白天档不影响当前观感，不重建（免得看着像没反应又闪一下）
+            if (changed && !atNight) recreateKeepingPage()
         }
     }
 
@@ -2817,21 +2819,6 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this, "已存进收藏夹", Toast.LENGTH_SHORT).show()
                     }
                 }
-            }
-            REQ_PACK_DIR -> {
-                // 拿到长期读权限（拿不到也先能用，重启后可能要重选）
-                runCatching {
-                    contentResolver.takePersistableUriPermission(
-                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                }
-                AppIcons.setIconPackCustom(this, uri)
-                applyIconPack(2)
-                Toast.makeText(
-                    this,
-                    "图标按「包名.png」的文件名配对，没配上的保持原图",
-                    Toast.LENGTH_LONG
-                ).show()
             }
             REQ_EXPORT_USAGE -> {
                 val text = pendingExportText
@@ -3144,10 +3131,9 @@ class MainActivity : AppCompatActivity() {
     private fun applyIconPack(mode: Int) {
         when (mode) {
             1 -> AppIcons.setIconPackCat(this)
-            2 -> AppIcons.setIconPackCustom(this, AppIcons.customPackUri(this) ?: return)
+            2 -> AppIcons.setIconPackCustom(this)
             else -> AppIcons.setIconPackNative(this)
         }
-        AppIcons.invalidateCustomPack()
         NotifyCore.invalidateIconCache()
         IconCache.clear()
         WidgetUpdater.invalidateIconCache()
@@ -3159,23 +3145,11 @@ class MainActivity : AppCompatActivity() {
             this,
             when (mode) {
                 1 -> "猫猫图标包已开启，没适配的 App 保持原图"
-                2 -> "自定义图标包已启用"
+                2 -> "自定义图标：到「已选队列」点行尾「图标」，用收藏夹里的图，没挑过的保持原图"
                 else -> "已恢复系统原图标"
             },
             Toast.LENGTH_SHORT
         ).show()
-    }
-
-    /** 选自定义图标包的文件夹（SAF），选完在 onActivityResult 落地 */
-    private fun pickCustomPackDir() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-        }
-        try {
-            startActivityForResult(intent, REQ_PACK_DIR)
-        } catch (e: Exception) {
-            Toast.makeText(this, "没找到可用的文件管理器", Toast.LENGTH_LONG).show()
-        }
     }
 
     /**
@@ -3189,7 +3163,7 @@ class MainActivity : AppCompatActivity() {
         recreateKeepingPage()
         Toast.makeText(
             this,
-            if (follow) "已跟随系统：天黑用夜间档，天亮回白天档；夜里选什么夜间就是什么"
+            if (follow) "已跟随系统：天黑锁定温和/激进，白天用你选的背景"
             else "已关闭跟随，白天夜间都用你选的这档",
             Toast.LENGTH_SHORT
         ).show()

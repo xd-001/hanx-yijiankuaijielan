@@ -17,9 +17,9 @@ import java.io.File
  * 相册选图会落盘到 filesDir/icons，文件名用包名的哈希，避免包名里的点号出问题。
  *
  * 图标包（icon_pack 一条 pref 搞定三态）：
- *   ""              原生系统图标
- *   "cat"           猫猫包（内置 assets/cat_icons，按包名映射）
- *   "custom:<uri>"  自定义包（SAF 选的文件夹，文件名去掉扩展名 = 包名，配不上保持原图）
+ *   ""        原生：纯系统图标，个人覆盖不掺和
+ *   "cat"     猫猫：内置 assets/cat_icons 按包名映射，单个 App 的自定义覆盖优先于猫图
+ *   "custom"  自定义：只认你在「已选队列」里逐个挑的图标（收藏夹/相册/借用），没挑的保持原图
  */
 object AppIcons {
 
@@ -27,7 +27,7 @@ object AppIcons {
     private const val KEY_PREFIX = "icon_src_"
     private const val KEY_PACK = "icon_pack"
     private const val PACK_CAT = "cat"
-    private const val CUSTOM_TAG = "custom:"
+    private const val PACK_CUSTOM = "custom"
     private const val BORROW_TAG = "borrow:"
     private const val FILE_TAG = "file:"
     private const val FAV_DIR = "favicons"
@@ -35,10 +35,9 @@ object AppIcons {
 
     /** 0 = 原生 / 1 = 猫猫 / 2 = 自定义 */
     fun iconPackMode(context: Context): Int {
-        val v = prefs(context).getString(KEY_PACK, "") ?: ""
-        return when {
-            v.startsWith(CUSTOM_TAG) && v.length > CUSTOM_TAG.length -> 2
-            v == PACK_CAT -> 1
+        return when (prefs(context).getString(KEY_PACK, "") ?: "") {
+            PACK_CAT -> 1
+            PACK_CUSTOM -> 2
             else -> 0
         }
     }
@@ -51,23 +50,8 @@ object AppIcons {
         prefs(context).edit().putString(KEY_PACK, PACK_CAT).apply()
     }
 
-    fun setIconPackCustom(context: Context, uri: Uri) {
-        prefs(context).edit().putString(KEY_PACK, CUSTOM_TAG + uri.toString()).apply()
-    }
-
-    /** 自定义包选过的文件夹；没选过返回 null（选「自定义」时要先去 SAF 挑） */
-    fun customPackUri(context: Context): Uri? {
-        val v = prefs(context).getString(KEY_PACK, "") ?: return null
-        if (!v.startsWith(CUSTOM_TAG) || v.length <= CUSTOM_TAG.length) return null
-        return runCatching { Uri.parse(v.removePrefix(CUSTOM_TAG)) }.getOrNull()
-    }
-
-    fun isCustomPack(context: Context): Boolean = iconPackMode(context) == 2
-
-    /** 换了文件夹（或换回别的包）后清索引和位图缓存 */
-    fun invalidateCustomPack() {
-        customIndex = null
-        customBitmaps.evictAll()
+    fun setIconPackCustom(context: Context) {
+        prefs(context).edit().putString(KEY_PACK, PACK_CUSTOM).apply()
     }
 
     /** 这个包有没有对应的猫猫图标（设置页判断能不能开、预览判断能不能用） */
@@ -88,48 +72,6 @@ object AppIcons {
             }
         }.getOrNull()?.let { bmp ->
             catBitmaps.put(pkg, bmp)
-            BitmapDrawable(context.resources, bmp)
-        }
-    }
-
-    // ---- 自定义图标包（SAF 文件夹，文件名 = 包名.png/webp/jpg） ----
-
-    /** 包名小写 → 文件 Uri。列一次文件夹存住，换文件夹才重建 */
-    private var customIndex: MutableMap<String, Uri>? = null
-    private val customBitmaps = object : android.util.LruCache<String, Bitmap>(64) {
-        override fun sizeOf(key: String, value: Bitmap): Int = 1
-    }
-
-    private fun buildCustomIndex(context: Context, root: Uri): MutableMap<String, Uri>? {
-        return runCatching {
-            val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, root)
-                ?: return null
-            val map = mutableMapOf<String, Uri>()
-            for (f in dir.listFiles()) {
-                val name = f.name ?: continue
-                val low = name.lowercase()
-                val ext = when {
-                    low.endsWith(".png") -> 4
-                    low.endsWith(".webp") -> 5
-                    low.endsWith(".jpg") || low.endsWith(".jpeg") -> 4
-                    else -> 0
-                }
-                if (ext == 0 || name.length <= ext) continue
-                map[name.substring(0, name.length - ext).lowercase()] = f.uri
-            }
-            map
-        }.getOrNull()
-    }
-
-    private fun customPackDrawable(context: Context, pkg: String): Drawable? {
-        val root = customPackUri(context) ?: return null
-        if (customIndex == null) customIndex = buildCustomIndex(context, root)
-        val uri = customIndex?.get(pkg.lowercase()) ?: return null
-        customBitmaps.get(pkg)?.let { return BitmapDrawable(context.resources, it) }
-        return runCatching {
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-        }.getOrNull()?.let { bmp ->
-            customBitmaps.put(pkg, bmp)
             BitmapDrawable(context.resources, bmp)
         }
     }
@@ -184,6 +126,12 @@ object AppIcons {
     /** 把一张本地图标套到目标 App 上（收藏夹和相册共用） */
     fun applyFile(context: Context, targetPkg: String, file: File) {
         prefs(context).edit().putString(KEY_PREFIX + targetPkg, FILE_TAG + file.absolutePath).apply()
+        promoteToCustomIfNative(context)
+    }
+
+    /** 当前在原生模式还挑了图标：自动切到自定义，不然挑了不生效，看着像坏了 */
+    private fun promoteToCustomIfNative(context: Context) {
+        if ((prefs(context).getString(KEY_PACK, "") ?: "").isEmpty()) setIconPackCustom(context)
     }
 
     private fun prefs(context: Context) =
@@ -195,6 +143,7 @@ object AppIcons {
      * 万一源 App 被卸载，实时借用就抓空了。存图之后与源 App 完全脱钩。
      */
     fun saveBorrowed(context: Context, targetPkg: String, sourcePkg: String) {
+        promoteToCustomIfNative(context)
         val src = runCatching {
             context.packageManager.getApplicationIcon(sourcePkg)
         }.getOrNull()
@@ -226,6 +175,7 @@ object AppIcons {
             val file = File(dir, targetPkg.hashCode().toString() + ".png")
             file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             prefs(context).edit().putString(KEY_PREFIX + targetPkg, FILE_TAG + file.absolutePath).apply()
+            promoteToCustomIfNative(context)
             true
         }.getOrDefault(false)
     }
@@ -242,9 +192,12 @@ object AppIcons {
 
     /**
      * 取这个应用「应该显示的图标」。
-     * 优先级：用户对单个 App 的自定义覆盖 > 猫猫图标包 > null（调用方回落系统图标）。
+     * 原生：纯系统图标；猫猫：单个 App 的自定义覆盖 > 猫图；自定义：只认自定义覆盖。
+     * 都没命中返回 null，调用方回落系统图标。
      */
     fun drawable(context: Context, pkg: String): Drawable? {
+        val mode = iconPackMode(context)
+        if (mode == 0) return null
         val src = prefs(context).getString(KEY_PREFIX + pkg, null)
         if (src != null) {
             val d = runCatching {
@@ -262,8 +215,7 @@ object AppIcons {
             }.getOrNull()
             if (d != null) return d
         }
-        if (iconPackMode(context) == 1) return catDrawable(context, pkg)
-        if (isCustomPack(context)) return customPackDrawable(context, pkg)
+        if (mode == 1) return catDrawable(context, pkg)
         return null
     }
 

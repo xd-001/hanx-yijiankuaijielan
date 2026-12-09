@@ -188,14 +188,19 @@ data class AppTheme(
         }
 
         /**
-         * 跟随系统夜间：天黑用夜间档（夜里在背景里选什么，夜间就用什么），
-         * 天亮回到白天档。两边各自独立，谁也不钉死谁。
+         * 跟随系统夜间：天黑锁定「温和/激进」二选一（夜里必须是深色，别的档位不生效），
+         * 天亮回到白天档。白天档随便选——想白天用夜间也行，想夜里用浅色就把跟随关了。
          */
         fun current(context: Context): AppTheme {
             val accent = readAccent(context)
             if (!isFollowingNight(context)) return build(readAppearance(context), accent)
 
-            if (isSystemDark(context)) return build(readNightAppearance(context), accent)
+            if (isSystemDark(context)) {
+                // 夜间档只认温和/激进；历史遗留的浅色档位一律当激进处理
+                val night = readNightAppearance(context)
+                val pinned = if (night == APPEARANCE_DIM) APPEARANCE_DIM else APPEARANCE_DARK
+                return build(pinned, accent)
+            }
             return build(readAppearance(context), accent)
         }
 
