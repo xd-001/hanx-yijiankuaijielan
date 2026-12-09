@@ -1,0 +1,258 @@
+package com.my.app
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.util.TypedValue
+import android.view.MotionEvent
+import android.view.View
+import android.view.animation.LinearInterpolator
+import android.view.animation.OvershootInterpolator
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * 果冻分段控件：选中那格底下有块圆角滑块，点别的格滑块滑过去，
+ * 途中横向拉长、撞边压扁（和 JellySwitch 一套手感，230ms）。
+ *
+ * equalWeights = true 等宽铺满（统计页档位条），false 按文字宽度自然排布（设置页小控件）。
+ * 用法：labels / 颜色先设好，再 addView；点选回调 onPickChanged，
+ * 控件自己会滑，调用方只管改数据。
+ */
+class JellySegments(context: Context) : View(context) {
+
+    var labels: List<String> = emptyList()
+        set(value) {
+            field = value
+            sel = if (value.isEmpty()) 0 else sel.coerceIn(0, value.size - 1)
+            pos = sel.toFloat()
+            requestLayout()
+            invalidate()
+        }
+    /** true = 等宽铺满整行 */
+    var equalWeights = false
+    var onPickChanged: ((Int) -> Unit)? = null
+
+    var sel = 0
+        private set
+
+    /** 外壳内边距 / 格子左右留白 / 文字上下留白（dp） */
+    var outerPadDp = 3f
+    var hPadDp = 16f
+    var vPadDp = 6f
+    var textSizeSp = 12f
+    /** 传 0 就不画底板 */
+    var trackColor = 0
+    var trackRadiusDp = 20f
+    var thumbColor = Color.WHITE
+    var thumbRadiusDp = 17f
+    var textColorOn = 0xFF111111.toInt()
+    var textColorOff = 0xFF8A8A8A.toInt()
+    /** 选中那格加粗（统计页原来就是加粗的） */
+    var boldOn = false
+
+    /** 滑块当前位置，动画途中会短暂越界 */
+    private var pos = 0f
+    /** 拉长程度 0..1 */
+    private var stretch = 0f
+    private var running: ValueAnimator? = null
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+    private var cellLefts = FloatArray(0)
+    private var cellRights = FloatArray(0)
+    private var fm = Paint.FontMetrics()
+
+    init {
+        isClickable = true
+    }
+
+    private fun dp(v: Float): Float = v * resources.displayMetrics.density
+
+    private fun sp(): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, textSizeSp, resources.displayMetrics)
+
+    /** 不滑动，直接落到第 index 格 */
+    fun setSelectionImmediate(index: Int) {
+        if (labels.isEmpty()) return
+        sel = index.coerceIn(0, labels.size - 1)
+        pos = sel.toFloat()
+        stretch = 0f
+        invalidate()
+    }
+
+    /** 滑到第 index 格 */
+    fun setSelection(index: Int) {
+        if (labels.isEmpty()) return
+        val target = index.coerceIn(0, labels.size - 1)
+        sel = target
+        val start = pos
+        if (start == target.toFloat()) {
+            invalidate()
+            return
+        }
+        running?.cancel()
+        val overshoot = OvershootInterpolator(1.1f)
+        val anim = ValueAnimator.ofFloat(0f, 1f)
+        anim.duration = 230L
+        // 底层必须是匀速：再叠一层加减速，中段就变成「顿一下再冲」
+        anim.interpolator = LinearInterpolator()
+        anim.addUpdateListener { a ->
+            val t = a.animatedValue as Float
+            pos = start + (target - start) * overshoot.getInterpolation(t)
+            stretch = Math.sin(Math.PI * t).toFloat()
+            invalidate()
+        }
+        anim.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                pos = target.toFloat()
+                stretch = 0f
+                invalidate()
+            }
+        })
+        running = anim
+        anim.start()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val n = labels.size
+        val padPx = dp(outerPadDp)
+        paint.textSize = sp()
+        fm = paint.fontMetrics
+        val textH = fm.descent - fm.ascent
+        // 加粗比常规宽一点，量宽时留点余量，免得末位被切
+        val natural = FloatArray(n) { paint.measureText(labels[it]) + dp(hPadDp * 2f + 2f) }
+        var sum = 0f
+        for (v in natural) sum += v
+
+        val wMode = MeasureSpec.getMode(widthMeasureSpec)
+        val wSize = MeasureSpec.getSize(widthMeasureSpec).toFloat()
+        var w = when {
+            wMode == MeasureSpec.EXACTLY -> wSize
+            equalWeights && wMode == MeasureSpec.AT_MOST -> wSize
+            else -> sum + padPx * 2f
+        }
+        w = w.coerceAtLeast(padPx * 2f + 1f)
+
+        cellLefts = FloatArray(n)
+        cellRights = FloatArray(n)
+        if (n > 0) {
+            if (equalWeights) {
+                val cw = ((w - padPx * 2f) / n).coerceAtLeast(1f)
+                for (i in 0 until n) {
+                    cellLefts[i] = padPx + cw * i
+                    cellRights[i] = padPx + cw * (i + 1)
+                }
+            } else {
+                var x = padPx
+                for (i in 0 until n) {
+                    cellLefts[i] = x
+                    x += natural[i]
+                    cellRights[i] = x
+                }
+                w = x + padPx
+            }
+        }
+
+        val hMode = MeasureSpec.getMode(heightMeasureSpec)
+        val hSize = MeasureSpec.getSize(heightMeasureSpec).toFloat()
+        val h = if (hMode == MeasureSpec.EXACTLY) hSize else textH + dp(vPadDp * 2f) + padPx * 2f
+        setMeasuredDimension(w.roundToInt(), h.coerceAtLeast(1f).roundToInt())
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (labels.isEmpty()) return super.onTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            val i = indexAt(event.x, event.y)
+            if (i >= 0) {
+                if (i != sel) setSelection(i) else invalidate()
+                onPickChanged?.invoke(i)
+                return true
+            }
+            return false
+        }
+        return super.onTouchEvent(event)
+    }
+
+    private fun indexAt(x: Float, y: Float): Int {
+        if (y < 0f || y > height.toFloat()) return -1
+        for (i in cellLefts.indices) {
+            if (x >= cellLefts[i] && x < cellRights[i]) return i
+        }
+        // 末格右边缘是闭合点，补上免得点在最右侧没反应
+        if (cellRights.isNotEmpty() && x >= cellRights.last() && x <= width.toFloat()) {
+            return cellRights.size - 1
+        }
+        return -1
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val padPx = dp(outerPadDp)
+        if (trackColor != 0) {
+            paint.color = trackColor
+            rect.set(0f, 0f, w, h)
+            val tr = min(dp(trackRadiusDp), h / 2f)
+            canvas.drawRoundRect(rect, tr, tr, paint)
+        }
+        val n = labels.size
+        if (n == 0 || cellLefts.size != n) return
+        paint.textSize = sp()
+
+        // 滑块：跨格位置线性插值，途中横向鼓出去
+        val lo = pos.coerceIn(0f, (n - 1).toFloat())
+        val a = lo.toInt().coerceIn(0, n - 1)
+        val b = (a + 1).coerceAtMost(n - 1)
+        val fr = lo - a
+        val bulge = stretch * dp(6f)
+        var left = cellLefts[a] + (cellLefts[b] - cellLefts[a]) * fr - bulge
+        var right = cellRights[a] + (cellRights[b] - cellRights[a]) * fr + bulge
+        var over = 0f
+        if (left < padPx) {
+            over += padPx - left
+            left = padPx
+        }
+        val maxRight = w - padPx
+        if (right > maxRight) {
+            over += right - maxRight
+            right = maxRight
+        }
+        val span = (right - left).coerceAtLeast(dp(10f))
+        // 鼓出去的量换成长度，压扁靠撞壁的量给 —— 果冻是被挤的，不是被裁的
+        val squash = (stretch * 0.10f + (over / span).coerceAtMost(0.18f)).coerceAtMost(0.24f)
+        val full = (h - padPx * 2f).coerceAtLeast(1f)
+        val th = full * (1f - squash)
+        val top = padPx + (full - th) / 2f
+        paint.color = thumbColor
+        rect.set(left, top, left + span, top + th)
+        val rr = min(dp(thumbRadiusDp), th / 2f)
+        canvas.drawRoundRect(rect, rr, rr, paint)
+
+        val base = h / 2f - (fm.ascent + fm.descent) / 2f
+        paint.textAlign = Paint.Align.CENTER
+        for (i in 0 until n) {
+            val d = abs(pos - i.toFloat()).coerceIn(0f, 1f)
+            paint.color = lerpColor(textColorOn, textColorOff, d)
+            paint.typeface = if (boldOn && d < 0.35f) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            canvas.drawText(labels[i], (cellLefts[i] + cellRights[i]) / 2f, base, paint)
+        }
+        paint.textAlign = Paint.Align.LEFT
+    }
+
+    private fun lerpColor(a: Int, b: Int, t: Float): Int {
+        val cl = t.coerceIn(0f, 1f)
+        val ar = Color.red(a) + ((Color.red(b) - Color.red(a)) * cl).toInt()
+        val ag = Color.green(a) + ((Color.green(b) - Color.green(a)) * cl).toInt()
+        val ab = Color.blue(a) + ((Color.blue(b) - Color.blue(a)) * cl).toInt()
+        val aa = Color.alpha(a) + ((Color.alpha(b) - Color.alpha(a)) * cl).toInt()
+        return Color.argb(aa, ar, ag, ab)
+    }
+}

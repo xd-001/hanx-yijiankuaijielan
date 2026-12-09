@@ -63,11 +63,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chartView: UsageChartView
     private lateinit var tvChartNumber: TextView
     private lateinit var tvChartDelta: TextView
-    private lateinit var segToday: TextView
-    private lateinit var seg8h: TextView
-    private lateinit var segSeven: TextView
-    private lateinit var segMonth: TextView
-    private lateinit var segAll: TextView
+    /** 统计页的档位条与来源切换：果冻滑块分段控件（JellySegments） */
+    private lateinit var segRanges: JellySegments
+    private lateinit var segSource: JellySegments
     private lateinit var rankContainer: LinearLayout
     /** 占比环形图与它的图例 */
     private var donutView: DonutChartView? = null
@@ -92,6 +90,9 @@ class MainActivity : AppCompatActivity() {
     /** 竖版实际拉伸出的行列（WidgetUpdater 每次上墙都会写回来） */
     private var tallCols = 3
     private var tallRows = 10
+    /** 竖版插件在桌面上的实测尺寸（WidgetUpdater 拉伸时写回），预览照它还原比例 */
+    private var tallWdp = 0
+    private var tallHdp = 0
     /** 桌面槽位：下标是槽位号，值是包名（null 表示空位） */
     private val widgetSlots = arrayOfNulls<String>(30)
     /** 统计页四张卡的顺序：0 预览 / 1 占比 / 2 趋势 / 3 排名 */
@@ -262,6 +263,8 @@ class MainActivity : AppCompatActivity() {
         widgetRows = prefs.getInt("widget_rows", 3).coerceIn(1, 10)
         tallCols = prefs.getInt("tall_cols", 3).coerceIn(1, 3)
         tallRows = prefs.getInt("tall_rows", 10).coerceIn(1, 10)
+        tallWdp = prefs.getInt("tall_w_dp", 0).coerceIn(0, 2000)
+        tallHdp = prefs.getInt("tall_h_dp", 0).coerceIn(0, 4000)
         deskSet = prefs.getInt("desk_set", 0)
 
         // 一次性迁移：横竖分家之前只有 widget_slot_*，统一搬进 wide_slot_*
@@ -448,7 +451,8 @@ class MainActivity : AppCompatActivity() {
                 curIdx
             ) { which ->
                 val m = if (hasCat) which else if (which == 1) 2 else 0
-                applyIconPack(m)
+                // 滑块滑完（约 230ms）再重建页面，不然动画刚起步就被拆了
+                postDelayed({ applyIconPack(m) }, 260)
             })
             appsPage.addView(packRow, optParams)
         }
@@ -471,16 +475,19 @@ class MainActivity : AppCompatActivity() {
                     listOf("靠左", "靠右"),
                     if (freqReverse) 1 else 0
                 ) { which ->
-                    freqReverse = which == 1
-                    getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-                        .edit().putBoolean("freq_reverse", freqReverse).apply()
-                    NotifyCore.scheduleRefresh(this)
-                    refreshUI()
-                    Toast.makeText(
-                        this,
-                        if (freqReverse) "最常用的排到右边" else "最常用的回到左边",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    // refreshUI 会重建整页，等滑块滑完再动手
+                    postDelayed({
+                        freqReverse = which == 1
+                        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+                            .edit().putBoolean("freq_reverse", freqReverse).apply()
+                        NotifyCore.scheduleRefresh(this)
+                        refreshUI()
+                        Toast.makeText(
+                            this,
+                            if (freqReverse) "最常用的排到右边" else "最常用的回到左边",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }, 260)
                 }
             )
             appsPage.addView(freqRow, optParams)
@@ -1354,7 +1361,7 @@ class MainActivity : AppCompatActivity() {
                     postDelayed({
                         if (widgetFollowNotify) copyFromNotification() else saveData()
                         buildDesktopPage()
-                    }, 380)
+                    }, 260)
                 }
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1704,46 +1711,41 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-    /** 分段控件：两个选项就用它，别再做二级菜单 */
+    /** 分段控件：两个选项就用它，别再做二级菜单（滑块带果冻滑动，见 JellySegments） */
     private fun segmentControl(
         labels: List<String>,
         current: Int,
         onPick: (Int) -> Unit
-    ): LinearLayout {
-        // 全胶囊：外壳圆角 = 高度的一半，内层跟着减掉内边距，
-        // 曲率天然对齐 —— 之前外壳 10、内层 8，两端会露出两道细弧
-        val pad = 3
-        val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = roundedBg(palette.cardSoft, 20f)
-            setPadding(dpToPx(pad.toFloat()), dpToPx(pad.toFloat()), dpToPx(pad.toFloat()), dpToPx(pad.toFloat()))
-        }
-        // 选中态要就地刷新：回调里不一定重建整页（比如「常用靠左/靠右」只刷数据），
-        // 不刷新的话高亮停在旧选项上，看着像没点上
-        val cells = mutableListOf<TextView>()
-        fun applySelection(sel: Int) {
-            cells.forEachIndexed { i, c ->
-                val on = i == sel
-                c.setTextColor(if (on) palette.textPrimary else palette.textSecondary)
-                c.background = if (on) roundedBg(palette.card, 17f) else null
+    ): JellySegments = segmentControl(labels, current) { which, _ -> onPick(which) }
+
+    /** 同上，回调额外拿到控件本身：换主题要从被点的那块长出来，得知道它的圆心 */
+    private fun segmentControl(
+        labels: List<String>,
+        current: Int,
+        onPick: (Int, JellySegments) -> Unit
+    ): JellySegments {
+        // apply 块里的成员名会盖掉同名入参，先换成本地名再喂给控件
+        val texts = labels
+        val startIdx = current
+        val picked = onPick
+        return JellySegments(this).apply {
+            // 全胶囊：外壳圆角 = 高度的一半，滑块跟着减掉内边距，
+            // 曲率天然对齐 —— 之前外壳 10、内层 8，两端会露出两道细弧
+            trackColor = palette.cardSoft
+            trackRadiusDp = 20f
+            thumbColor = palette.card
+            thumbRadiusDp = 17f
+            textColorOn = palette.textPrimary
+            textColorOff = palette.textSecondary
+            this.labels = texts
+            setSelectionImmediate(startIdx)
+            // 选中态就地刷新：回调里不一定重建整页（比如「常用靠左/靠右」只刷数据），
+            // 靠重建的话滑块得从零重画，看着像没点上
+            onPickChanged = { which ->
+                setSelection(which)
+                picked(which, this)
             }
         }
-        labels.forEachIndexed { i, label ->
-            val tv = TextView(this).apply {
-                text = label
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setPadding(dpToPx(16f), dpToPx(6f), dpToPx(16f), dpToPx(6f))
-            }
-            tv.setOnClickListener {
-                applySelection(i)
-                onPick(i)
-            }
-            cells.add(tv)
-            wrap.addView(tv)
-        }
-        applySelection(current)
-        return wrap
     }
 
     /** 行尾的小文字按钮 */
@@ -2213,8 +2215,8 @@ class MainActivity : AppCompatActivity() {
             setCheckedImmediate(AppTheme.isFollowingNight(this@MainActivity))
             onCheckedChange = { on ->
                 if (on != AppTheme.isFollowingNight(this@MainActivity)) {
-                    // 等果冻滑完（约 350ms）再截屏换主题，不然动画刚起步就被 recreate 拆了
-                    postDelayed({ toggleFollowNight(centerInContent(this)) }, 380)
+                    // 等果冻滑完（230ms）再截屏换主题，不然动画刚起步就被 recreate 拆了
+                    postDelayed({ toggleFollowNight(centerInContent(this)) }, 260)
                 }
             }
         })
@@ -2244,11 +2246,15 @@ class MainActivity : AppCompatActivity() {
                 segmentControl(
                     listOf("温和", "激进"),
                     if (cur == AppTheme.APPEARANCE_DARK) 1 else 0
-                ) { which ->
+                ) { which, seg ->
                     val id = if (which == 1) AppTheme.APPEARANCE_DARK else AppTheme.APPEARANCE_DIM
-                    if (editingNight) AppTheme.saveNightAppearance(this, id)
-                    else AppTheme.save(this, id, AppTheme.readAccent(this))
-                    recreateKeepingPage()
+                    // 先让滑块滑完，再截旧屏 + 重建，圆形扩散才接得上
+                    postDelayed({
+                        if (editingNight) AppTheme.saveNightAppearance(this, id)
+                        else AppTheme.save(this, id, AppTheme.readAccent(this))
+                        captureForReveal(centerInContent(seg))
+                        recreateKeepingPage()
+                    }, 260)
                 }
             }
             nightRow.addView(makeNightSeg())
@@ -2712,7 +2718,11 @@ class MainActivity : AppCompatActivity() {
             }
             // 颜色在 onCreate 里取，重建最省事；但要留在原页。
             // 夜里跟随状态下改白天档不影响当前观感，不重建（免得看着像没反应又闪一下）
-            if (changed && !atNight) recreateKeepingPage()
+            if (changed && !atNight) {
+                // 对话框里没有开关当圆心，圆就从屏幕中间长出来
+                centerOfContent()?.let { captureForReveal(it[0], it[1]) }
+                recreateKeepingPage()
+            }
         }
     }
 
@@ -2721,6 +2731,7 @@ class MainActivity : AppCompatActivity() {
             if (which != palette.accentId) {
                 // 只写强调色：别顺带把当前夜间档写进白天档
                 AppTheme.saveAccent(this, which)
+                centerOfContent()?.let { captureForReveal(it[0], it[1]) }
                 recreateKeepingPage()
             }
         }
@@ -3169,8 +3180,14 @@ class MainActivity : AppCompatActivity() {
         ).show()
     }
 
-    /** 控件中心换算到 content 根坐标系（沿父链累加，减掉滚动量） */
-    private fun centerInContent(v: View): FloatArray {
+    /** content 的中心，弹窗类切换没有具体控件可当圆心时用 */
+    private fun centerOfContent(): FloatArray? {
+        val content = findViewById<ViewGroup>(android.R.id.content) ?: return null
+        if (content.width <= 0 || content.height <= 0) return null
+        return floatArrayOf(content.width / 2f, content.height / 2f)
+    }
+
+    /** 控件中心换算到 content 根坐标系（沿父链累加，减掉滚动量） */    private fun centerInContent(v: View): FloatArray {
         val content = findViewById<ViewGroup>(android.R.id.content)
             ?: return floatArrayOf(-1f, -1f)
         var x = v.width / 2f
@@ -3185,15 +3202,25 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 把当前界面拍成一张图，交给 ThemeReveal 在重建后播放 */
+    private fun captureForReveal(origin: FloatArray) {
+        if (origin[0] >= 0f) captureForReveal(origin[0], origin[1])
+    }
+
     private fun captureForReveal(x: Float, y: Float) {
         runCatching {
             val content = findViewById<ViewGroup>(android.R.id.content) ?: return
-            if (content.width <= 0 || content.height <= 0) return
+            if (content.width <= 0 || content.height <= 0) {
+                android.util.Log.w("ThemeReveal", "capture: content 还没量出尺寸，跳过")
+                return
+            }
             val bmp = android.graphics.Bitmap.createBitmap(
                 content.width, content.height, android.graphics.Bitmap.Config.ARGB_8888
             )
             content.draw(android.graphics.Canvas(bmp))
+            android.util.Log.d("ThemeReveal", "capture: 截到 ${content.width}x${content.height} @$x,$y")
             ThemeReveal.schedule(bmp, x, y)
+        }.onFailure {
+            android.util.Log.w("ThemeReveal", "capture 失败: ${it.message}")
         }
     }
 
@@ -3223,7 +3250,15 @@ class MainActivity : AppCompatActivity() {
         val pvCols = if (!tallMode) widgetCols else tallCols
         val pvRows = if (!tallMode) widgetRows else tallRows
         val capacity = pvCols * pvRows
-        val merged = (0 until capacity).map { widgetSlots.getOrNull(it) ?: ordered.getOrNull(it) }
+        // 明确指定横/竖的预览（统计页那两张卡）直接读那一套槽位：
+        // widgetSlots 只装着「当前在编辑的那套」，竖版卡拿它画图就是「竖版没变」的病根
+        val slotPrefix = if (forTall == 1) "tall_slot_" else if (forTall == 0) "wide_slot_" else null
+        val slotPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val merged = (0 until capacity).map { i ->
+            val fromPref = if (slotPrefix != null) slotPrefs.getString(slotPrefix + i, null)
+                else widgetSlots.getOrNull(i)
+            fromPref ?: ordered.getOrNull(i)
+        }
         // 摆位和上墙同规则：连续铺满就均分行，手动留过空洞照原位
         val lastIdx = merged.indexOfLast { it != null }
         val hasHoles = lastIdx > 0 && merged.subList(0, lastIdx).any { it == null }
@@ -3239,7 +3274,23 @@ class MainActivity : AppCompatActivity() {
                 (from until to).toList()
             }
         }
-        val cellH = if (pvCols >= 8) 30 else 36   // 列多的时候格子小一点
+        // 横版：撑满卡片宽度，格子矮一点就够。
+        // 竖版：桌面上的格子是把插件区域按「可见行」等分的（藏掉的行不参与权重），
+        //       图标少的时候格子会被撑大 —— 预览按实测宽高比还原，才和上墙的一个样。
+        val gapDp = 1f
+        var boxWDp = pvCols * 46f
+        var rowHDp = if (pvCols >= 8) 30f else 36f
+        if (tallMode) {
+            val ratio = if (tallWdp > 0 && tallHdp > 0) tallHdp.toFloat() / tallWdp.toFloat()
+                else pvRows.toFloat() / pvCols.toFloat()
+            var boxHDp = boxWDp * ratio
+            // 十格高的竖条能顶满屏，整体等比缩到 420dp 以内，比例不动
+            val shrink = minOf(1f, 420f / (boxHDp + 10f))
+            boxWDp *= shrink
+            boxHDp *= shrink
+            val n = rowsData.size.coerceAtLeast(1)
+            rowHDp = ((boxHDp - gapDp * (n - 1)) / n).coerceAtLeast(18f)
+        }
         for (rowCells in rowsData) {
             val rowBox = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -3261,44 +3312,47 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     cell.visibility = View.INVISIBLE
                 }
-                // 长按拖动 = 和另一格交换（只改插件槽位，不动通知栏顺序）
+                // 长按拖动 = 和另一格交换（只改插件槽位，不动通知栏顺序）。
+                // 只有桌面页那张能拖：它编辑的就是当前这一套，统计页的横/竖预览卡拖了会改到另一套去
                 cell.tag = idx
-                cell.setOnLongClickListener {
-                    dragFromIndex = idx
-                    // 关键：先让外层 ScrollView 别再抢触摸。
-                    // 不然手指一动，滚动容器判定"这是滑动"，拖拽直接被取消 ——
-                    // 桌面上看起来就是"按了、但拖不动"。
-                    it.parent?.requestDisallowInterceptTouchEvent(true)
-                    android.view.View.DragShadowBuilder(it).let { shadow ->
-                        it.startDragAndDrop(null, shadow, null, 0)
-                    }
-                    true
-                }
-                cell.setOnDragListener { _, event ->
-                    when (event.action) {
-                        android.view.DragEvent.ACTION_DROP -> {
-                            swapWidgetSlots(dragFromIndex, idx)
-                            true
+                if (forTall < 0) {
+                    cell.setOnLongClickListener {
+                        dragFromIndex = idx
+                        // 关键：先让外层 ScrollView 别再抢触摸。
+                        // 不然手指一动，滚动容器判定"这是滑动"，拖拽直接被取消 ——
+                        // 桌面上看起来就是"按了、但拖不动"。
+                        it.parent?.requestDisallowInterceptTouchEvent(true)
+                        android.view.View.DragShadowBuilder(it).let { shadow ->
+                            it.startDragAndDrop(null, shadow, null, 0)
                         }
-                        android.view.DragEvent.ACTION_DRAG_ENDED -> {
-                            // 拖完/取消都放开拦截，不然列表滚不动了
-                            cell.parent?.requestDisallowInterceptTouchEvent(false)
-                            dragFromIndex = -1
-                            false
+                        true
+                    }
+                    cell.setOnDragListener { _, event ->
+                        when (event.action) {
+                            android.view.DragEvent.ACTION_DROP -> {
+                                swapWidgetSlots(dragFromIndex, idx)
+                                true
+                            }
+                            android.view.DragEvent.ACTION_DRAG_ENDED -> {
+                                // 拖完/取消都放开拦截，不然列表滚不动了
+                                cell.parent?.requestDisallowInterceptTouchEvent(false)
+                                dragFromIndex = -1
+                                false
+                            }
+                            else -> false
                         }
-                        else -> false
                     }
                 }
-                rowBox.addView(cell, LinearLayout.LayoutParams(0, dpToPx(cellH.toFloat()), 1f))
+                rowBox.addView(cell, LinearLayout.LayoutParams(0, dpToPx(rowHDp), 1f))
             }
             box.addView(
                 rowBox,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(cellH.toFloat()))
-                    .apply { if (rowCells !== rowsData.last()) bottomMargin = dpToPx(2f) }
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(rowHDp))
+                    .apply { if (rowCells !== rowsData.last()) bottomMargin = dpToPx(gapDp) }
             )
         }
         // 空的时候给个提示，别让人对着白板发愣
-        if (ordered.isEmpty() && widgetSlots.all { it == null }) {
+        if (merged.all { it == null }) {
             box.addView(TextView(this).apply {
                 text = "还没选应用"
                 textSize = 10f
@@ -3307,15 +3361,14 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, dpToPx(16f), 0, dpToPx(16f))
             })
         }
-        // 竖版列数少，撑满整行会把图标拉得很散；按实际列宽收窄并居中
-        // 宽度和上墙完全一致：格子 46dp + 边距 5dp×2，预览即所得
-        if (forTall == 1) {
+        // 竖版列数少，撑满整行会把图标拉得很散；按上墙的实测比例收窄并居中
+        if (tallMode) {
             val warp = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
             }
             warp.addView(box, LinearLayout.LayoutParams(
-                dpToPx(pvCols * 46f + 10f), LinearLayout.LayoutParams.WRAP_CONTENT
+                dpToPx(boxWDp + 10f), LinearLayout.LayoutParams.WRAP_CONTENT
             ))
             return warp
         }
@@ -4214,8 +4267,11 @@ class MainActivity : AppCompatActivity() {
             ) { which ->
                 statusPosition = if (which == 1) STATUS_BOTTOM else STATUS_TOP
                 saveData()
-                statusDialog?.dismiss()
-                recreateKeepingPage()
+                // 滑块滑完再收弹窗重建，不然这点动画直接被拆掉
+                postDelayed({
+                    statusDialog?.dismiss()
+                    recreateKeepingPage()
+                }, 260)
             }
         )
 
@@ -4490,21 +4546,26 @@ class MainActivity : AppCompatActivity() {
         // 先把控件建出来（updateStatus 依赖 tvStatus 等），真正插入放到最后
         val statusView = buildStatusView()
 
-        val seg = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dpToPx(4f), dpToPx(4f), dpToPx(4f), dpToPx(4f))
-            background = roundedBg(palette.track, 18f)
+        segRanges = JellySegments(this).apply {
+            this.labels = listOf("今日", "8 小时", "7 天", "一个月", "全部")
+            equalWeights = true
+            outerPadDp = 4f
+            trackColor = palette.track
+            trackRadiusDp = 18f
+            thumbColor = palette.card
+            thumbRadiusDp = 14f
+            textColorOn = palette.textPrimary
+            textColorOff = palette.textSecondary
+            boldOn = true
+            setSelectionImmediate(rangeToSegIndex(chartRange))
+            onPickChanged = { which ->
+                // 就地滑过去 + 只刷数据，别再重建整页（重建会把动画掐掉）
+                chartRange = segIndexToRange(which)
+                rankExpanded = false
+                setSelection(which)
+                updateDashboard()
+            }
         }
-        segToday = segmentItem("今日", 0)
-        seg8h = segmentItem("8 小时", 5)
-        segSeven = segmentItem("7 天", 1)
-        segMonth = segmentItem("一个月", 2)
-        segAll = segmentItem("全部", 3)
-        seg.addView(segToday, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-        seg.addView(seg8h, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-        seg.addView(segSeven, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-        seg.addView(segMonth, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-        seg.addView(segAll, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
         val chartCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(18f), dpToPx(16f), dpToPx(18f), dpToPx(8f))
@@ -4521,23 +4582,29 @@ class MainActivity : AppCompatActivity() {
         }
         titleRow.addView(tvChartTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         // 右上角来源切换：合计 / 通知栏 / 桌面
-        listOf(null to "合计", "n" to "通知栏", "w" to "桌面").forEach { (src, label) ->
-            val on = chartSource == src
-            titleRow.addView(TextView(this).apply {
-                text = label
-                textSize = 10f
-                gravity = Gravity.CENTER
-                setTextColor(if (on) palette.bg else palette.textTertiary)
-                background = if (on) roundedBg(palette.accent, 8f) else null
-                setPadding(dpToPx(7f), dpToPx(3f), dpToPx(7f), dpToPx(3f))
-                setOnClickListener {
-                    chartSource = src
-                    buildHomeDashboard()
-                }
-            }, LinearLayout.LayoutParams(
+        segSource = JellySegments(this).apply {
+            this.labels = listOf("合计", "通知栏", "桌面")
+            outerPadDp = 2f
+            hPadDp = 7f
+            vPadDp = 3f
+            textSizeSp = 10f
+            trackColor = 0
+            thumbColor = palette.accent
+            thumbRadiusDp = 8f
+            textColorOn = palette.bg
+            textColorOff = palette.textTertiary
+            setSelectionImmediate(sourceToSegIndex(chartSource))
+            onPickChanged = { which ->
+                chartSource = segIndexToSource(which)
+                setSelection(which)
+                updateDashboard()
+            }
+        }
+        titleRow.addView(
+            segSource,
+            LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { leftMargin = dpToPx(4f) })
-        }
         chartCard.addView(titleRow)
         val numRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
         tvChartNumber = TextView(this).apply {
@@ -4562,7 +4629,7 @@ class MainActivity : AppCompatActivity() {
         chartCard.addView(chartView)
         // 档位并进曲线卡内部：独立添加会被后面的卡片插队挤到别处去
         chartCard.addView(
-            seg,
+            segRanges,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(36f))
                 .apply { topMargin = dpToPx(10f) }
         )
@@ -4820,28 +4887,39 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun segmentItem(label: String, range: Int): TextView = TextView(this).apply {
-        text = label
-        textSize = 12f
-        gravity = Gravity.CENTER
-        setTextColor(palette.textSecondary)
-        setOnClickListener {
-            chartRange = range
-            rankExpanded = false
-            updateSegments()
-            updateDashboard()
-        }
+    /** 档位条的下标 ↔ chartRange（顺序：今日 / 8 小时 / 7 天 / 一个月 / 全部） */
+    private fun segIndexToRange(i: Int): Int = when (i) {
+        0 -> 0
+        1 -> 5
+        2 -> 1
+        3 -> 2
+        else -> 3
+    }
+
+    private fun rangeToSegIndex(r: Int): Int = when (r) {
+        0 -> 0
+        5 -> 1
+        1 -> 2
+        2 -> 3
+        else -> 4
+    }
+
+    /** 来源切换的下标 ↔ chartSource（合计 / 通知栏 / 桌面） */
+    private fun segIndexToSource(i: Int): String? = when (i) {
+        1 -> "n"
+        2 -> "w"
+        else -> null
+    }
+
+    private fun sourceToSegIndex(src: String?): Int = when (src) {
+        "n" -> 1
+        "w" -> 2
+        else -> 0
     }
 
     private fun updateSegments() {
-        if (!::segToday.isInitialized) return
-        val items = listOf(segToday to 0, seg8h to 5, segSeven to 1, segMonth to 2, segAll to 3)
-        for ((view, range) in items) {
-            val active = chartRange == range
-            view.background = if (active) roundedBg(palette.card, 12f) else null
-            view.setTextColor(if (active) palette.textPrimary else palette.textSecondary)
-            view.setTypeface(null, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        }
+        if (::segRanges.isInitialized) segRanges.setSelection(rangeToSegIndex(chartRange))
+        if (::segSource.isInitialized) segSource.setSelection(sourceToSegIndex(chartSource))
     }
 
     private fun updateNav(page: View) {
@@ -6360,6 +6438,8 @@ class MainActivity : AppCompatActivity() {
         widgetRows = prefs.getInt("widget_rows", 3).coerceIn(1, 10)
         tallCols = prefs.getInt("tall_cols", 3).coerceIn(1, 3)
         tallRows = prefs.getInt("tall_rows", 10).coerceIn(1, 10)
+        tallWdp = prefs.getInt("tall_w_dp", 0).coerceIn(0, 2000)
+        tallHdp = prefs.getInt("tall_h_dp", 0).coerceIn(0, 4000)
         deskSet = prefs.getInt("desk_set", 0)
 
         // 一次性迁移：横竖分家之前只有 widget_slot_*，统一搬进 wide_slot_*

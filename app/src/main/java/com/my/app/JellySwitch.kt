@@ -9,11 +9,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.view.View
+import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 
 /**
  * 果冻开关：点击后圆点滑向另一端，途中横向拉长成胶囊，到达终点撞壁压扁
- * 再弹回圆形；底色随拇指位置灰→绿渐变。全程约 350ms，位置用过冲弹簧插值。
+ * 再弹回圆形；底色随拇指位置灰→绿渐变。全程 230ms，位置用过冲弹簧插值。
  *
  * 只负责画和动：状态变化通过 onCheckedChange 回调给调用方，
  * 语义和 android.widget.Switch 的 setOnCheckedChangeListener 对齐。
@@ -67,7 +68,9 @@ class JellySwitch(context: Context) : View(context) {
         val start = pos
         val overshoot = OvershootInterpolator(1.2f)
         val anim = ValueAnimator.ofFloat(0f, 1f)
-        anim.duration = 350L
+        anim.duration = 230L
+        // 底层必须匀速：默认插值是加减速，再套一层过冲就成了「先顿一下再冲」
+        anim.interpolator = LinearInterpolator()
         anim.addUpdateListener { a ->
             val t = a.animatedValue as Float
             // 位置：过冲弹簧 —— 会滑过终点一点，撞上轨道壁再被顶回来

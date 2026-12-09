@@ -81,8 +81,10 @@ object WidgetUpdater {
         // 骨架格子总量：横版 10×10、竖版 3×10，摆位前全部先藏
         val slotCount = if (wide) MAX_COLS * MAX_ROWS else TALL_COLS * MAX_ROWS
 
-        // 按这个实例的拉伸结果算行数、列数
-        val (cols, rows) = measureGrid(context, appWidgetId)
+        // 按这个实例的拉伸结果算行数、列数（顺带带回实测尺寸，App 内竖版预览要照它还原比例）
+        val grid = measureGrid(context, appWidgetId)
+        val cols = grid[0]
+        val rows = grid[1]
         val capacity = cols * rows
         val res = context.resources
         val pkgName = context.packageName
@@ -102,6 +104,16 @@ object WidgetUpdater {
             }
             if (cols != slotPrefs.getInt("tall_cols", TALL_COLS)) {
                 slotPrefs.edit().putInt("tall_cols", cols).apply()
+            }
+            // 桌面上的格子是把插件区域等分的（layout_weight），不是正方形。
+            // 存下实测宽高，App 内竖版预览才能长成桌上那个样子。
+            if (grid[2] > 0 && grid[3] > 0 &&
+                (slotPrefs.getInt("tall_w_dp", 0) != grid[2] || slotPrefs.getInt("tall_h_dp", 0) != grid[3])
+            ) {
+                slotPrefs.edit()
+                    .putInt("tall_w_dp", grid[2])
+                    .putInt("tall_h_dp", grid[3])
+                    .apply()
             }
         }
         val slotKeyPrefix = if (wide) "wide_slot" else "tall_slot"
@@ -216,8 +228,9 @@ object WidgetUpdater {
      * 行数放开到 10 行，往上拉不再卡在 3 行。
      * 竖版同一套折算，只是骨架上限 3 列：拉窄到一列、拉扁到一行都行。
      * 拿不到尺寸时退回设置里存的值。
+     * 返回 [列, 行, 实测宽 dp, 实测高 dp]，尺寸拿不到时后两位是 0。
      */
-    private fun measureGrid(context: Context, appWidgetId: Int): Pair<Int, Int> {
+    private fun measureGrid(context: Context, appWidgetId: Int): IntArray {
         val prefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         val isTallNow = appWidgetId in tallWidgetIds(context)
         val opts = runCatching {
@@ -237,7 +250,7 @@ object WidgetUpdater {
             } else {
                 prefs.getInt("tall_rows", MAX_ROWS).coerceIn(1, MAX_ROWS)
             }
-            return cols to rows
+            return intArrayOf(cols, rows, wDp, hDp)
         }
 
         // 行数按高度折算（一格 46dp，四舍五入）；拿不到高度时退回旧设置
@@ -254,7 +267,7 @@ object WidgetUpdater {
             wDp > 350 -> 10
             else -> prefs.getInt("widget_cols", 10).coerceIn(2, MAX_COLS)
         }
-        return cols.coerceIn(2, MAX_COLS) to rows
+        return intArrayOf(cols.coerceIn(2, MAX_COLS), rows, wDp, hDp)
     }
 
     /** 底板颜色；老数据只有 widget_bg_dark 布尔，这里做兼容 */
