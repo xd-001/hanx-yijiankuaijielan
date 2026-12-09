@@ -33,6 +33,10 @@ class JellySegments(context: Context) : View(context) {
             field = value
             sel = if (value.isEmpty()) 0 else sel.coerceIn(0, value.size - 1)
             pos = sel.toFloat()
+            // 自绘控件默认对无障碍是"空视图"，读屏软件念不出来，自动化也定位不到。
+            // 至少把选项和当前选中项报出来。
+            contentDescription = if (value.isEmpty()) null
+                else "选项：" + value.joinToString("、") + "；当前：" + value.getOrNull(sel)
             requestLayout()
             invalidate()
         }
@@ -85,6 +89,7 @@ class JellySegments(context: Context) : View(context) {
         sel = index.coerceIn(0, labels.size - 1)
         pos = sel.toFloat()
         stretch = 0f
+        contentDescription = "选项：" + labels.joinToString("、") + "；当前：" + labels[sel]
         invalidate()
     }
 
@@ -171,9 +176,15 @@ class JellySegments(context: Context) : View(context) {
         if (labels.isEmpty()) return super.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP) {
             val i = indexAt(event.x, event.y)
+            android.util.Log.i("ThemeReveal", "JellySegments 点击 x=${event.x} y=${event.y} 命中=$i sel=$sel labels=$labels")
             if (i >= 0) {
-                if (i != sel) setSelection(i) else invalidate()
-                onPickChanged?.invoke(i)
+                // 已经是这一格就只重绘，别再通知一遍——调用方会白存一次配置
+                if (i != sel) {
+                    setSelection(i)
+                    onPickChanged?.invoke(i)
+                } else {
+                    invalidate()
+                }
                 return true
             }
             return false
@@ -245,6 +256,12 @@ class JellySegments(context: Context) : View(context) {
             canvas.drawText(labels[i], (cellLefts[i] + cellRights[i]) / 2f, base, paint)
         }
         paint.textAlign = Paint.Align.LEFT
+    }
+
+    override fun onDetachedFromWindow() {
+        running?.cancel()
+        running = null
+        super.onDetachedFromWindow()
     }
 
     private fun lerpColor(a: Int, b: Int, t: Float): Int {

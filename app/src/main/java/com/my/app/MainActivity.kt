@@ -51,7 +51,6 @@ class MainActivity : AppCompatActivity() {
 
     /** 第四页：桌面文件夹（插件布局与槽位配置） */
     private lateinit var desktopPage: LinearLayout
-    private lateinit var navDesktop: TextView
     private lateinit var homePage: LinearLayout
     private lateinit var appsPage: LinearLayout
     private lateinit var settingsPage: LinearLayout
@@ -108,6 +107,10 @@ class MainActivity : AppCompatActivity() {
     private var favoritesDialog: androidx.appcompat.app.AlertDialog? = null
     private var bgDialog: androidx.appcompat.app.AlertDialog? = null
     private var statusDialog: android.app.AlertDialog? = null
+    /** 常驻主线程 handler：延时任务要能取消，不能每次 new 一个（页面销毁后还会跑） */
+    private val uiHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** 「背景」那一行本身：切背景时圆形扩散要从它那块长出来 */
+    private var bgRowView: View? = null
     private var gridPickDialog: android.app.AlertDialog? = null
     /** 导入收藏夹后要套给谁（null = 只存进收藏夹） */
     private var pendingFavTarget: String? = null
@@ -150,9 +153,6 @@ class MainActivity : AppCompatActivity() {
     /** 饼图卡（原来的 rankCard 现在只装占比） */
     private var pieCard: LinearLayout? = null
     private lateinit var tvRankTitle: TextView
-    private lateinit var navMonitor: TextView
-    private lateinit var navApps: TextView
-    private lateinit var navSettings: TextView
     private var chartRange = 0
     // 外观令牌：背景档位与强调色各自独立，用户爱怎么搭就怎么搭
     private lateinit var palette: AppTheme
@@ -162,7 +162,7 @@ class MainActivity : AppCompatActivity() {
     private val REQ_EXPORT_USAGE = 3001
     private val REQ_IMPORT_USAGE = 3002
 
-    private lateinit var bottomNav: LinearLayout
+    private lateinit var bottomNav: View
     private lateinit var rootFrame: FrameLayout
     /** 「每行显示几个图标」滑块：拖它的时候不能被当成翻页手势 */
     private var columnSeekBar: SeekBar? = null
@@ -229,6 +229,19 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         // glassify：卡片改半透明，透出底层的渐变底板和光斑（毛玻璃观感）
         palette = AppTheme.current(this).glassify()
+        // recreate 的空窗期露出的是窗口底色 —— 默认白，切夜间时会"白→突然黑"。
+        // 把底色染成当前主题的背景色，空窗就是平滑的。
+        window?.decorView?.background = android.graphics.drawable.ColorDrawable(palette.bg)
+        // 底部小白条区域也染成主题色（观感上沉浸），手势条颜色跟随明暗：
+        // 浅色背景给深色手势条，深色背景给浅色手势条
+        window?.statusBarColor = palette.bg
+        window?.navigationBarColor = palette.bg
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !palette.isDark
+            isAppearanceLightNavigationBars = !palette.isDark
+        }
+        // 主题切换 crossfade：旧截图盖在顶层慢慢淡出，露出底下已就绪的新界面
+        ThemeCrossfade.attach(this)
         val uiPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         statusPosition = uiPrefs.getInt("status_position", STATUS_TOP)
         statusStyle = uiPrefs.getInt("status_style", STYLE_STRIP)
@@ -540,6 +553,11 @@ class MainActivity : AppCompatActivity() {
         // 冷启动按用户选的启动页落脚（重建恢复优先，见上面的 restorePageIndex）
         if (restorePageIndex < 0 && startPage == 1) {
             showPage(appsPage)
+        } else if (restorePageIndex < 0 && startPage >= 2) {
+            // 桌面横版 / 竖版：先切好布局再跳过去
+            deskSet = if (startPage == 3) 1 else 0
+            saveData()
+            showPage(desktopPage)
         } else if (currentPageView == null) {
             // 默认停在统计页时不会走 showPage，这里补上，否则滑动找不到起点
             currentPageView = homePage
@@ -552,11 +570,16 @@ class MainActivity : AppCompatActivity() {
             showPage(guidePage)
         }
 
-        // 夜间切换前截的旧屏在这播放：圆形扩散盖在新界面上，一圈圈扫回新主题
-        ThemeReveal.attach(this)
+
     }
 
     /** 重建 Activity 后回到原来的页面与滚动位置；不这么做，改个主题就被弹回主页 */
+    /** 主题切换专用：截旧屏盖住 → 重建（空窗被盖住）→ 新界面就绪后旧屏淡出 */
+    private fun fadeRecreate() {
+        ThemeCrossfade.capture(this)
+        recreateKeepingPage()
+    }
+
     private fun recreateKeepingPage() {
         restorePageIndex = currentPageIndex
         restoreScrollY = if (::rootScroll.isInitialized) rootScroll.scrollY else 0
@@ -630,6 +653,12 @@ class MainActivity : AppCompatActivity() {
             if (running) palette.accentSoft else palette.dangerBg,
             powerRadius
         )
+    }
+
+    override fun onDestroy() {
+        // 延时任务全部作废：页面没了还在操作旧视图，轻则画废视图，重则 NPE
+        uiHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -768,7 +797,9 @@ class MainActivity : AppCompatActivity() {
      * 复用跟手那套的视觉参数，保证点着切和滑着切观感一致。
      */
     private fun animateNavigate(target: View) {
-        val pages = listOf(homePage, appsPage, settingsPage)
+        // 顺序必须和底部导航一致：统计 / 图标 / 桌面 / 设置
+        // 之前漏了 desktopPage，点「桌面」时 indexOf 返回 -1，直接硬切没有动画
+        val pages = listOf(homePage, appsPage, desktopPage, settingsPage)
         val from = currentPageView
         val fromIdx = if (from == null) -1 else pages.indexOf(from)
         val toIdx = pages.indexOf(target)
@@ -1085,7 +1116,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun buildGlassBackground(): View {
         // 跟随系统夜间且天黑：背景图不生效（夜里锁温和/激进，白天档的东西夜里一概不掺和）
-        val nightFollow = AppTheme.isFollowingNight(this) && AppTheme.isSystemDark(this)
+        val nightFollow = isNightNow()
         if (isCustomBackgroundOn() && !nightFollow) {
             val bmp = loadCustomBgBitmap()
             if (bmp != null) return object : View(this) {
@@ -1214,30 +1245,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildBottomNav(): LinearLayout {
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dpToPx(6f), dpToPx(6f), dpToPx(6f), dpToPx(6f))
-            background = roundedBg(alphaOf(palette.card, 242), 28f, palette.divider)
+    /**
+     * 底部导航：用 JellySegments 画，选中格底下有块圆角滑块，点哪个字滑到哪儿。
+     * 之前是四个纯 TextView，点下去除了翻页没有任何反馈。
+     */
+    private fun buildBottomNav(): View {
+        val nav = JellySegments(this).apply {
+            labels = listOf("统计", "图标", "桌面", "设置")
+            equalWeights = true
+            outerPadDp = 5f
+            hPadDp = 4f
+            vPadDp = 12f
+            textSizeSp = 12.5f
+            boldOn = true
+            trackColor = alphaOf(palette.card, 242)
+            trackRadiusDp = 24f
+            thumbColor = palette.accentSoft
+            thumbRadiusDp = 20f
+            textColorOn = palette.accent
+            textColorOff = palette.textSecondary
+            setSelectionImmediate(0)
+            onPickChanged = { i ->
+                val page = listOf(homePage, appsPage, desktopPage, settingsPage)
+                    .getOrNull(i) ?: homePage
+                animateNavigate(page)
+            }
         }
-        navMonitor = navItem("统计") { animateNavigate(homePage) }
-        navApps = navItem("图标") { animateNavigate(appsPage) }
-        navDesktop = navItem("桌面") { animateNavigate(desktopPage) }
-        navSettings = navItem("设置") { animateNavigate(settingsPage) }
-        nav.addView(navMonitor, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-        nav.addView(navApps, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-        nav.addView(navDesktop, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-        nav.addView(navSettings, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+        nav.background = roundedBg(alphaOf(palette.card, 242), 28f, palette.divider)
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(46f)
+        )
+        nav.layoutParams = lp
         return nav
-    }
-
-    private fun navItem(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
-        text = label
-        textSize = 12f
-        gravity = Gravity.CENTER
-        setTextColor(palette.textSecondary)
-        setOnClickListener { onClick() }
     }
 
     // ---------- 设置页：分组条目 + 点击弹窗（每次进入重建，数值永远是最新的） ----------
@@ -1714,7 +1753,11 @@ class MainActivity : AppCompatActivity() {
     /** 等果冻滑完（230ms）再干活：重建界面/截屏要是抢在动画中间，动画就被拆了。
      *  Activity 没有 View.postDelayed，这里统一走主线程 Handler。 */
     private fun afterJelly(block: () -> Unit) {
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(block, 260)
+        android.util.Log.i("ThemeReveal", "afterJelly 排队")
+        uiHandler.postDelayed({
+            android.util.Log.i("ThemeReveal", "afterJelly 到点执行")
+            block()
+        }, 260)
     }
 
     /** 分段控件：两个选项就用它，别再做二级菜单（滑块带果冻滑动，见 JellySegments） */
@@ -2213,27 +2256,32 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dpToPx(14f), 0, dpToPx(14f))
         }
         followRow.addView(TextView(this).apply {
-            text = "跟随系统夜间"
+            text = "明暗模式"
             textSize = 13f
             setTextColor(palette.textPrimary)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        followRow.addView(JellySwitch(this).apply {
-            setCheckedImmediate(AppTheme.isFollowingNight(this@MainActivity))
-            onCheckedChange = { on ->
-                if (on != AppTheme.isFollowingNight(this@MainActivity)) {
-                    // 等果冻滑完（230ms）再截屏换主题，不然动画刚起步就被 recreate 拆了
-                    postDelayed({ toggleFollowNight(centerInContent(this)) }, 260)
-                }
+        // 明暗模式三选一：白天 / 黑夜 / 跟随系统。一个值决定明暗，不再有开关叠加。
+        followRow.addView(segmentControl(
+            listOf("白天", "黑夜", "跟随系统"),
+            AppTheme.readMode(this)
+        ) { which, seg ->
+            if (which == AppTheme.readMode(this@MainActivity)) return@segmentControl
+            afterJelly {
+                AppTheme.saveMode(this, which)
+                fadeRecreate()
             }
-        })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f))
         settingsGroupBox?.addView(followRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
-        if (palette.isDark) {
-            // 夜间温和/激进：只在当前真处于夜间时出现（直接选夜间，或跟随系统夜间且天黑）。
+        // 夜间档只在真会用到时出现：白天 / 跟随且天还亮着，都没必要占位
+        val modeNow = AppTheme.readMode(this)
+        val showNightRow = modeNow == AppTheme.MODE_NIGHT ||
+            (modeNow == AppTheme.MODE_FOLLOW && AppTheme.isSystemDark(this))
+        if (showNightRow) {
             // 温和=DIM 深灰，激进=DARK 纯黑。跟随夜间时改的是夜间档，直接选夜间时改的是白天档——
             // 以前这里两个都写白天档，晚上跟随状态下切了没反应，就是那个死开关的病根。
-            val editingNight = AppTheme.isFollowingNight(this) && AppTheme.isSystemDark(this)
+            val editingNight = isNightNow()
             settingsGroupBox?.addView(View(this).apply { setBackgroundColor(palette.divider) },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
             val nightRow = LinearLayout(this).apply {
@@ -2247,19 +2295,19 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(palette.textPrimary)
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             fun makeNightSeg(): View = run {
-                val cur = if (editingNight) AppTheme.readNightAppearance(this)
-                    else AppTheme.readAppearance(this)
+                // 这条分段管的只有"夜间用哪档"，一律读夜间档位。
+                // 之前分了 editingNight 分支去读主档 —— 主档是白天档，永远不是 DARK，
+                // 结果保存明明写进 night_appearance，重建后滑块却弹回「温和」。
+                val cur = AppTheme.readNightAppearance(this)
                 segmentControl(
                     listOf("温和", "激进"),
                     if (cur == AppTheme.APPEARANCE_DARK) 1 else 0
                 ) { which, seg ->
                     val id = if (which == 1) AppTheme.APPEARANCE_DARK else AppTheme.APPEARANCE_DIM
-                    // 先让滑块滑完，再截旧屏 + 重建，圆形扩散才接得上
+                    // 温和/激进只管"夜间用哪档"，一律写夜间档位，不动明暗模式
                     afterJelly {
-                        if (editingNight) AppTheme.saveNightAppearance(this, id)
-                        else AppTheme.save(this, id, AppTheme.readAccent(this))
-                        captureForReveal(centerInContent(seg))
-                        recreateKeepingPage()
+                        AppTheme.saveNightAppearance(this, id)
+                        fadeRecreate()
                     }
                 }
             }
@@ -2275,7 +2323,12 @@ class MainActivity : AppCompatActivity() {
         settingsRow("点击震动", vibrateLabel()) { showVibrateDialog() }
 
         settingsGroup("启动页")
-        settingsRow("打开时进入", if (startPage == 1) "图标" else "统计") { showStartPageDialog() }
+        settingsRow("打开时进入", when (startPage) {
+            1 -> "图标"
+            2 -> "桌面 · 横版"
+            3 -> "桌面 · 竖版"
+            else -> "统计"
+        }) { showStartPageDialog() }
 
         settingsGroup("数据")
         settingsRow("打开记录", recordLimitLabel()) { showOpenRecordsDialog() }
@@ -2449,8 +2502,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun showStartPageDialog() {
         showChoiceDialog(
-            "打开时进入", arrayOf("统计（数据面板）", "图标（应用列表）"), startPage,
-            hint = "每次点开 App 先落在哪一页。改完立即生效。"
+            "打开时进入",
+            arrayOf("统计（数据面板）", "图标（应用列表）", "桌面 · 横版", "桌面 · 竖版"),
+            startPage,
+            hint = "每次点开 App 先落在哪一页。「桌面 · 横版」和「桌面 · 竖版」会顺手把桌面切到对应那套布局。"
         ) { which ->
             startPage = which
             getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
@@ -2503,8 +2558,8 @@ class MainActivity : AppCompatActivity() {
         settingsGroupBox = box
     }
 
-    private fun settingsRow(title: String, value: String, onClick: () -> Unit) {
-        val box = settingsGroupBox ?: return
+    private fun settingsRow(title: String, value: String, onClick: () -> Unit): View? {
+        val box = settingsGroupBox ?: return null
         if (box.childCount > 0) {
             box.addView(View(this).apply { setBackgroundColor(palette.divider) },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
@@ -2534,6 +2589,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textTertiary)
         })
         box.addView(row)
+        return row
     }
 
     private fun sortModeLabel(): String = when (NotifyCore.getSortMode(this)) {
@@ -2693,7 +2749,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showAppearanceDialog() {
         val order = AppTheme.appearanceOrder
-        val atNight = AppTheme.isFollowingNight(this) && AppTheme.isSystemDark(this)
+        val atNight = false   // 背景只编辑白天档，夜里跟随/黑夜都由「明暗模式」决定，这里不再需要夜间分支
         val active = AppTheme.readAppearance(this)
         // DIM（温和灰）不在列表里，当前是它时把「夜间」高亮
         val activeShown = if (active == AppTheme.APPEARANCE_DIM) AppTheme.APPEARANCE_DARK else active
@@ -2717,17 +2773,28 @@ class MainActivity : AppCompatActivity() {
                 return@showChoiceDialog
             }
             val id = order[which]
-            val changed = id != active || isCustomBackgroundOn()
+            val hadCustomBg = isCustomBackgroundOn()
+            // 判断"画面会不会真的变"只能靠内存值比：
+            // AppTheme.save 用的是 apply()，异步写盘，紧接着回读拿到的还是旧值，
+            // 拿回读结果比较的话两边永远相等，动画永远不播。
+            val visibleChange = if (atNight) {
+                // 跟随夜间且当前是夜里：只有选中夜间档才会真的变
+                id == AppTheme.APPEARANCE_DIM || id == AppTheme.APPEARANCE_DARK
+            } else {
+                id != active
+            }
+            android.util.Log.i(
+                "ThemeReveal",
+                "背景选择: which=$which id=$id active=$active atNight=$atNight " +
+                    "visible=$visibleChange custom=${hadCustomBg} " +
+                    "mode=${AppTheme.readMode(this)} sysDark=${AppTheme.isSystemDark(this)}"
+            )
             clearCustomBackground()
             if (id != active) {
                 AppTheme.save(this, id, palette.accentId)
             }
-            // 颜色在 onCreate 里取，重建最省事；但要留在原页。
-            // 夜里跟随状态下改白天档不影响当前观感，不重建（免得看着像没反应又闪一下）
-            if (changed && !atNight) {
-                // 对话框里没有开关当圆心，圆就从屏幕中间长出来
-                centerOfContent()?.let { captureForReveal(it[0], it[1]) }
-                recreateKeepingPage()
+            if (visibleChange || hadCustomBg) {
+                fadeRecreate()
             }
         }
     }
@@ -2737,8 +2804,7 @@ class MainActivity : AppCompatActivity() {
             if (which != palette.accentId) {
                 // 只写强调色：别顺带把当前夜间档写进白天档
                 AppTheme.saveAccent(this, which)
-                centerOfContent()?.let { captureForReveal(it[0], it[1]) }
-                recreateKeepingPage()
+                fadeRecreate()
             }
         }
     }
@@ -2792,7 +2858,7 @@ class MainActivity : AppCompatActivity() {
             REQ_BG_IMAGE -> {
                 if (saveCustomBackground(uri)) {
                     Toast.makeText(this, "背景已换成你选的图", Toast.LENGTH_SHORT).show()
-                    recreateKeepingPage()
+                    fadeRecreate()
                 } else {
                     Toast.makeText(this, "这张图读不出来，换一张试试", Toast.LENGTH_SHORT).show()
                 }
@@ -3173,20 +3239,15 @@ class MainActivity : AppCompatActivity() {
      * 切「跟随系统夜间」。[origin] 是触发开关的圆心（content 根坐标系），
      * 传了就先截旧屏，重建后由 ThemeReveal 从这个圆心做圆形扩散换色。
      */
-    private fun toggleFollowNight(origin: FloatArray? = null) {
-        val follow = !AppTheme.isFollowingNight(this)
-        if (origin != null && origin[0] >= 0f) captureForReveal(origin[0], origin[1])
-        AppTheme.setFollowingNight(this, follow)
-        recreateKeepingPage()
-        Toast.makeText(
-            this,
-            if (follow) "已跟随系统：天黑锁定温和/激进，白天用你选的背景"
-            else "已关闭跟随，白天夜间都用你选的这档",
-            Toast.LENGTH_SHORT
-        ).show()
+    /** content 的中心，弹窗类切换没有具体控件可当圆心时用 */
+
+    /** 当前是否真的在夜间外观下（黑夜 = 恒真；跟随 = 看系统） */
+    private fun isNightNow(): Boolean = when (AppTheme.readMode(this)) {
+        AppTheme.MODE_NIGHT -> true
+        AppTheme.MODE_FOLLOW -> AppTheme.isSystemDark(this)
+        else -> false
     }
 
-    /** content 的中心，弹窗类切换没有具体控件可当圆心时用 */
     private fun centerOfContent(): FloatArray? {
         val content = findViewById<ViewGroup>(android.R.id.content) ?: return null
         if (content.width <= 0 || content.height <= 0) return null
@@ -3208,27 +3269,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 把当前界面拍成一张图，交给 ThemeReveal 在重建后播放 */
-    private fun captureForReveal(origin: FloatArray) {
-        if (origin[0] >= 0f) captureForReveal(origin[0], origin[1])
-    }
 
-    private fun captureForReveal(x: Float, y: Float) {
-        runCatching {
-            val content = findViewById<ViewGroup>(android.R.id.content) ?: return
-            if (content.width <= 0 || content.height <= 0) {
-                android.util.Log.w("ThemeReveal", "capture: content 还没量出尺寸，跳过")
-                return
-            }
-            val bmp = android.graphics.Bitmap.createBitmap(
-                content.width, content.height, android.graphics.Bitmap.Config.ARGB_8888
-            )
-            content.draw(android.graphics.Canvas(bmp))
-            android.util.Log.d("ThemeReveal", "capture: 截到 ${content.width}x${content.height} @$x,$y")
-            ThemeReveal.schedule(bmp, x, y)
-        }.onFailure {
-            android.util.Log.w("ThemeReveal", "capture 失败: ${it.message}")
-        }
-    }
 
     /** 夜间模式下弹窗走深色主题，否则白底在暗环境里太刺眼 */
     private fun newDialog(): android.app.AlertDialog.Builder =
@@ -4929,7 +4970,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateNav(page: View) {
-        if (!::navMonitor.isInitialized) return
+        if (!::bottomNav.isInitialized) return
         val active = when (page) {
             homePage -> 0
             appsPage -> 1
@@ -4937,13 +4978,8 @@ class MainActivity : AppCompatActivity() {
             settingsPage, aboutPage, guidePage -> 3
             else -> 0
         }
-        val items = listOf(navMonitor to 0, navApps to 1, navDesktop to 2, navSettings to 3)
-        for ((view, index) in items) {
-            val on = active == index
-            view.background = if (on) roundedBg(palette.accentSoft, 24f) else null
-            view.setTextColor(if (on) palette.accent else palette.textSecondary)
-            view.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-        }
+        // 导航本身就是 JellySegments，选中态它自己画，这里只同步位置
+        (bottomNav as? JellySegments)?.setSelectionImmediate(active)
     }
 
     private fun toggleService() {

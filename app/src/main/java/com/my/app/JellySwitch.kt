@@ -64,7 +64,11 @@ class JellySwitch(context: Context) : View(context) {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density + 0.5f).toInt()
 
+    /** 正在跑的动画。连点时不取消上一个，两个动画会同时推 pos，圆点看着在抽搐 */
+    private var running: ValueAnimator? = null
+
     private fun animateTo(target: Float) {
+        running?.cancel()
         val start = pos
         val overshoot = OvershootInterpolator(1.2f)
         val anim = ValueAnimator.ofFloat(0f, 1f)
@@ -86,7 +90,14 @@ class JellySwitch(context: Context) : View(context) {
                 invalidate()
             }
         })
+        running = anim
         anim.start()
+    }
+
+    override fun onDetachedFromWindow() {
+        running?.cancel()
+        running = null
+        super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {

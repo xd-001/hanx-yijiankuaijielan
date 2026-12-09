@@ -75,7 +75,7 @@ data class AppTheme(
             APPEARANCE_LIGHT, APPEARANCE_WARM, APPEARANCE_GREEN,
             APPEARANCE_SKY, APPEARANCE_ROSE, APPEARANCE_LAVENDER,
             APPEARANCE_PEACH, APPEARANCE_TEAL, APPEARANCE_LATTE,
-            APPEARANCE_DARK, APPEARANCE_GRAPHITE
+            APPEARANCE_GRAPHITE
         )
         /** 按 ID 顺序排。夜间温和/夜间激进在列表里合并成一个「夜间」（DARK 纯黑），
          *  DIM（温和灰）不在列表里，由设置页的 温和/激进 分段开关切换。 */
@@ -124,6 +124,31 @@ data class AppTheme(
             intArrayOf(Color.parseColor("#F5E9FA"), Color.parseColor("#2E1535"))
         )
 
+        // ---- 明暗模式三档：白天 / 黑夜 / 跟随系统 ----
+        const val MODE_DAY = 0
+        const val MODE_NIGHT = 1
+        const val MODE_FOLLOW = 2
+
+        /** 老版本是「跟随系统」布尔 + 背景里混着夜间档，这里自动迁移一次 */
+        fun readMode(context: Context): Int {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val stored = prefs.getInt("appearance_mode", -1)
+            if (stored in 0..2) return stored
+            val legacy = when {
+                prefs.getBoolean("follow_system_night", false) -> MODE_FOLLOW
+                readAppearance(context) == APPEARANCE_DIM ||
+                    readAppearance(context) == APPEARANCE_DARK -> MODE_NIGHT
+                else -> MODE_DAY
+            }
+            prefs.edit().putInt("appearance_mode", legacy).apply()
+            return legacy
+        }
+
+        fun saveMode(context: Context, mode: Int) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt("appearance_mode", mode.coerceIn(0, 2)).apply()
+        }
+
         fun readAppearance(context: Context): Int {
             val v = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getInt(KEY_APPEARANCE, APPEARANCE_LIGHT)
@@ -138,9 +163,14 @@ data class AppTheme(
             return if (v in ACCENTS.indices) v else ACCENT_PURPLE
         }
 
-        /** 合法性归一：DIM 是 温和/激进 分段写进来的合法档；其他非法值回白天 */
+        /**
+         * 合法性归一。注意 appearanceOrder 只是「背景列表的展示顺序」，
+         * 不包括夜间档 —— 拿它当合法值白名单，会把 DARK 判成非法、
+         * 归一成白天（0），这就是激进反复失效的根源。夜间档（DIM/DARK）
+         * 是合法档位，永远直接放行。
+         */
         fun normalizeAppearance(v: Int): Int = when {
-            v == APPEARANCE_DIM -> v
+            v == APPEARANCE_DIM || v == APPEARANCE_DARK -> v
             v in appearanceOrder -> v
             else -> APPEARANCE_LIGHT
         }
@@ -165,12 +195,6 @@ data class AppTheme(
             return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES
         }
 
-        fun isFollowingNight(context: Context): Boolean =
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getBoolean(KEY_FOLLOW_NIGHT, false)
-
-        /** 跟随时深色时段用哪一档：可以是任何背景（含雾蓝/淡紫这类浅色），
-         *  夜里选什么夜里就长什么样；默认纯夜间 */
         fun readNightAppearance(context: Context): Int {
             val v = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getInt("night_appearance", APPEARANCE_DARK)
@@ -182,26 +206,15 @@ data class AppTheme(
                 .putInt("night_appearance", appearance).apply()
         }
 
-        fun setFollowingNight(context: Context, follow: Boolean) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putBoolean(KEY_FOLLOW_NIGHT, follow).apply()
-        }
-
-        /**
-         * 跟随系统夜间：天黑锁定「温和/激进」二选一（夜里必须是深色，别的档位不生效），
-         * 天亮回到白天档。白天档随便选——想白天用夜间也行，想夜里用浅色就把跟随关了。
-         */
         fun current(context: Context): AppTheme {
             val accent = readAccent(context)
-            if (!isFollowingNight(context)) return build(readAppearance(context), accent)
-
-            if (isSystemDark(context)) {
-                // 夜间档只认温和/激进；历史遗留的浅色档位一律当激进处理
-                val night = readNightAppearance(context)
-                val pinned = if (night == APPEARANCE_DIM) APPEARANCE_DIM else APPEARANCE_DARK
-                return build(pinned, accent)
+            val night = readNightAppearance(context)
+            return when (readMode(context)) {
+                MODE_NIGHT -> build(night, accent)
+                MODE_FOLLOW -> if (isSystemDark(context)) build(night, accent)
+                    else build(readAppearance(context), accent)
+                else -> build(readAppearance(context), accent)
             }
-            return build(readAppearance(context), accent)
         }
 
         fun build(appearance: Int, accentId: Int): AppTheme {
