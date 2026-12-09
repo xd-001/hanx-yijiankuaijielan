@@ -2015,7 +2015,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 从收藏夹里挑一张套上去（任何 App 都能用），也能从相册导入新图；长按删除 */
     private fun showFavoritesDialog(targetPkg: String?) {
-        var list = AppIcons.favorites(this)
+        val list = AppIcons.favorites(this)
         val grid = GridView(this).apply {
             numColumns = 4
             verticalSpacing = dpToPx(6f)
@@ -2067,8 +2067,9 @@ class MainActivity : AppCompatActivity() {
                             NotifyCore.refreshNow(this@MainActivity)
                             WidgetUpdater.refreshAll(this@MainActivity)
                             refreshPreviews()
-                            list = AppIcons.favorites(this@MainActivity)
-                            this.notifyDataSetChanged()
+                            // 重建弹窗刷新列表（文件已删，重新读收藏夹）
+                            favoritesDialog?.dismiss()
+                            showFavoritesDialog(targetPkg)
                             Toast.makeText(this@MainActivity, "已删除", Toast.LENGTH_SHORT).show()
                         }
                         .setNegativeButton("取消", null)

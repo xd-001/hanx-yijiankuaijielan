@@ -299,6 +299,11 @@ object WidgetUpdater {
             .getString("selected_apps", "") ?: "")
             .split(",").filter { it.isNotEmpty() }
 
+    /** 图标覆盖/图标包变动后必须调用：这个缓存不清，插件会一直显示换之前的旧位图 */
+    fun invalidateIconCache() {
+        synchronized(iconCache) { iconCache.evictAll() }
+    }
+
     /** 插件图标位图缓存：build 每次重画最多 30 个格子，不缓存的话点一下高亮就全量解码一遍 */
     private val iconCache = LruCache<String, Bitmap>(48)
 
