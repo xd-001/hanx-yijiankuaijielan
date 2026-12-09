@@ -86,9 +86,12 @@ class MainActivity : AppCompatActivity() {
     private var donutPkgs: List<String?> = emptyList()
     /** 折线当前聚焦的应用，null = 全部 */
     private var selectedPkg: String? = null
-    /** 桌面插件布局：每行几个、几行（系统不给拖尺寸，只能这里定） */
+    /** 桌面插件布局：每行几个、几行（拿不到拉伸尺寸时的兜底值，实际以拉伸为准） */
     private var widgetCols = 8
     private var widgetRows = 2
+    /** 竖版实际拉伸出的行列（WidgetUpdater 每次上墙都会写回来） */
+    private var tallCols = 3
+    private var tallRows = 10
     /** 桌面槽位：下标是槽位号，值是包名（null 表示空位） */
     private val widgetSlots = arrayOfNulls<String>(30)
     /** 统计页四张卡的顺序：0 预览 / 1 占比 / 2 趋势 / 3 排名 */
@@ -114,6 +117,10 @@ class MainActivity : AppCompatActivity() {
     private var listCountRange = 0
     /** 存储键前缀随套切换 */
     private fun slotKey(i: Int) = if (deskSet == 0) "wide_slot_$i" else "tall_slot_$i"
+
+    /** 当前那套桌面（横/竖）实际能显示的格子数；槽位池上限 30 */
+    private fun widgetDisplayCapacity(): Int =
+        minOf(if (deskSet == 0) widgetCols * widgetRows else tallCols * tallRows, 30)
 
     /** 按当前 deskSet 重新读一遍槽位（切换横竖、保存后调用） */
     private fun loadWidgetSlots() {
@@ -249,10 +256,12 @@ class MainActivity : AppCompatActivity() {
             else if (widgetBgDark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
         }
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
-        widgetCols = prefs.getInt("widget_cols", 7).coerceIn(4, 10)
+        widgetCols = prefs.getInt("widget_cols", 7).coerceIn(2, 10)
         pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 3)
         widgetFollowNotify = prefs.getBoolean("widget_follow_notify", false)
-        widgetRows = prefs.getInt("widget_rows", 3).coerceIn(1, 3)
+        widgetRows = prefs.getInt("widget_rows", 3).coerceIn(1, 10)
+        tallCols = prefs.getInt("tall_cols", 3).coerceIn(1, 3)
+        tallRows = prefs.getInt("tall_rows", 10).coerceIn(1, 10)
         deskSet = prefs.getInt("desk_set", 0)
 
         // 一次性迁移：横竖分家之前只有 widget_slot_*，统一搬进 wide_slot_*
@@ -1465,41 +1474,8 @@ class MainActivity : AppCompatActivity() {
         widgetPreview = desktopPreview
         desktopPage.addView(desktopPreview)
 
-        // 每行几个
-        val colBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dpToPx(10f), 0, dpToPx(4f))
-        }
-        val colLabel = TextView(this).apply {
-            text = "每行 $widgetCols 个"
-            textSize = 13f
-            setTextColor(palette.textPrimary)
-        }
-        val colSeek = SeekBar(this).apply {
-            max = 10
-            progress = widgetCols
-            // 最小 4
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
-                    if (!fromUser) return
-                    val v = progress.coerceAtLeast(4)
-                    widgetCols = v
-                    colLabel.text = "每行 $v 个"
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {
-                    saveData()
-                    WidgetUpdater.refreshAll(this@MainActivity)
-                    buildDesktopPage()
-                }
-            })
-        }
-        disallowParentIntercept(colSeek)
-        colBox.addView(colLabel)
-        colBox.addView(colSeek)
-        desktopPage.addView(colBox)
-
-        // 「显示几行」已删：行数由拉伸插件决定，拉扁就是一排（见 WidgetUpdater.measureGrid）
+        // 「每行几个」「显示几行」都已删：行列由拉伸插件决定
+        // （横版列数两档 7/10、行数 1~10；竖版列数 1~3、行数 1~10，见 WidgetUpdater.measureGrid）
 
         // 槽位列表
         desktopPage.addView(TextView(this).apply {
@@ -1508,7 +1484,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textSecondary)
             setPadding(0, dpToPx(6f), 0, dpToPx(6f))
         })
-        val capacity = widgetCols * widgetRows
+        val capacity = widgetDisplayCapacity()
         val ordered = NotifyCore.orderedForDisplay(this)
         val slotBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (i in 0 until capacity) {
@@ -2087,7 +2063,7 @@ class MainActivity : AppCompatActivity() {
         )
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(TextView(this@showFavoritesDialog).apply {
+            addView(TextView(this@MainActivity).apply {
                 text = "点一下套用 · 长按删除"
                 textSize = 12f
                 gravity = Gravity.CENTER
@@ -2286,7 +2262,7 @@ class MainActivity : AppCompatActivity() {
         settingsGroup("其他")
         settingsRow("错误日志", "${CrashLog.files(this).size} 条") { showCrashLogDialog() }
         settingsRow("使用说明", "怎么用 / 自启 / 锁任务") { showPage(guidePage) }
-        settingsRow("桌面插件", "横版 4×2 / 竖版 2×4") { showWidgetTip() }
+        settingsRow("桌面插件", "横版 / 竖版，自由拉伸") { showWidgetTip() }
         settingsRow("关于", "v${appVersion()} · 更新记录") { showPage(aboutPage) }
     }
 
@@ -2462,7 +2438,8 @@ class MainActivity : AppCompatActivity() {
             .setTitle("添加桌面插件")
             .setMessage(
                 "长按桌面空白处 → 小组件 / 插件 → 找到「快捷通知」→ 选横版或竖版拖到桌面。\n\n" +
-                    "横版 4×2 放 16 个图标，竖版 2×4 放 8 个，都比桌面图标一行 4 个密。\n\n" +
+                    "拖插件边缘自由拉伸：宽定每行个数、高定行数（横版最多 10 行 × 10 列，竖版最多 3 列 × 10 行），" +
+                    "拉成一排或一列都行；装不下的先藏起来，拉回去自动出现。\n\n" +
                     "插件内容与通知栏同源：改了列表、换了应用，插件会自动跟着变。"
             )
             .setPositiveButton("知道了", null)
@@ -3169,10 +3146,10 @@ class MainActivity : AppCompatActivity() {
         }
         // 按实际配置取：槽位映射优先，没配过的位置用通知栏顺序兜底
         val ordered = NotifyCore.orderedForDisplay(this)
-        // 预览要跟当前编辑的那一套对齐：横版按用户设置，竖版固定 3 列 × 10 行
+        // 预览要跟当前编辑的那一套对齐：横竖都按实际拉伸出的行列（WidgetUpdater 写回）
         val tallMode = if (forTall >= 0) forTall == 1 else deskSet == 1
-        val pvCols = if (!tallMode) widgetCols else 3
-        val pvRows = if (!tallMode) widgetRows else 10
+        val pvCols = if (!tallMode) widgetCols else tallCols
+        val pvRows = if (!tallMode) widgetRows else tallRows
         val capacity = pvCols * pvRows
         val merged = (0 until capacity).map { widgetSlots.getOrNull(it) ?: ordered.getOrNull(it) }
         // 摆位和上墙同规则：连续铺满就均分行，手动留过空洞照原位
@@ -3258,14 +3235,14 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, dpToPx(16f), 0, dpToPx(16f))
             })
         }
-        // 竖版只有 3 列，撑满整行会把图标拉得很散；按实际列宽收窄并居中
+        // 竖版列数少，撑满整行会把图标拉得很散；按实际列宽收窄并居中
         if (forTall == 1) {
             val warp = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
             }
             warp.addView(box, LinearLayout.LayoutParams(
-                dpToPx(3 * 56f + 24f), LinearLayout.LayoutParams.WRAP_CONTENT
+                dpToPx(pvCols * 56f + 24f), LinearLayout.LayoutParams.WRAP_CONTENT
             ))
             return warp
         }
@@ -3300,8 +3277,8 @@ class MainActivity : AppCompatActivity() {
             val v = arr.optString(i, "")
             widgetSlots[i] = if (v.isEmpty() || v == "null") null else { count++; v }
         }
-        widgetCols = prefs.getInt("widget_slots_backup_cols", widgetCols).coerceIn(4, 10)
-        widgetRows = prefs.getInt("widget_slots_backup_rows", widgetRows).coerceIn(1, 3)
+        widgetCols = prefs.getInt("widget_slots_backup_cols", widgetCols).coerceIn(2, 10)
+        widgetRows = prefs.getInt("widget_slots_backup_rows", widgetRows).coerceIn(1, 10)
         saveData()
         WidgetUpdater.refreshAll(this)
         buildDesktopPage()
@@ -3350,8 +3327,8 @@ class MainActivity : AppCompatActivity() {
     private fun loadPreset(index: Int) {
         val arr = readPresets()
         val obj = arr.optJSONObject(index) ?: return
-        widgetCols = obj.optInt("cols", 8).coerceIn(4, 10)
-        widgetRows = obj.optInt("rows", 2).coerceIn(1, 3)
+        widgetCols = obj.optInt("cols", 8).coerceIn(2, 10)
+        widgetRows = obj.optInt("rows", 2).coerceIn(1, 10)
         val slots = obj.optJSONArray("slots")
         for (i in widgetSlots.indices) {
             val v = slots?.optString(i, "") ?: ""
@@ -3443,7 +3420,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 把动作放进第一个空格子；满了就提示 */
     private fun addActionToFirstEmptySlot(actionId: String) {
-        val capacity = widgetCols * widgetRows
+        val capacity = widgetDisplayCapacity()
         val empty = (0 until capacity).firstOrNull { widgetSlots.getOrNull(it) == null }
             ?: (0 until capacity).firstOrNull { widgetSlots.getOrNull(it) != actionId }
         if (empty == null) {
@@ -3468,7 +3445,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 覆盖前先问一句 —— 这个操作不可撤销，误触代价太大 */
     private fun confirmCopyFromNotification() {
-        val capacity = widgetCols * widgetRows
+        val capacity = widgetDisplayCapacity()
         val filled = (0 until capacity).count { widgetSlots.getOrNull(it) != null }
         val msg = if (filled == 0) {
             "按通知栏顺序填满 $capacity 个格子。"
@@ -3488,7 +3465,7 @@ class MainActivity : AppCompatActivity() {
         // 覆盖前先留一份快照，后悔了能退回来
         backupSlots()
         val ordered = NotifyCore.orderedForDisplay(this)
-        val capacity = widgetCols * widgetRows
+        val capacity = widgetDisplayCapacity()
         for (i in widgetSlots.indices) {
             widgetSlots[i] = if (i < capacity) ordered.getOrNull(i) else null
         }
@@ -3518,7 +3495,8 @@ class MainActivity : AppCompatActivity() {
         val toWidget = target == TARGET_WIDGET
         val isTall = toWidget && deskSet == 1
         // 竖版骨架固定 3 列 × 10 行；横版按用户行列（槽位池上限 30）
-        val capacity = if (isTall) 30 else widgetCols * widgetRows
+        // 显示容量按当前拉伸结果（横版两档列 × 行数 / 竖版列数 × 行数），槽位池上限 30
+        val capacity = if (isTall) minOf(tallCols * tallRows, 30) else minOf(widgetCols * widgetRows, 30)
         val poolCap = 30
 
         // 另一处的已选集合，用于交叉提示（桌面 → 通知栏；通知栏 → 横竖两套槽位都算）
@@ -3824,7 +3802,7 @@ class MainActivity : AppCompatActivity() {
         if (from >= widgetSlots.size || to >= widgetSlots.size) return
         // 没单独指定过的位置，先按当前显示顺序固化下来，再交换
         val ordered = NotifyCore.orderedForDisplay(this)
-        val capacity = widgetCols * widgetRows
+        val capacity = widgetDisplayCapacity()
         for (i in 0 until capacity) {
             if (widgetSlots[i] == null) {
                 widgetSlots[i] = ordered.getOrNull(i)
@@ -6303,10 +6281,12 @@ class MainActivity : AppCompatActivity() {
             else if (widgetBgDark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
         }
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
-        widgetCols = prefs.getInt("widget_cols", 7).coerceIn(4, 10)
+        widgetCols = prefs.getInt("widget_cols", 7).coerceIn(2, 10)
         pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 3)
         widgetFollowNotify = prefs.getBoolean("widget_follow_notify", false)
-        widgetRows = prefs.getInt("widget_rows", 3).coerceIn(1, 3)
+        widgetRows = prefs.getInt("widget_rows", 3).coerceIn(1, 10)
+        tallCols = prefs.getInt("tall_cols", 3).coerceIn(1, 3)
+        tallRows = prefs.getInt("tall_rows", 10).coerceIn(1, 10)
         deskSet = prefs.getInt("desk_set", 0)
 
         // 一次性迁移：横竖分家之前只有 widget_slot_*，统一搬进 wide_slot_*

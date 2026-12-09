@@ -18,13 +18,10 @@ import android.widget.RemoteViews
  */
 object WidgetUpdater {
 
-    private const val SLOT_POOL = 30        // 槽位池 30 个：横版 10×3 / 竖版 3×10
     private const val MAX_COLS = 10
     /** 竖版骨架是 3 列 —— 行优先折行时步长不同，不能沿用 MAX_COLS */
     private const val TALL_COLS = 3
     private const val MAX_ROWS = 10
-    /** 横版骨架只有 3 行（wc_row0~2） */
-    private const val WIDE_MAX_ROWS = 3
     /** 单个格子一格的理想尺寸（dp），用来把插件实际宽高换算成行列数 */
     private const val CELL_DP = 46
 
@@ -81,13 +78,13 @@ object WidgetUpdater {
     ): RemoteViews {
         val layoutRes = if (wide) R.layout.widget_quick_wide else R.layout.widget_quick_tall
         val rv = RemoteViews(context.packageName, layoutRes)
-        val slots = SLOT_POOL
         val prefix = "wc"
+        // 骨架格子总量：横版 10×10、竖版 3×10，摆位前全部先藏
+        val slotCount = if (wide) MAX_COLS * MAX_ROWS else TALL_COLS * MAX_ROWS
 
-        // 按这个实例的拉伸结果算行数、按宽度定列数
-        val (baseCols, rows) = measureGrid(context, appWidgetId)
-        var cols = baseCols
-        var capacity = cols * rows
+        // 按这个实例的拉伸结果算行数、列数
+        val (cols, rows) = measureGrid(context, appWidgetId)
+        val capacity = cols * rows
         val res = context.resources
         val pkgName = context.packageName
         val pm = context.packageManager
@@ -95,30 +92,28 @@ object WidgetUpdater {
         // 槽位优先、通知栏兜底 —— 必须和桌面页预览用同一套取数规则，
         // 否则预览和实际上墙的内容会不一致（曾经就是两边各读一份）
         val slotPrefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        // 拉伸后的行数写回设置，App 内预览和槽位编辑跟着实际走
-        if (wide && rows != slotPrefs.getInt("widget_rows", 3)) {
-            slotPrefs.edit().putInt("widget_rows", rows).apply()
+        // 拉伸后的行列写回设置，App 内预览和槽位编辑跟着实际走
+        if (wide) {
+            if (rows != slotPrefs.getInt("widget_rows", 3)) {
+                slotPrefs.edit().putInt("widget_rows", rows).apply()
+            }
+        } else {
+            if (rows != slotPrefs.getInt("tall_rows", MAX_ROWS)) {
+                slotPrefs.edit().putInt("tall_rows", rows).apply()
+            }
+            if (cols != slotPrefs.getInt("tall_cols", TALL_COLS)) {
+                slotPrefs.edit().putInt("tall_cols", cols).apply()
+            }
         }
+        val slotKeyPrefix = if (wide) "wide_slot" else "tall_slot"
         val fallback = selectedApps(context)
         val apps = ArrayList<String?>(capacity)
         for (i in 0 until capacity) {
             // 横竖各存一套：横版读 wide_slot_*，竖版读 tall_slot_*
-            val prefix = if (wide) "wide_slot" else "tall_slot"
-            val configured = slotPrefs.getString("${prefix}_$i", null)
+            val configured = slotPrefs.getString("${slotKeyPrefix}_$i", null)
             apps.add(configured ?: fallback.getOrNull(i))
         }
-        // 装不下就加列兜底：拉伸把行数压小时图标换小不换丢，10 列是骨架极限
-        if (wide) {
-            while (cols < MAX_COLS && apps.count { it != null } >= capacity && fallback.size > capacity) {
-                cols++
-                val newCap = cols * rows
-                while (apps.size < newCap) {
-                    val i = apps.size
-                    apps.add(slotPrefs.getString("wide_slot_$i", null) ?: fallback.getOrNull(i))
-                }
-                capacity = newCap
-            }
-        }
+        // 装不下就藏：拉小只显示放得下的那部分，拉回去自动补齐（槽位数据不动）
         val filled = apps.count { it != null }
         android.util.Log.d(
             "QuickWidget",
@@ -152,8 +147,8 @@ object WidgetUpdater {
             if (rowId != 0) rv.setViewVisibility(rowId, if (r < usedRows) View.VISIBLE else View.GONE)
         }
 
-        // 先把 30 个格子全部藏掉，再按行列放可见的
-        for (i in 0 until slots) {
+        // 先把骨架格子全部藏掉，再按行列放可见的
+        for (i in 0 until slotCount) {
             val id = res.getIdentifier("$prefix$i", "id", pkgName)
             if (id != 0) rv.setViewVisibility(id, View.GONE)
         }
@@ -225,29 +220,40 @@ object WidgetUpdater {
     }
 
     /**
-     * 列数行数从实例的拉伸结果来。
-     *
-     * 行数跟高度走：拖边拉伸决定几行，拉扁成一条就是 1 行 ——
-     * 不再用 App 内的「显示几行」设置（已删，两个入口会打架）。
-     * 列数按宽度分两档；行数不够装时 build 里会再加列兜底。
+     * 行列数从实例的拉伸结果来：宽定列、高定行，一格 46dp 四舍五入。
+     * 横版列数保持两档（≤350dp 7 列，更宽 10 列）—— 就是「往左拉」那套，不动；
+     * 行数放开到 10 行，往上拉不再卡在 3 行。
+     * 竖版同一套折算，只是骨架上限 3 列：拉窄到一列、拉扁到一行都行。
+     * 拿不到尺寸时退回设置里存的值。
      */
     private fun measureGrid(context: Context, appWidgetId: Int): Pair<Int, Int> {
         val prefs = context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         val isTallNow = appWidgetId in tallWidgetIds(context)
-        // 竖版骨架固定 3 列 × 10 行
-        if (isTallNow) return TALL_COLS to MAX_ROWS
-
         val opts = runCatching {
             AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId)
         }.getOrNull()
         val wDp = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
         val hDp = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
 
+        if (isTallNow) {
+            val cols = if (wDp > 0) {
+                ((wDp + CELL_DP / 2) / CELL_DP).coerceIn(1, TALL_COLS)
+            } else {
+                prefs.getInt("tall_cols", TALL_COLS).coerceIn(1, TALL_COLS)
+            }
+            val rows = if (hDp > 0) {
+                ((hDp + CELL_DP / 2) / CELL_DP).coerceIn(1, MAX_ROWS)
+            } else {
+                prefs.getInt("tall_rows", MAX_ROWS).coerceIn(1, MAX_ROWS)
+            }
+            return cols to rows
+        }
+
         // 行数按高度折算（一格 46dp，四舍五入）；拿不到高度时退回旧设置
         val rows = if (hDp > 0) {
-            ((hDp + CELL_DP / 2) / CELL_DP).coerceIn(1, WIDE_MAX_ROWS)
+            ((hDp + CELL_DP / 2) / CELL_DP).coerceIn(1, MAX_ROWS)
         } else {
-            prefs.getInt("widget_rows", 3).coerceIn(1, WIDE_MAX_ROWS)
+            prefs.getInt("widget_rows", 3).coerceIn(1, MAX_ROWS)
         }
 
         // 列数两档：窄（≤4 格 ≈ 310dp）→ 7 列；宽（≥5 格）→ 10 列。

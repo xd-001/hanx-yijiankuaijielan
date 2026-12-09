@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  桌面插件：30 个槽位池（3 行 × 10 格）。
-  实际显示几行几列由 onAppWidgetOptionsChanged 按尺寸算出来，
-  用不到的格子会被 GONE 掉 —— 这样拉大就能多放几个，拉小就少放。
+  桌面插件（横版）：10 行 × 10 格骨架（100 个格子，槽位池仍 30）。
+  实际显示几行几列由 onAppWidgetOptionsChanged 按尺寸算出来：
+  高定行（1~10）、宽定列（两档 7/10），用不到的格子会被 GONE 掉 ——
+  拉大就多放几个，拉小装不下的藏起来，拉回去自动补齐。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
@@ -53,5 +54,103 @@
         <ImageView android:id="@+id/wc27" style="@style/WidgetIcon" />
         <ImageView android:id="@+id/wc28" style="@style/WidgetIcon" />
         <ImageView android:id="@+id/wc29" style="@style/WidgetIcon" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/wc_row3" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+        <ImageView android:id="@+id/wc30" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc31" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc32" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc33" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc34" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc35" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc36" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc37" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc38" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc39" style="@style/WidgetIcon" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/wc_row4" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+        <ImageView android:id="@+id/wc40" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc41" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc42" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc43" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc44" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc45" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc46" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc47" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc48" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc49" style="@style/WidgetIcon" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/wc_row5" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+        <ImageView android:id="@+id/wc50" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc51" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc52" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc53" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc54" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc55" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc56" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc57" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc58" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc59" style="@style/WidgetIcon" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/wc_row6" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+        <ImageView android:id="@+id/wc60" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc61" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc62" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc63" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc64" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc65" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc66" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc67" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc68" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc69" style="@style/WidgetIcon" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/wc_row7" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+        <ImageView android:id="@+id/wc70" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc71" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc72" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc73" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc74" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc75" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc76" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc77" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc78" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc79" style="@style/WidgetIcon" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/wc_row8" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+        <ImageView android:id="@+id/wc80" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc81" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc82" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc83" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc84" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc85" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc86" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc87" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc88" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc89" style="@style/WidgetIcon" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/wc_row9" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
+        <ImageView android:id="@+id/wc90" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc91" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc92" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc93" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc94" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc95" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc96" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc97" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc98" style="@style/WidgetIcon" />
+        <ImageView android:id="@+id/wc99" style="@style/WidgetIcon" />
     </LinearLayout>
 </LinearLayout>
