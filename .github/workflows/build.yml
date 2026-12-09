@@ -53,31 +53,33 @@ jobs:
         KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       run: gradle assembleRelease
 
+    - name: Read version
+      id: ver
+      run: |
+        V=$(grep -oP 'versionName "\K[^"]+' app/build.gradle)
+        echo "version=$V" >> $GITHUB_OUTPUT
+
     - name: Upload APK (withIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19.9-带猫图标
+        name: 快捷通知-${{ steps.ver.outputs.version }}-带猫图标
         path: app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
 
     - name: Upload APK (noIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19.9-无图标
+        name: 快捷通知-${{ steps.ver.outputs.version }}-无图标
         path: app/build/outputs/apk/noIcons/release/app-noIcons-release.apk
 
     - name: Publish APK to Release
       if: github.ref == 'refs/heads/main'
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: v3.19.9
-        name: 快捷通知 3.19.9
+        tag_name: v${{ steps.ver.outputs.version }}
+        name: 快捷通知 ${{ steps.ver.outputs.version }}
         body: |
-          快捷通知 3.19.9（果冻动画提速 + 分段控件全面果冻化 + 竖版预览对齐桌面）
-          - 果冻动画 350ms → 230ms，去掉外层加减速（之前「先顿一下再冲」）
-          - 分段控件改成滑块会滑动的果冻版：图标页「图标包」「常用 APP」、设置页「夜间背景」、状态卡「位置」
-          - 统计页档位条（今日/8 小时/7 天/一个月/全部）和来源切换（合计/通知栏/桌面）也换成果冻，改档位不再重建整页
-          - 修：竖版预览和桌面上不一致——桌面的格子按可见行等分插件区域（图标少会被撑大），预览改成按插件实测宽高比还原
-          - 圆形扩散换色 440ms → 360ms，白天切背景/主题色也会播；加 ThemeReveal 排查日志
+          快捷通知 ${{ steps.ver.outputs.version }}
+          - 更新内容见应用内「设置 → 关于」的更新记录（AppInfo.changelog），以应用内为准
         files: |
           app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
           app/build/outputs/apk/noIcons/release/app-noIcons-release.apk
