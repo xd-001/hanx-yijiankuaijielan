@@ -96,7 +96,7 @@ class JellySwitch(context: Context) : View(context) {
         canvas.drawRoundRect(rect, h / 2f, h / 2f, paint)
 
         // 拇指直径 = 轨高 - 2×边距；行程中途拉长成胶囊
-        val pad = dp(2)
+        val pad = dp(2).toFloat()
         val d = h - 2 * pad
         val thumbW0 = d + stretch * dp(16)
         var thumbW = thumbW0
