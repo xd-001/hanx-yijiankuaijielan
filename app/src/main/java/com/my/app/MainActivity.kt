@@ -435,8 +435,14 @@ class MainActivity : AppCompatActivity() {
                 isChecked = AppIcons.catPackOn(this@MainActivity)
                 setOnCheckedChangeListener { _, checked ->
                     AppIcons.setCatPack(this@MainActivity, checked)
-                    NotifyCore.scheduleRefresh(this@MainActivity)
+                    // 三处缓存一起清 + 立即重刷，不然通知栏和插件还挂着旧位图
+                    NotifyCore.invalidateIconCache()
+                    IconCache.clear()
+                    WidgetUpdater.invalidateIconCache()
+                    NotifyCore.refreshNow(this@MainActivity)
+                    WidgetUpdater.refreshAll(this@MainActivity)
                     refreshUI()
+                    refreshPreviews()
                     Toast.makeText(
                         this@MainActivity,
                         if (checked) "猫猫图标包已开启，没适配的 App 保持原图" else "已恢复原图标",
@@ -1901,7 +1907,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("第 ${index + 1} 格")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> showPickAppDialog(index)
+                    0 -> showUnifiedPicker(TARGET_WIDGET)
                     1 -> showIconSourceDialog(currentPkg)
                     else -> {
                         widgetSlots[index] = null
@@ -1910,47 +1916,6 @@ class MainActivity : AppCompatActivity() {
                         buildDesktopPage()
                     }
                 }
-            }
-            .show()
-    }
-
-    /** 从已选应用里挑一个放进这个槽位 */
-    private fun showPickAppDialog(index: Int) {
-        val apps = selectedApps
-        if (apps.isEmpty()) {
-            Toast.makeText(this, "还没有已选的应用，先去图标页勾选", Toast.LENGTH_SHORT).show()
-            return
-        }
-        // 开了分身的应用，额外列一条「（分身）」，存成 pkg@999
-        val ids = ArrayList<String>(apps.size * 2)
-        val labels = ArrayList<String>(apps.size * 2)
-        val usedElsewhere = HashSet<String>()
-        for (i in widgetSlots.indices) {
-            val v = widgetSlots[i]
-            if (i != index && v != null) usedElsewhere.add(v)
-        }
-        for (pkg in apps) {
-            ids.add(pkg)
-            labels.add(appLabelOf(pkg) + if (usedElsewhere.contains(pkg)) "   ✓已用" else "")
-            if (AppCloner.hasClone(this, pkg)) {
-                val cid = AppCloner.cloneId(pkg)
-                ids.add(cid)
-                labels.add(appLabelOf(pkg) + "（分身）" + if (usedElsewhere.contains(cid)) "   ✓已用" else "")
-            }
-        }
-        // 快捷动作排在最前，跟应用区分开
-        val actionIds = QuickActions.ALL.map { it.id }
-        val actionLabels = QuickActions.ALL.map { "〔动作〕" + it.label + "  " + it.desc }
-        val allLabels = (actionLabels + labels).toTypedArray()
-        val allIds = actionIds + ids
-
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("放到第 ${index + 1} 格")
-            .setItems(allLabels) { _, which ->
-                widgetSlots[index] = allIds[which]
-                saveData()
-                WidgetUpdater.refreshAll(this)
-                buildDesktopPage()
             }
             .show()
     }
@@ -1993,6 +1958,7 @@ class MainActivity : AppCompatActivity() {
                         AppIcons.clear(this, pkg)
                         NotifyCore.invalidateIconCache()
                         IconCache.clear()
+                        WidgetUpdater.invalidateIconCache()
                         NotifyCore.refreshNow(this)
                         WidgetUpdater.refreshAll(this)
                         buildDesktopPage()
@@ -2014,6 +1980,7 @@ class MainActivity : AppCompatActivity() {
         AppIcons.applyFile(this, pkg, file)
         NotifyCore.invalidateIconCache()
         IconCache.clear()
+        WidgetUpdater.invalidateIconCache()
         NotifyCore.refreshNow(this)
         WidgetUpdater.refreshAll(this)
         buildDesktopPage()
@@ -2046,9 +2013,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 从收藏夹里挑一张套上去（任何 App 都能用），也能从相册导入新图 */
+    /** 从收藏夹里挑一张套上去（任何 App 都能用），也能从相册导入新图；长按删除 */
     private fun showFavoritesDialog(targetPkg: String?) {
-        val list = AppIcons.favorites(this)
+        var list = AppIcons.favorites(this)
         val grid = GridView(this).apply {
             numColumns = 4
             verticalSpacing = dpToPx(6f)
@@ -2064,15 +2031,17 @@ class MainActivity : AppCompatActivity() {
                 val file = list[position]
                 cell.findViewById<ImageView>(R.id.img_icon)
                     .setImageBitmap(android.graphics.BitmapFactory.decodeFile(file.absolutePath))
-                cell.findViewById<TextView>(R.id.tv_name).text =
+                val shownName =
                     if (file.name.startsWith("bonus_")) file.nameWithoutExtension.removePrefix("bonus_")
                     else java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
                         .format(java.util.Date(file.lastModified()))
+                cell.findViewById<TextView>(R.id.tv_name).text = shownName
                 cell.setOnClickListener {
                     if (targetPkg != null) {
                         AppIcons.applyFile(this@MainActivity, targetPkg, file)
                         NotifyCore.invalidateIconCache()
                         IconCache.clear()
+                        WidgetUpdater.invalidateIconCache()
                         NotifyCore.refreshNow(this@MainActivity)
                         WidgetUpdater.refreshAll(this@MainActivity)
                         buildDesktopPage()
@@ -2080,6 +2049,31 @@ class MainActivity : AppCompatActivity() {
                         Toast.makeText(this@MainActivity, "已套上收藏的图标", Toast.LENGTH_SHORT).show()
                     }
                     favoritesDialog?.dismiss()
+                }
+                cell.setOnLongClickListener {
+                    val name = if (file.name.startsWith("bonus_"))
+                        file.nameWithoutExtension.removePrefix("bonus_")
+                    else java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date(file.lastModified()))
+                    newDialog()
+                        .setTitle("删除收藏")
+                        .setMessage("删掉「$name」？\n正在用它的应用会回到换之前的图标。")
+                        .setPositiveButton("删除") { _, _ ->
+                            file.delete()
+                            // 换图标链路：三处缓存一起清，通知栏和插件立刻变回来
+                            NotifyCore.invalidateIconCache()
+                            IconCache.clear()
+                            WidgetUpdater.invalidateIconCache()
+                            NotifyCore.refreshNow(this@MainActivity)
+                            WidgetUpdater.refreshAll(this@MainActivity)
+                            refreshPreviews()
+                            list = AppIcons.favorites(this@MainActivity)
+                            this.notifyDataSetChanged()
+                            Toast.makeText(this@MainActivity, "已删除", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                    true
                 }
                 return cell
             }
@@ -2090,9 +2084,20 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT,
             (resources.displayMetrics.heightPixels * 0.65f).toInt()
         )
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@showFavoritesDialog).apply {
+                text = "点一下套用 · 长按删除"
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setPadding(0, dpToPx(8f), 0, 0)
+                setTextColor(palette.textSecondary)
+            })
+            addView(grid)
+        }
         favoritesDialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(if (targetPkg == null) "收藏夹" else "收藏夹：选一张套给「${appLabelOf(targetPkg)}」")
-            .setView(grid)
+            .setView(body)
             .setNeutralButton("从相册导入") { _, _ -> importIconToFavorites(targetPkg) }
             .setNegativeButton("关闭", null)
             .create()
@@ -2138,6 +2143,7 @@ class MainActivity : AppCompatActivity() {
                     AppIcons.saveBorrowed(this@MainActivity, targetPkg, pkg)
                     NotifyCore.invalidateIconCache()
                     IconCache.clear()
+                    WidgetUpdater.invalidateIconCache()
                     NotifyCore.refreshNow(this@MainActivity)
                     WidgetUpdater.refreshAll(this@MainActivity)
                     buildDesktopPage()
@@ -2202,12 +2208,13 @@ class MainActivity : AppCompatActivity() {
         }) { showStatusStyleDialog() }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
         settingsRow("图标收藏夹", "${AppIcons.favorites(this).size} 张 · 可导入相册图") { showFavoritesDialog(null) }
-        // 跟随系统夜间：直接给开关，不再点进菜单
+        // 跟随系统夜间：直接给开关，不再点进菜单（和上面几行共用一大块卡片）
+        settingsGroupBox?.addView(View(this).apply { setBackgroundColor(palette.divider) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
         val followRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpToPx(14f), dpToPx(8f), dpToPx(14f), dpToPx(8f))
-            background = roundedBg(palette.card, 12f)
+            setPadding(0, dpToPx(14f), 0, dpToPx(14f))
         }
         followRow.addView(TextView(this).apply {
             text = "跟随系统夜间"
@@ -2220,19 +2227,20 @@ class MainActivity : AppCompatActivity() {
                 if (checked != AppTheme.isFollowingNight(this@MainActivity)) toggleFollowNight()
             }
         })
-        settingsPage.addView(followRow, LinearLayout.LayoutParams(
+        settingsGroupBox?.addView(followRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dpToPx(8f) })
+        ))
         if (palette.isDark) {
             // 夜间温和/激进：只在当前真处于夜间时出现（直接选夜间，或跟随系统夜间且天黑）。
             // 温和=DIM 深灰，激进=DARK 纯黑。跟随夜间时改的是夜间档，直接选夜间时改的是白天档——
             // 以前这里两个都写白天档，晚上跟随状态下切了没反应，就是那个死开关的病根。
             val editingNight = AppTheme.isFollowingNight(this) && AppTheme.isSystemDark(this)
+            settingsGroupBox?.addView(View(this).apply { setBackgroundColor(palette.divider) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
             val nightRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dpToPx(14f), dpToPx(10f), dpToPx(14f), dpToPx(10f))
-                background = roundedBg(palette.card, 12f)
+                setPadding(0, dpToPx(14f), 0, dpToPx(14f))
             }
             nightRow.addView(TextView(this).apply {
                 text = "夜间背景"
@@ -2253,9 +2261,9 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             nightRow.addView(makeNightSeg())
-            settingsPage.addView(nightRow, LinearLayout.LayoutParams(
+            settingsGroupBox?.addView(nightRow, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dpToPx(8f) })
+            ))
         }
 
         settingsGroup("运行")
@@ -2788,6 +2796,7 @@ class MainActivity : AppCompatActivity() {
                 if (ok) {
                     NotifyCore.invalidateIconCache()
                     IconCache.clear()
+                    WidgetUpdater.invalidateIconCache()
                     NotifyCore.refreshNow(this)
                     WidgetUpdater.refreshAll(this)
                     buildDesktopPage()
@@ -2808,6 +2817,7 @@ class MainActivity : AppCompatActivity() {
                         AppIcons.applyFile(this, target, file)
                         NotifyCore.invalidateIconCache()
                         IconCache.clear()
+                        WidgetUpdater.invalidateIconCache()
                         NotifyCore.refreshNow(this)
                         WidgetUpdater.refreshAll(this)
                         buildDesktopPage()
@@ -3710,7 +3720,7 @@ class MainActivity : AppCompatActivity() {
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpToPx(8f), dpToPx(4f), dpToPx(8f), 0)
+            setPadding(dpToPx(8f), dpToPx(6f), dpToPx(8f), dpToPx(2f))
         }
         fun rebuildToolbar() {
             toolbar.removeAllViews()
@@ -3749,11 +3759,11 @@ class MainActivity : AppCompatActivity() {
 
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(toolbar)
             addView(counter)
             addView(grid, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(380f)
             ))
+            addView(toolbar)
         }
 
         val title = if (toWidget) "极速多选 · ${if (isTall) "竖版（最多 30 个）" else "横版（最多 30 个）"}" else "选择通知栏应用"
