@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 按压反馈：格子自带涟漪，由桌面视图自己渲染、抬手自动消失。
+<!-- 按压反馈：画在格子 foreground（盖在图标上面，背景会被不透明的图标挡掉），
+     按下亮起、抬手消失，由桌面视图自己渲染。
      绝不能再用「发染色更新 + 150ms 后发恢复更新」那套——恢复跑在我们
      进程的延时任务里，进程一被冻结恢复就死了，格子被永久染白。 -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="#4DFFFFFF">
+    android:color="#66FFFFFF">
     <item android:id="@android:id/mask">
         <shape android:shape="rectangle">
             <solid android:color="#FFFFFFFF" />
-            <corners android:radius="14dp" />
+            <corners android:radius="12dp" />
         </shape>
     </item>
 </ripple>

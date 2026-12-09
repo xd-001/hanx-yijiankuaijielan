@@ -56,25 +56,24 @@ jobs:
     - name: Upload APK (withIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19.4-带猫图标
+        name: 快捷通知-3.19.5-带猫图标
         path: app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
 
     - name: Upload APK (noIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19.4-无图标
+        name: 快捷通知-3.19.5-无图标
         path: app/build/outputs/apk/noIcons/release/app-noIcons-release.apk
 
     - name: Publish APK to Release
       if: github.ref == 'refs/heads/main'
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: v3.19.4
-        name: 快捷通知 3.19.4
+        tag_name: v3.19.5
+        name: 快捷通知 3.19.5
         body: |
-          快捷通知 3.19.4（修桌面插件点过的格子被永久染白）
-          - 修：点过的格子会被永久染白——旧的高亮要靠 150ms 后的一次「恢复更新」，进程被系统冻结时恢复永远执行不到，染色留在格子上擦不掉（换壁纸/重刷插件才消失）；点击时连点越多、系统冻结越快，白得越多
-          - 点击反馈改为格子自带的涟漪：按下就在那格亮起、抬手自动消失，由桌面视图自己渲染，不再发染色/恢复两次更新，从结构上杜绝留白
+          快捷通知 3.19.5（按压反馈加亮）
+          - 涟漪挪到图标上层显示：之前画在背景层、被不透明的图标挡住只剩一圈细边，现在整格盖上去看得清；浓度加深到 40% 白，按下亮起、抬手消失
         files: |
           app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
           app/build/outputs/apk/noIcons/release/app-noIcons-release.apk
