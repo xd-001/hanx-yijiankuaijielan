@@ -21,4 +21,10 @@
         android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:layout_marginTop="1dp">        <ImageView android:id="@+id/wc15" style="@style/WidgetIcon" />        <ImageView android:id="@+id/wc16" style="@style/WidgetIcon" />        <ImageView android:id="@+id/wc17" style="@style/WidgetIcon" />    </LinearLayout>
     <LinearLayout android:id="@+id/wc_row6" android:layout_width="match_parent"
         android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:layout_marginTop="1dp">        <ImageView android:id="@+id/wc18" style="@style/WidgetIcon" />        <ImageView android:id="@+id/wc19" style="@style/WidgetIcon" />        <ImageView android:id="@+id/wc20" style="@style/WidgetIcon" />    </LinearLayout>
+    <LinearLayout android:id="@+id/wc_row7" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:layout_marginTop="1dp">        <ImageView android:id="@+id/wc21" style="@style/WidgetIcon" />        <ImageView android:id="@+id/wc22" style="@style/WidgetIcon" />        <ImageView android:id="@+id/wc23" style="@style/WidgetIcon" />    </LinearLayout>
+    <LinearLayout android:id="@+id/wc_row8" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:layout_marginTop="1dp">        <ImageView android:id="@+id/wc24" style="@style/WidgetIcon" />        <ImageView android:id="@+id/wc25" style="@style/WidgetIcon" />        <ImageView android:id="@+id/wc26" style="@style/WidgetIcon" />    </LinearLayout>
+    <LinearLayout android:id="@+id/wc_row9" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:layout_marginTop="1dp">        <ImageView android:id="@+id/wc27" style="@style/WidgetIcon" />        <ImageView android:id="@+id/wc28" style="@style/WidgetIcon" />        <ImageView android:id="@+id/wc29" style="@style/WidgetIcon" />    </LinearLayout>
 </LinearLayout>

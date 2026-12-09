@@ -56,26 +56,28 @@ jobs:
     - name: Upload APK (withIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19-带猫图标
+        name: 快捷通知-3.19.2-带猫图标
         path: app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
 
     - name: Upload APK (noIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19-无图标
+        name: 快捷通知-3.19.2-无图标
         path: app/build/outputs/apk/noIcons/release/app-noIcons-release.apk
 
     - name: Publish APK to Release
       if: github.ref == 'refs/heads/main'
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: v3.19.1
-        name: 快捷通知 3.19.1
+        tag_name: v3.19.2
+        name: 快捷通知 3.19.2
         body: |
-          快捷通知 3.19.1（猫图标全量高清 + 状态卡透明度补漏）
-          - 猫图标全部换成炸炸呼呼猫原版高清版（40 张全套），图标包新增酷狗、DeepSeek，收藏夹扩到 56 张
-          - 修：状态卡（卡片样式）底部悬浮时半透明透出滚动内容
-          - 3.19 全量变更见 v3.19 Release
+          快捷通知 3.19.2（桌面插件：拉伸定行数 + 图标均分）
+          - 插件行数改为拖边拉伸决定：拉扁成一条就是一排，拉高最多 3 行（横版）
+          - 图标按行均分：8 个 2 行是 4+4，不再 7+1；不满的行自动收掉，不留空白
+          - 拉伸压缩行数时自动加列兜底（最多 10 列），App 不被挤出去
+          - 竖版骨架扩到 3 列 × 10 行（30 个），上限和横版一致
+          - 删掉设置里的「显示几行」，行数由拉伸控制，预览同步
         files: |
           app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
           app/build/outputs/apk/noIcons/release/app-noIcons-release.apk

@@ -1493,35 +1493,7 @@ class MainActivity : AppCompatActivity() {
         colBox.addView(colSeek)
         desktopPage.addView(colBox)
 
-        // 显示几行
-        val rowBox = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dpToPx(10f), 0, dpToPx(10f))
-        }
-        rowBox.addView(TextView(this).apply {
-            text = "显示几行"
-            textSize = 13f
-            setTextColor(palette.textPrimary)
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        for (r in 1..3) {
-            val on = widgetRows == r
-            rowBox.addView(TextView(this).apply {
-                text = "${r}"
-                textSize = 13f
-                gravity = Gravity.CENTER
-                setTextColor(if (on) palette.accent else palette.textSecondary)
-                background = if (on) roundedBg(palette.accentSoft, 14f) else null
-                setPadding(dpToPx(14f), dpToPx(6f), dpToPx(14f), dpToPx(6f))
-                setOnClickListener {
-                    widgetRows = r
-                    saveData()
-                    WidgetUpdater.refreshAll(this@MainActivity)
-                    buildDesktopPage()
-                }
-            })
-        }
-        desktopPage.addView(rowBox)
+        // 「显示几行」已删：行数由拉伸插件决定，拉扁就是一排（见 WidgetUpdater.measureGrid）
 
         // 槽位列表
         desktopPage.addView(TextView(this).apply {
@@ -3175,7 +3147,7 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * 设置页里的插件外观预览：按当前底色 + 透明度画一个迷你版。
-     * 比例按真实插件缩小，图标取前 16 个已选应用。
+     * 摆位规则和上墙一致：连续铺满均分行、手动留过空洞照原位。
      */
     /** @param forTall 0 = 横版预览，1 = 竖版预览 */
     private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
@@ -3186,24 +3158,39 @@ class MainActivity : AppCompatActivity() {
         }
         // 按实际配置取：槽位映射优先，没配过的位置用通知栏顺序兜底
         val ordered = NotifyCore.orderedForDisplay(this)
-        // 预览要跟当前编辑的那一套对齐：横版按用户设置，竖版固定 3 列 × 7 行
+        // 预览要跟当前编辑的那一套对齐：横版按用户设置，竖版固定 3 列 × 10 行
         val tallMode = if (forTall >= 0) forTall == 1 else deskSet == 1
         val pvCols = if (!tallMode) widgetCols else 3
-        val pvRows = if (!tallMode) widgetRows else 7
+        val pvRows = if (!tallMode) widgetRows else 10
         val capacity = pvCols * pvRows
+        val merged = (0 until capacity).map { widgetSlots.getOrNull(it) ?: ordered.getOrNull(it) }
+        // 摆位和上墙同规则：连续铺满就均分行，手动留过空洞照原位
+        val lastIdx = merged.indexOfLast { it != null }
+        val hasHoles = lastIdx > 0 && merged.subList(0, lastIdx).any { it == null }
+        val rowsData: List<List<Int>> = if (hasHoles) {
+            (0 until pvRows).map { r -> (0 until pvCols).map { c -> r * pvCols + c } }
+        } else {
+            val filled = merged.count { it != null }
+            val used = minOf(pvRows, (filled + pvCols - 1) / pvCols).coerceAtLeast(1)
+            val perRow = (filled + used - 1) / used
+            (0 until used).map { r ->
+                val from = r * perRow
+                val to = minOf(from + perRow, filled)
+                (from until to).toList()
+            }
+        }
         val cellH = if (pvCols >= 8) 30 else 36   // 列多的时候格子小一点
-        for (row in 0 until pvRows) {
+        for (rowCells in rowsData) {
             val rowBox = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            for (col in 0 until pvCols) {
-                val idx = row * pvCols + col
+            for (idx in rowCells) {
                 val cell = ImageView(this).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     setPadding(dpToPx(2f), dpToPx(2f), dpToPx(2f), dpToPx(2f))
                 }
-                val pkg = widgetSlots.getOrNull(idx) ?: ordered.getOrNull(idx)
+                val pkg = merged.getOrNull(idx)
                 if (pkg != null && idx < capacity) {
                     val d = if (QuickActions.isAction(pkg)) {
                         QuickActions.drawable(this, pkg)
@@ -3247,7 +3234,7 @@ class MainActivity : AppCompatActivity() {
             box.addView(
                 rowBox,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(cellH.toFloat()))
-                    .apply { if (row < pvRows - 1) bottomMargin = dpToPx(2f) }
+                    .apply { if (rowCells !== rowsData.last()) bottomMargin = dpToPx(2f) }
             )
         }
         // 空的时候给个提示，别让人对着白板发愣
@@ -3506,7 +3493,7 @@ class MainActivity : AppCompatActivity() {
      * 差别只在「改谁」和「上限」：
      *   通知栏  → 改 selectedApps（有序），上限 20
      *   横版    → 填 widgetSlots（wide_slot_*），上限 30
-     *   竖版    → 填 widgetSlots（tall_slot_*），上限 21（3 列 × 7 行）
+     *   竖版    → 填 widgetSlots（tall_slot_*），上限 30（3 列 × 10 行）
      * 数据靠 slotKey 按 deskSet 分家，三处互不窜。
      *
      * 工具条（隐藏系统 / 列表排序 / 已添加位置）就在多选里，
@@ -3519,9 +3506,9 @@ class MainActivity : AppCompatActivity() {
         val pm = packageManager
         val toWidget = target == TARGET_WIDGET
         val isTall = toWidget && deskSet == 1
-        // 竖版骨架固定 3 列 × 7 行；横版按用户行列（槽位池上限 30）
-        val capacity = if (isTall) 21 else widgetCols * widgetRows
-        val poolCap = if (isTall) 21 else 30
+        // 竖版骨架固定 3 列 × 10 行；横版按用户行列（槽位池上限 30）
+        val capacity = if (isTall) 30 else widgetCols * widgetRows
+        val poolCap = 30
 
         // 另一处的已选集合，用于交叉提示（桌面 → 通知栏；通知栏 → 横竖两套槽位都算）
         val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
@@ -3674,7 +3661,7 @@ class MainActivity : AppCompatActivity() {
                 picked.remove(row.id)
             } else {
                 // 上限按槽位池算，不按当前行列 —— 先选够再调行列，比被布局卡住顺手
-                // 桌面横版最多 30（槽位池）、竖版 21（3×7），通知栏 20（收起态两排）
+                // 桌面横竖版都最多 30（槽位池），通知栏 20（收起态两排）
                 if (toWidget && picked.size >= poolCap) {
                     Toast.makeText(this, "${if (isTall) "竖版" else "桌面"}最多 $poolCap 个", Toast.LENGTH_SHORT).show()
                     return@setOnItemClickListener
@@ -3769,7 +3756,7 @@ class MainActivity : AppCompatActivity() {
             ))
         }
 
-        val title = if (toWidget) "极速多选 · ${if (isTall) "竖版（最多 21 个）" else "横版（最多 30 个）"}" else "选择通知栏应用"
+        val title = if (toWidget) "极速多选 · ${if (isTall) "竖版（最多 30 个）" else "横版（最多 30 个）"}" else "选择通知栏应用"
         newDialog()
             .setTitle(title)
             .setView(body)
