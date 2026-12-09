@@ -175,6 +175,8 @@ class MainActivity : AppCompatActivity() {
         private var restoreScrollY = 0
         /** 相册选图的请求码 */
         private const val REQ_PICK_ICON = 4201
+        /** 自定义图标包选文件夹（SAF） */
+        private const val REQ_PACK_DIR = 4202
         /** 自定义背景图（系统文件选择器） */
         private const val REQ_BG_IMAGE = 3003
     }
@@ -425,10 +427,9 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) }
         appsPage.addView(appsOption("排序方式", sortModeLabel()) { showSortModeDialog() }, optParams)
-        // 猫猫图标包：内置撕纸猫图标按包名映射，映射不到的 App 保持原图；
+        // 图标包三选一：原生 / 猫猫（仅带图标资源的渠道包）/ 自定义文件夹（文件名 = 包名）。
         // 单个 App 的自定义覆盖优先级更高，不会被包盖掉。
-        // noIcons 渠道包没有图标资源，这行也不显示。
-        if (BuildConfig.HAS_ICON_PACK) run {
+        run {
             val packRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -436,28 +437,26 @@ class MainActivity : AppCompatActivity() {
                 background = roundedBg(palette.card, 12f)
             }
             packRow.addView(TextView(this).apply {
-                text = "猫猫图标包"
+                text = "图标包"
                 textSize = 13f
                 setTextColor(palette.textPrimary)
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            packRow.addView(android.widget.Switch(this).apply {
-                isChecked = AppIcons.catPackOn(this@MainActivity)
-                setOnCheckedChangeListener { _, checked ->
-                    AppIcons.setCatPack(this@MainActivity, checked)
-                    // 三处缓存一起清 + 立即重刷，不然通知栏和插件还挂着旧位图
-                    NotifyCore.invalidateIconCache()
-                    IconCache.clear()
-                    WidgetUpdater.invalidateIconCache()
-                    NotifyCore.refreshNow(this@MainActivity)
-                    WidgetUpdater.refreshAll(this@MainActivity)
+            // 分段控件的下标和模式值在 noIcons 渠道错一位（没有「猫猫」这一档）
+            val mode = AppIcons.iconPackMode(this)
+            val hasCat = BuildConfig.HAS_ICON_PACK
+            val curIdx = if (hasCat) mode else if (mode == 2) 1 else 0
+            packRow.addView(segmentControl(
+                if (hasCat) listOf("原生", "猫猫", "自定义") else listOf("原生", "自定义"),
+                curIdx
+            ) { which ->
+                val m = if (hasCat) which else if (which == 1) 2 else 0
+                // 没选过文件夹：先去 SAF 挑，挑完在 onActivityResult 里落地再真正切过去
+                if (m == 2 && AppIcons.customPackUri(this@MainActivity) == null) {
+                    pickCustomPackDir()
                     refreshUI()
-                    refreshPreviews()
-                    Toast.makeText(
-                        this@MainActivity,
-                        if (checked) "猫猫图标包已开启，没适配的 App 保持原图" else "已恢复原图标",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    return@segmentControl
                 }
+                applyIconPack(m)
             })
             appsPage.addView(packRow, optParams)
         }
@@ -553,6 +552,9 @@ class MainActivity : AppCompatActivity() {
             firstRunPrefs.edit().putBoolean("guide_shown", true).apply()
             showPage(guidePage)
         }
+
+        // 夜间切换前截的旧屏在这播放：圆形扩散盖在新界面上，一圈圈扫回新主题
+        ThemeReveal.attach(this)
     }
 
     /** 重建 Activity 后回到原来的页面与滚动位置；不这么做，改个主题就被弹回主页 */
@@ -1339,19 +1341,27 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpToPx(12f), dpToPx(7f), dpToPx(12f), dpToPx(7f))
             setOnClickListener { confirmCopyFromNotification() }
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dpToPx(8f) })
-        actionRow.addView(TextView(this).apply {
-            text = if (widgetFollowNotify) "跟随通知栏 ✓" else "跟随通知栏"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(if (widgetFollowNotify) palette.accent else palette.textSecondary)
-            background = if (widgetFollowNotify) roundedBg(palette.accentSoft, 14f) else roundedBg(palette.card, 14f)
-            setPadding(dpToPx(12f), dpToPx(7f), dpToPx(12f), dpToPx(7f))
-            setOnClickListener {
-                widgetFollowNotify = !widgetFollowNotify
-                if (widgetFollowNotify) copyFromNotification() else saveData()
-                buildDesktopPage()
-            }
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        actionRow.addView(LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = "跟随通知栏"
+                textSize = 12f
+                setTextColor(if (widgetFollowNotify) palette.accent else palette.textSecondary)
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            addView(JellySwitch(this@MainActivity).apply {
+                setCheckedImmediate(widgetFollowNotify)
+                onCheckedChange = { on ->
+                    widgetFollowNotify = on
+                    if (on) copyFromNotification() else saveData()
+                    buildDesktopPage()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dpToPx(8f) })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { gravity = Gravity.CENTER_VERTICAL })
         desktopPage.addView(actionRow)
 
         // 极速多选：一次勾一批塞进槽位（隐藏系统/排序在多选里的工具条上）
@@ -2198,10 +2208,12 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             setTextColor(palette.textPrimary)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        followRow.addView(Switch(this).apply {
-            isChecked = AppTheme.isFollowingNight(this@MainActivity)
-            setOnCheckedChangeListener { _, checked ->
-                if (checked != AppTheme.isFollowingNight(this@MainActivity)) toggleFollowNight()
+        followRow.addView(JellySwitch(this).apply {
+            setCheckedImmediate(AppTheme.isFollowingNight(this@MainActivity))
+            onCheckedChange = { on ->
+                if (on != AppTheme.isFollowingNight(this@MainActivity)) {
+                    toggleFollowNight(centerInContent(this))
+                }
             }
         })
         settingsGroupBox?.addView(followRow, LinearLayout.LayoutParams(
@@ -2806,6 +2818,21 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            REQ_PACK_DIR -> {
+                // 拿到长期读权限（拿不到也先能用，重启后可能要重选）
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                AppIcons.setIconPackCustom(this, uri)
+                applyIconPack(2)
+                Toast.makeText(
+                    this,
+                    "图标按「包名.png」的文件名配对，没配上的保持原图",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             REQ_EXPORT_USAGE -> {
                 val text = pendingExportText
                 pendingExportText = null
@@ -3113,8 +3140,51 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun toggleFollowNight() {
+    /** 切图标包后：三处缓存全清 + 通知栏和插件当场重刷，不然还挂着旧位图 */
+    private fun applyIconPack(mode: Int) {
+        when (mode) {
+            1 -> AppIcons.setIconPackCat(this)
+            2 -> AppIcons.setIconPackCustom(this, AppIcons.customPackUri(this) ?: return)
+            else -> AppIcons.setIconPackNative(this)
+        }
+        AppIcons.invalidateCustomPack()
+        NotifyCore.invalidateIconCache()
+        IconCache.clear()
+        WidgetUpdater.invalidateIconCache()
+        NotifyCore.refreshNow(this)
+        WidgetUpdater.refreshAll(this)
+        refreshUI()
+        refreshPreviews()
+        Toast.makeText(
+            this,
+            when (mode) {
+                1 -> "猫猫图标包已开启，没适配的 App 保持原图"
+                2 -> "自定义图标包已启用"
+                else -> "已恢复系统原图标"
+            },
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    /** 选自定义图标包的文件夹（SAF），选完在 onActivityResult 落地 */
+    private fun pickCustomPackDir() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, REQ_PACK_DIR)
+        } catch (e: Exception) {
+            Toast.makeText(this, "没找到可用的文件管理器", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * 切「跟随系统夜间」。[origin] 是触发开关的圆心（content 根坐标系），
+     * 传了就先截旧屏，重建后由 ThemeReveal 从这个圆心做圆形扩散换色。
+     */
+    private fun toggleFollowNight(origin: FloatArray? = null) {
         val follow = !AppTheme.isFollowingNight(this)
+        if (origin != null && origin[0] >= 0f) captureForReveal(origin[0], origin[1])
         AppTheme.setFollowingNight(this, follow)
         recreateKeepingPage()
         Toast.makeText(
@@ -3123,6 +3193,34 @@ class MainActivity : AppCompatActivity() {
             else "已关闭跟随，白天夜间都用你选的这档",
             Toast.LENGTH_SHORT
         ).show()
+    }
+
+    /** 控件中心换算到 content 根坐标系（沿父链累加，减掉滚动量） */
+    private fun centerInContent(v: View): FloatArray {
+        val content = findViewById<ViewGroup>(android.R.id.content)
+            ?: return floatArrayOf(-1f, -1f)
+        var x = v.width / 2f
+        var y = v.height / 2f
+        var cur: View = v
+        while (cur !== content && cur.parent is View) {
+            x += cur.left - cur.scrollX
+            y += cur.top - cur.scrollY
+            cur = cur.parent as View
+        }
+        return floatArrayOf(x, y)
+    }
+
+    /** 把当前界面拍成一张图，交给 ThemeReveal 在重建后播放 */
+    private fun captureForReveal(x: Float, y: Float) {
+        runCatching {
+            val content = findViewById<ViewGroup>(android.R.id.content) ?: return
+            if (content.width <= 0 || content.height <= 0) return
+            val bmp = android.graphics.Bitmap.createBitmap(
+                content.width, content.height, android.graphics.Bitmap.Config.ARGB_8888
+            )
+            content.draw(android.graphics.Canvas(bmp))
+            ThemeReveal.schedule(bmp, x, y)
+        }
     }
 
     /** 夜间模式下弹窗走深色主题，否则白底在暗环境里太刺眼 */
@@ -3236,13 +3334,14 @@ class MainActivity : AppCompatActivity() {
             })
         }
         // 竖版列数少，撑满整行会把图标拉得很散；按实际列宽收窄并居中
+        // 宽度和上墙完全一致：格子 46dp + 边距 5dp×2，预览即所得
         if (forTall == 1) {
             val warp = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
             }
             warp.addView(box, LinearLayout.LayoutParams(
-                dpToPx(pvCols * 56f + 24f), LinearLayout.LayoutParams.WRAP_CONTENT
+                dpToPx(pvCols * 46f + 10f), LinearLayout.LayoutParams.WRAP_CONTENT
             ))
             return warp
         }

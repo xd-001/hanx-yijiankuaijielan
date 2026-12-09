@@ -56,24 +56,27 @@ jobs:
     - name: Upload APK (withIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19.6-带猫图标
+        name: 快捷通知-3.19.7-带猫图标
         path: app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
 
     - name: Upload APK (noIcons)
       uses: actions/upload-artifact@v4
       with:
-        name: 快捷通知-3.19.6-无图标
+        name: 快捷通知-3.19.7-无图标
         path: app/build/outputs/apk/noIcons/release/app-noIcons-release.apk
 
     - name: Publish APK to Release
       if: github.ref == 'refs/heads/main'
       uses: softprops/action-gh-release@v2
       with:
-        tag_name: v3.19.6
-        name: 快捷通知 3.19.6
+        tag_name: v3.19.7
+        name: 快捷通知 3.19.7
         body: |
-          快捷通知 3.19.6（按压涟漪加浓）
-          - 按压涟漪从 40% 白加浓到 55% 白，反馈更明显（动画时长由系统控件决定，无法调慢）
+          快捷通知 3.19.7（图标包三选一 + 果冻开关 + 夜间圆形扩散换色）
+          - 图标包三选一：原生 / 猫猫 / 自定义文件夹（图标按「包名.png」文件名配对，没配上的保持原图）
+          - 设置开关换成果冻开关：胶囊拉伸 + 撞壁回弹，约 350ms
+          - 「跟随系统夜间」切换从开关圆心做圆形扩散换色，0.44 秒铺满
+          - 修：竖版插件预览间距与实际不一致
         files: |
           app/build/outputs/apk/withIcons/release/app-withIcons-release.apk
           app/build/outputs/apk/noIcons/release/app-noIcons-release.apk

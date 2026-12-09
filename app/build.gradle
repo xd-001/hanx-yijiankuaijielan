@@ -34,8 +34,8 @@ android {
         minSdk 26
         targetSdk 30 
         // 必须大于手机上已安装的版本，否则覆盖安装会被系统拒绝
-        versionCode 167
-        versionName "3.19.6"
+        versionCode 168
+        versionName "3.19.7"
         resConfigs "zh"
     }
 
@@ -85,4 +85,6 @@ android {
 dependencies {
     implementation 'androidx.core:core-ktx:1.10.1'
     implementation 'androidx.appcompat:appcompat:1.6.1'
+    // 自定义图标包：SAF 选的文件夹要靠它列文件
+    implementation 'androidx.documentfile:documentfile:1.0.1'
 }
