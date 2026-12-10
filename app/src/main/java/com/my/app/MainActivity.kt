@@ -44,10 +44,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var appsPreviewContainer: LinearLayout
     private lateinit var selectedListContainer: LinearLayout
     /** 永远指向「当前页那条」滚动条，外围代码照旧用它 */
-    private lateinit var rootScroll: ScrollView
+    private lateinit var rootScroll: ViewGroup
+    /** 统计页分页容器：一屏一事，上下滑动一屏一停 */
+    /** 第一屏主视觉：今日总次数（去卡片化后的唯一焦点） */
+    private lateinit var tvHeroNumber: TextView
+    private lateinit var tvHeroDelta: TextView
+    private lateinit var tvHeroMeta: TextView
+    private lateinit var homePager: androidx.viewpager2.widget.ViewPager2
+    /** 四个页面容器（0 总览固定，1-3 可排序） */
+    private val homeSlotViews = ArrayList<LinearLayout>(4)
     private lateinit var pageStack: FrameLayout
     /** 页面内容 → 它自己的滚动容器 */
-    private val pageScrolls = LinkedHashMap<View, ScrollView>()
+    private val pageScrolls = LinkedHashMap<View, ViewGroup>()
 
     /** 第四页：桌面文件夹（插件布局与槽位配置） */
     private lateinit var desktopPage: LinearLayout
@@ -143,7 +151,7 @@ class MainActivity : AppCompatActivity() {
     private var statSource = 0
     /** 桌面插件是否跟随通知栏（开着时槽位自动对齐已选列表） */
     private var widgetFollowNotify = false
-    private var srcChips: List<Pair<TextView, Int>> = emptyList()
+    @Suppress("unused") private var srcChips: List<Pair<TextView, Int>> = emptyList()
     /** 图标页里「常用靠右」行，切换后要就地改值文字 */
     private var freqReverseRow: View? = null
     private var barBox: LinearLayout? = null
@@ -231,14 +239,23 @@ class MainActivity : AppCompatActivity() {
         palette = AppTheme.current(this).glassify()
         // recreate 的空窗期露出的是窗口底色 —— 默认白，切夜间时会"白→突然黑"。
         // 把底色染成当前主题的背景色，空窗就是平滑的。
-        window?.decorView?.background = android.graphics.drawable.ColorDrawable(palette.bg)
+        // decorView 底色置空：状态栏透明后要露出的是光场，不是一层纯色（纯色会和内容区断开）
+        window?.decorView?.background = null
         // 底部小白条区域也染成主题色（观感上沉浸），手势条颜色跟随明暗：
         // 浅色背景给深色手势条，深色背景给浅色手势条
-        window?.statusBarColor = palette.bg
-        window?.navigationBarColor = palette.bg
-        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !palette.isDark
-            isAppearanceLightNavigationBars = !palette.isDark
+        // 全屏沉浸：两栏都透明，光场铺到最顶和最底，内容靠 insets 避让。
+        // 之前只做了状态栏透明、导航栏染底色，结果上下一深一浅，像给屏幕套了个框。
+        window?.let { w ->
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
+            // 主题里若带 fitsSystemWindows，上面的调用会被吃掉；这个 flag 强制让内容铺到最边
+            @Suppress("DEPRECATION")
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+            w.statusBarColor = android.graphics.Color.TRANSPARENT
+            w.navigationBarColor = android.graphics.Color.TRANSPARENT
+            androidx.core.view.WindowCompat.getInsetsController(w, w.decorView).apply {
+                isAppearanceLightStatusBars = !palette.isDark
+                isAppearanceLightNavigationBars = !palette.isDark
+            }
         }
         // 主题切换 crossfade：旧截图盖在顶层慢慢淡出，露出底下已就绪的新界面
         ThemeCrossfade.attach(this)
@@ -310,7 +327,39 @@ class MainActivity : AppCompatActivity() {
         }
 
         val homeBottomPad = if (statusPosition == STATUS_BOTTOM) 196 else 118
-        homePage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, dpToPx(homeBottomPad.toFloat())) }
+        homePage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            // 分页容器自己管左右边界，外层不再留 40dp 横向内边距
+            setPadding(0, 0, 0, 0)
+        }
+        // 两屏结构：0 总览（只放结论）/ 1 详情（占比 + 趋势 + 排名，内部竖向滚动）
+        // 四屏会把信息切得太碎，一屏又太挤 —— 两屏刚好是"结论 → 细节"的阅读路径
+        for (i in 0 until 2) {
+            homeSlotViews.add(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                // 详情屏内容长，底部要留够：状态悬浮条 + 导航 + 余量，否则最后一行被压住
+                val bottom = 236f   // 两屏内容都长，底部统一留足悬浮条 + 导航
+                setPadding(40, dpToPx(24f), 40, dpToPx(bottom))
+            })
+        }
+        homePager = androidx.viewpager2.widget.ViewPager2(this).apply {
+            orientation = androidx.viewpager2.widget.ViewPager2.ORIENTATION_VERTICAL
+            // 只有四屏，全部常驻，切换零延迟
+            offscreenPageLimit = 4
+            isUserInputEnabled = true
+            adapter = HomeSlotAdapter()
+            // 翻页动画：离屏的页面淡出并轻微缩小，视觉上是"切片滑走"而不是"整块平移"
+            setPageTransformer { page, position ->
+                val absPos = kotlin.math.abs(position).coerceIn(0f, 1f)
+                page.alpha = 1f - absPos * 0.55f
+                page.scaleY = 1f - absPos * 0.05f
+                page.translationY = position * dpToPx(18f).toFloat()
+            }
+        }
+        homePage.addView(homePager, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT
+        ))
+
         val pageBottomPad = dpToPx(if (statusPosition == STATUS_BOTTOM) 210f else 110f)
         appsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, pageBottomPad) }
         settingsPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, pageBottomPad) }
@@ -333,11 +382,41 @@ class MainActivity : AppCompatActivity() {
         rootScroll = pageScrolls[homePage]!!
 
         rootFrame = FrameLayout(this)
+        // 状态栏透明后内容会顶到栏下，这里把整棵视图往下让出状态栏高度（只让一次）
+        rootFrame.setOnApplyWindowInsetsListener { v, insets ->
+            // 全屏沉浸下，上下都要避让：上给状态栏/挖孔，下给手势条
+            val top = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(
+                    android.view.WindowInsets.Type.statusBars() or
+                        android.view.WindowInsets.Type.displayCutout()
+                ).top
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetTop
+            }
+            val bottom = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+            } else {
+                @Suppress("DEPRECATION") insets.systemWindowInsetBottom
+            }
+            if (v.paddingTop != top || v.paddingBottom != bottom) {
+                v.setPadding(v.paddingLeft, top, v.paddingRight, bottom)
+            }
+            insets
+        }
+        rootFrame.requestApplyInsets()
         // 毛玻璃底板铺在最底层：渐变 + 主题色光斑，卡片半透明地浮在上面
-        rootFrame.addView(
-            buildGlassBackground(),
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        )
+        // 光场挂在 decorView 最底层：铺满整屏（含状态栏区域），rootFrame 的 insets padding 影响不到它
+        val decorHost = window?.decorView as? android.view.ViewGroup
+        if (decorHost != null) {
+            decorHost.addView(
+                buildGlassBackground(),
+                0,
+                android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
         rootFrame.addView(
             pageStack,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
@@ -614,7 +693,8 @@ class MainActivity : AppCompatActivity() {
         if (page === aboutPage) buildAboutPage()
         if (page === guidePage) buildGuidePage()
         if (::statusFloat.isInitialized) {
-            val mainPages = page === homePage || page === appsPage || page === settingsPage
+            val mainPages = page === homePage || page === appsPage ||
+                page === desktopPage || page === settingsPage
             statusFloat.visibility =
                 if (mainPages && statusPosition == STATUS_BOTTOM) View.VISIBLE else View.GONE
         }
@@ -672,8 +752,8 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     /** 跟手拖拽：手指按住不放时页面跟着走，松手才决定切过去还是弹回 */
-    private var dragFromScroll: ScrollView? = null
-    private var dragToScroll: ScrollView? = null
+    private var dragFromScroll: ViewGroup? = null
+    private var dragToScroll: ViewGroup? = null
     /** 目标页的「内容 View」——finishPageSwitch / updateNav 要的是它，不是 ScrollView */
     private var dragToContent: View? = null
 
@@ -928,7 +1008,8 @@ class MainActivity : AppCompatActivity() {
         }
         currentPageView = page
         if (::statusFloat.isInitialized) {
-            val mainPages = page === homePage || page === appsPage || page === settingsPage
+            val mainPages = page === homePage || page === appsPage ||
+                page === desktopPage || page === settingsPage
             statusFloat.visibility =
                 if (mainPages && statusPosition == STATUS_BOTTOM) View.VISIBLE else View.GONE
         }
@@ -1161,10 +1242,38 @@ class MainActivity : AppCompatActivity() {
                     alphaOf(lift, if (dark) 0x80 else 0x66), Color.TRANSPARENT, Shader.TileMode.CLAMP
                 )
                 canvas.drawRect(0f, 0f, w, h, paint)
-                // 光斑二：左下小团，强调色只当淡点缀
+                // 四极柔光场：四角各一团极淡的邻近色光晕。
+                // 之前只在左下角有一团 accent，另外三角是空的 —— 眼睛会觉得光只从一个方向来，
+                // 玻璃就没有"被空气包裹"的通透感。四角铺满后底色才开始像有光源的房间。
+                // 色相从主题色往四个方向偏，饱和度压到 0.18 以下，只当色温，不当颜色。
+                // 照抄 app-craft-clear 的真实光场参数（docs/index.html 里的三层 radial-gradient）：
+                //   66% 56% at 18% 16%   天蓝     0.26
+                //   60% 52% at 84% 18%   暖杏     0.22
+                //   64% 58% at 62% 88%   薄荷翡翠 0.16
+                // 三个要点：① 位置是"左上+右上+下中"三点，不是四角对称
+                //          ② 半径 ~66% 视口宽（覆盖近半屏），所以读起来是"整片光"而非"光斑"
+                //          ③ 衰减到 68% 半径才全透明，过渡极长
+                // 颜色额外与底色混 45%：保留天光色相，又不跟用户选的主题色撞车。
+                fun daylight(rgb: Int, alpha: Int): Int {
+                    val mixed = mixColor(rgb, palette.bg, 0.25f)
+                    return alphaOf(mixed, if (dark) (alpha * 0.62f).toInt() else alpha)
+                }
+                // 左上 · 天蓝
                 paint.shader = RadialGradient(
-                    w * 0.08f, h * 0.92f, maxOf(w, h) * 0.22f,
-                    alphaOf(palette.accent, if (dark) 0x26 else 0x14), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                    w * 0.18f, h * 0.16f, maxOf(w * 0.66f, h * 0.56f),
+                    daylight(0x78B2E8, 0x7A), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+                // 右上 · 暖杏
+                paint.shader = RadialGradient(
+                    w * 0.84f, h * 0.18f, maxOf(w * 0.60f, h * 0.52f),
+                    daylight(0xEECEAE, 0x64), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, w, h, paint)
+                // 下中 · 薄荷翡翠
+                paint.shader = RadialGradient(
+                    w * 0.62f, h * 0.88f, maxOf(w * 0.64f, h * 0.58f),
+                    daylight(0x74C4AA, 0x52), Color.TRANSPARENT, Shader.TileMode.CLAMP
                 )
                 canvas.drawRect(0f, 0f, w, h, paint)
             }
@@ -1178,6 +1287,21 @@ class MainActivity : AppCompatActivity() {
             )
         }
         return bg
+    }
+
+    /**
+     * 主卡片投影：给 View 加"往上浮"的线索。
+     * 用 elevation + 带色环境影（API 28+），低版本自动退化为普通灰影。
+     * 浓度压在很低的水位 —— 彩色影调浓会显脏，这里只求"浮"不求"重"。
+     */
+    private fun applyCardShadow(v: View, elevationDp: Float = 6f, tint: Int? = null) {
+        v.elevation = dpToPx(elevationDp).toFloat()
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            val c = tint ?: palette.accent
+            // alpha 约 14%：只染一点色温，不做夸张光晕
+            v.outlineAmbientShadowColor = alphaOf(c, 0x24)
+            v.outlineSpotShadowColor = alphaOf(c, 0x18)
+        }
     }
 
     private fun roundedBg(color: Int, radiusDp: Float, strokeColor: Int? = null): android.graphics.drawable.GradientDrawable =
@@ -1197,7 +1321,62 @@ class MainActivity : AppCompatActivity() {
     )
 
     /** 把一页内容包进独立 ScrollView，叠进 pageStack */
-    private fun attachPage(page: View, visible: Boolean): ScrollView {
+    /**
+     * 统计页分页适配器。每页套一层 NestedScrollView：
+     * 页高固定等于 ViewPager2 高度（吸附锚点永远落在页边界），
+     * 内容超出一屏时由内层滚动接管，不会把 item 撑高导致位置漂移。
+     */
+    private inner class HomeSlotAdapter :
+        androidx.recyclerview.widget.RecyclerView.Adapter<HomeSlotHolder>() {
+
+        override fun getItemCount(): Int = homeSlotViews.size
+
+        override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): HomeSlotHolder {
+            val scroll = androidx.core.widget.NestedScrollView(this@MainActivity).apply {
+                layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(
+                    androidx.recyclerview.widget.RecyclerView.LayoutParams.MATCH_PARENT,
+                    androidx.recyclerview.widget.RecyclerView.LayoutParams.MATCH_PARENT
+                )
+                isFillViewport = true
+                overScrollMode = View.OVER_SCROLL_NEVER
+                isVerticalScrollBarEnabled = false
+            }
+            return HomeSlotHolder(scroll)
+        }
+
+        override fun onBindViewHolder(holder: HomeSlotHolder, position: Int) {
+            val scroll = holder.itemView as androidx.core.widget.NestedScrollView
+            val slot = homeSlotViews.getOrNull(position) ?: return
+            if (slot.parent !== scroll) {
+                (slot.parent as? android.view.ViewGroup)?.removeView(slot)
+                scroll.removeAllViews()
+                scroll.addView(slot, android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
+            }
+        }
+    }
+
+    private class HomeSlotHolder(view: View) : androidx.recyclerview.widget.RecyclerView.ViewHolder(view)
+
+    private fun attachPage(page: View, visible: Boolean): ViewGroup {
+        // 统计页内部是分页 RecyclerView（自己管竖向滑动），外面不能再套一层 ScrollView，
+        // 否则两层竖向滚动打架，返工过一次的东西，这里直接分叉。
+        if (page === homePage) {
+            val frame = FrameLayout(this).apply {
+                clipChildren = false
+                clipToPadding = false
+                addView(page, ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                ))
+                this.visibility = if (visible) View.VISIBLE else View.GONE
+            }
+            pageStack.addView(frame, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            return frame
+        }
         val scroll = ScrollView(this).apply {
             clipChildren = false
             clipToPadding = false
@@ -1258,7 +1437,7 @@ class MainActivity : AppCompatActivity() {
             vPadDp = 12f
             textSizeSp = 12.5f
             boldOn = true
-            trackColor = alphaOf(palette.card, 242)
+            trackColor = alphaOf(palette.card, 217)
             trackRadiusDp = 24f
             thumbColor = palette.accentSoft
             thumbRadiusDp = 20f
@@ -1271,7 +1450,7 @@ class MainActivity : AppCompatActivity() {
                 animateNavigate(page)
             }
         }
-        nav.background = roundedBg(alphaOf(palette.card, 242), 28f, palette.divider)
+        nav.background = roundedBg(alphaOf(palette.card, 217), 28f, palette.divider)
         val lp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(46f)
         )
@@ -2966,7 +3145,14 @@ class MainActivity : AppCompatActivity() {
         }
         head.addView(ImageView(this).apply {
             try {
-                setImageDrawable(AppIcons.drawable(this@MainActivity, packageName) ?: packageManager.getApplicationIcon(packageName))
+                setImageDrawable(
+                    AppIcons.drawable(this@MainActivity, packageName)
+                        ?: AppIcons.rounded(
+                            this@MainActivity,
+                            packageManager.getApplicationIcon(packageName),
+                            packageName
+                        )
+                )
             } catch (e: Exception) {
                 // 图标读不到就不显示，不影响其它内容
             }
@@ -4160,9 +4346,12 @@ class MainActivity : AppCompatActivity() {
             topMargin = dpToPx(8f)
             rightMargin = dpToPx(10f)
         })
-        homePage.addView(wrap, LinearLayout.LayoutParams(
+        // 挂进第一屏（夹在「预览」开关行之后）。之前把主视觉从函数里挪走时，
+        // 顺手把这句挂载一起删了 —— 预览卡建出来却没有容器，点开关自然没反应。
+        homeSlotViews[0].addView(wrap, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dpToPx(12f) })
+        ).apply { topMargin = dpToPx(10f) })
+
     }
 
     /**
@@ -4359,12 +4548,13 @@ class MainActivity : AppCompatActivity() {
     /** 最近 days 天的刻度：首尾 + 三个等分点 */
     private fun axisLabelsForDays(days: Int): List<String> {
         val last = (days - 1).coerceAtLeast(1)
+        // 早 → 晚，与 X 轴方向一致（原来是从晚到早，整条轴是反的）
         return listOf(
-            dayLabel(last),
-            dayLabel(last * 3 / 4),
-            dayLabel(last / 2),
+            dayLabel(0),
             dayLabel(last / 4),
-            dayLabel(0)
+            dayLabel(last / 2),
+            dayLabel(last * 3 / 4),
+            dayLabel(last)
         )
     }
 
@@ -4380,12 +4570,14 @@ class MainActivity : AppCompatActivity() {
             // hourLabel(n) 算的是几小时前，套在绝对刻度上会全变成"现在"
             fun clock(h: Int) = if (h == nowHour) "现在" else "${h} 点"
             when {
+                // 早 → 晚，均匀四等分，最右一格就是「现在」。
+                // 之前取 nowHour*4/5 当末格，最右永远显示不到当前时刻（比如 21 点显示 16 点）
                 nowHour >= 5 -> listOf(
-                    clock(nowHour * 4 / 5),
-                    clock(nowHour * 3 / 5),
-                    clock(nowHour * 2 / 5),
-                    clock(nowHour / 5),
-                    clock(0)
+                    clock(0),
+                    clock(nowHour / 4),
+                    clock(nowHour / 2),
+                    clock(nowHour * 3 / 4),
+                    clock(nowHour)
                 )
                 nowHour >= 2 -> (0..nowHour).map { clock(it) }
                 else -> listOf("0 点", "现在")
@@ -4394,7 +4586,8 @@ class MainActivity : AppCompatActivity() {
         5 -> listOf(hourLabel(7), hourLabel(5), hourLabel(3), hourLabel(1), "现在")
         1 -> axisLabelsForDays(7)
         2 -> axisLabelsForDays(30)
-        else -> listOf(monthLabel(11), monthLabel(8), monthLabel(5), monthLabel(2), monthLabel(0))
+        // 同样从早到晚：最早月 → 最近月
+        else -> listOf(monthLabel(11), monthLabel(8), monthLabel(5), monthLabel(2), "现在")
     }
 
     /** 状态卡三种形态：完整卡片 / 细条 / 仅圆形按钮；位置由调用方决定 */
@@ -4425,7 +4618,8 @@ class MainActivity : AppCompatActivity() {
                     setPadding(dpToPx(14f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
                     // 悬浮条要压得住底下的滚动内容，透明度跟底部导航一样提到接近不透明
                     // （glassify 把 card 降到半透明，裸用会透出底下文字）
-                    background = roundedBg(alphaOf(palette.card, 242), 26f, palette.divider)
+                    // 去框：只保留状态文字与操作按钮，不再有白底+描边（它是全屏唯一还剩卡片框的东西）
+                    background = null
                 }
                 val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 text.addView(tvStatus)
@@ -4459,9 +4653,11 @@ class MainActivity : AppCompatActivity() {
                     setPadding(dpToPx(18f), dpToPx(16f), dpToPx(14f), dpToPx(16f))
                     // 底部悬浮时和细条同款补偿：接近不透明+描边，压得住底下滚动内容；
                     // 置顶随页滚动时保持毛玻璃透底，属原设计
+                    // 去描边：描边是"卡片框"的最后一点残影。
+                    // 悬浮时留一层很淡的底色压住底下文字（否则字会透），但不再画边线。
                     background = if (statusPosition == STATUS_BOTTOM)
-                        roundedBg(alphaOf(palette.card, 242), 20f, palette.divider)
-                    else roundedBg(palette.card, 20f)
+                        roundedBg(alphaOf(palette.card, 0xCC), 22f, null)
+                    else null
                 }
                 val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 text.addView(tvStatus)
@@ -4491,8 +4687,12 @@ class MainActivity : AppCompatActivity() {
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dpToPx(18f), dpToPx(14f), dpToPx(18f), dpToPx(12f))
-            background = roundedBg(palette.card, 20f)
+            // 去卡片化：无底、无框、无阴影，靠留白与细线组织
+            setPadding(0, dpToPx(22f), 0, dpToPx(16f))
+            // 上面一条极细线做段落分隔，代替卡片边界
+            addView(View(this@MainActivity).apply {
+                setBackgroundColor(alphaOf(palette.textPrimary, 0x12))
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(1f)))
         }
 
         val head = LinearLayout(this).apply {
@@ -4588,7 +4788,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildHomeDashboard() {
-        homePage.removeAllViews()
+        // 清的是四个分页容器，不是 homePage —— homePage 只装分页器本身，
+        // removeAllViews 会把 homePager 一起删掉，分页就消失了
+        homeSlotViews.forEach { it.removeAllViews() }
 
         // 先把控件建出来（updateStatus 依赖 tvStatus 等），真正插入放到最后
         val statusView = buildStatusView()
@@ -4656,8 +4858,10 @@ class MainActivity : AppCompatActivity() {
         val numRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
         tvChartNumber = TextView(this).apply {
             text = "0"
-            textSize = 24f
-            setTypeface(null, android.graphics.Typeface.BOLD)
+            textSize = 30f
+            // 与饼图中心一致：大号配细字重，等宽防跳动
+            setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL))
+            fontFeatureSettings = "tnum"
             setTextColor(palette.textPrimary)
         }
         tvChartDelta = TextView(this).apply {
@@ -4682,10 +4886,10 @@ class MainActivity : AppCompatActivity() {
         )
         enableCardReorder(chartCard, 2)
 
+        // 去卡片化：不套圆角矩形与阴影，内容直接浮在柔光底上
         val rankCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dpToPx(18f), dpToPx(14f), dpToPx(18f), dpToPx(8f))
-            background = roundedBg(palette.card, 20f)
+            setPadding(40, dpToPx(56f), 40, dpToPx(24f))
         }
         pieCard = rankCard
         val rankHead = LinearLayout(this).apply {
@@ -4693,38 +4897,35 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dpToPx(4f))
         }
+        // 段落标题退后：不粗、稍小、用次级灰 —— 它只是分区标签，不该和主数字争层级
         tvRankTitle = TextView(this).apply {
             text = "使用占比"
-            textSize = 12f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(palette.textPrimary)
+            textSize = 11f
+            setTextColor(palette.textTertiary)
         }
         rankHead.addView(tvRankTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-        // 来源切换：合计 / 通知栏 / 桌面
-        val chips = ArrayList<Pair<TextView, Int>>(3)
-        for ((label, value) in listOf("合计" to 0, "通知栏" to 1, "桌面" to 2)) {
-            val chip = TextView(this).apply {
-                text = label
-                textSize = 11f
-                gravity = Gravity.CENTER
-                setPadding(dpToPx(8f), dpToPx(3f), dpToPx(8f), dpToPx(3f))
-                setTextColor(if (statSource == value) palette.accent else palette.textTertiary)
-                background = if (statSource == value) roundedBg(palette.accentSoft, 10f) else null
-                setOnClickListener {
-                    statSource = value
-                    for ((v, id) in srcChips) {
-                        val on = id == value
-                        v.setTextColor(if (on) palette.accent else palette.textTertiary)
-                        v.background = if (on) roundedBg(palette.accentSoft, 10f) else null
-                    }
-                    updateRank()
-                }
+        // 来源切换：合计 / 通知栏 / 桌面 —— 换成果冻分段，和折线卡那组同款，
+        // 之前是三颗手写 TextView 互改背景色，切换是硬切、没有过渡
+        rankHead.addView(JellySegments(this).apply {
+            this.labels = listOf("合计", "通知栏", "桌面")
+            equalWeights = false
+            outerPadDp = 2f
+            hPadDp = 9f
+            vPadDp = 4f
+            textSizeSp = 11f
+            trackColor = palette.cardSoft
+            trackRadiusDp = 13f
+            thumbColor = palette.card
+            thumbRadiusDp = 11f
+            textColorOn = palette.textPrimary
+            textColorOff = palette.textTertiary
+            setSelectionImmediate(statSource)
+            onPickChanged = { which ->
+                statSource = which
+                updateRank()
             }
-            chips.add(chip to value)
-            rankHead.addView(chip)
-        }
-        srcChips = chips
+        })
 
         rankCard.addView(rankHead)
 
@@ -4829,20 +5030,64 @@ class MainActivity : AppCompatActivity() {
 
         // 按用户定的顺序把四张卡排进去
         val cardRefs = arrayOf(previewCard, rankCard, chartCard, barCardLocal, wideCard, tallCard)
-        // 三张预览固定在页面最上方，不参与「卡片排序」，各带一个关闭键
-        listOf(
-            Triple(previewCard, showNotiPreview, 0),
-            Triple(wideCard, showWidePreview, 1),
-            Triple(tallCard, showTallPreview, 2)
-        ).forEach { (card, visible, idx) ->
-            if (visible) addPreviewCardWithClose(card, idx)
-        }
 
-        // 其余三张（占比 / 折线 / 排名）仍按用户排的顺序
+        // ---- 第一屏主视觉：去卡片化 ----
+        // 内容直接浮在柔光底上，靠字号层级与留白组织，不套圆角矩形。
+        val hero = homeSlotViews[0]
+        hero.setPadding(40, dpToPx(56f), 40, 0)
+
+        hero.addView(TextView(this).apply {
+            text = "今日"
+            textSize = 12f
+            setTextColor(palette.textTertiary)
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(6f) })
+
+        val heroNumberRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+        }
+        tvHeroNumber = TextView(this).apply {
+            text = "0"
+            textSize = 62f
+            setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL))
+            fontFeatureSettings = "tnum"
+            setTextColor(palette.textPrimary)
+        }
+        tvHeroDelta = TextView(this).apply {
+            text = ""
+            textSize = 12f
+            setTextColor(palette.textTertiary)
+            setPadding(dpToPx(14f), 0, 0, dpToPx(14f))
+        }
+        heroNumberRow.addView(tvHeroNumber)
+        heroNumberRow.addView(tvHeroDelta)
+        hero.addView(heroNumberRow)
+
+        // 一条极细的分隔线，代替卡片边界
+        hero.addView(View(this).apply {
+            setBackgroundColor(alphaOf(palette.textPrimary, 0x14))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(1f))
+            .apply { topMargin = dpToPx(4f); bottomMargin = dpToPx(14f) })
+
+        tvHeroMeta = TextView(this).apply {
+            text = ""
+            textSize = 12f
+            setTextColor(palette.textTertiary)
+        }
+        hero.addView(tvHeroMeta)
+
+        // 占比 / 折线 / 排名 各占一屏；分页后"顺序"由屏序决定，cardOrder 只管显示与否
         for (id in cardOrder) {
             if (id == 0 || id == 4 || id == 5) continue
             val card = cardRefs.getOrNull(id) ?: continue
-            homePage.addView(
+            // 占比跟主数字同屏（"多少次"和"是谁"是一个问题），趋势/排名留在详情屏
+            val slot = when (id) {
+                1 -> homeSlotViews[0]
+                else -> homeSlotViews[1]
+            }
+            slot.addView(
                 card,
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                     .apply { bottomMargin = dpToPx(12f) }
@@ -4850,11 +5095,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 三张预览的开关：放在卡片区最前面一行，随时能开回来
+        // 与主视觉同一条语言：不套卡片框，只用上下两条极细线把它和内容轻轻分开
         val pvSwitchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpToPx(14f), dpToPx(8f), dpToPx(14f), dpToPx(8f))
-            background = roundedBg(palette.card, 12f)
+            setPadding(0, dpToPx(12f), 0, dpToPx(12f))
         }
         pvSwitchRow.addView(TextView(this).apply {
             text = "预览"
@@ -4886,9 +5131,11 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { leftMargin = dpToPx(6f) })
         }
-        homePage.addView(pvSwitchRow, 0, LinearLayout.LayoutParams(
+        // 预览行暂时隐藏（用户要求先不要）。代码保留，需要时去掉 GONE 即可
+        pvSwitchRow.visibility = View.GONE
+        homeSlotViews[0].addView(pvSwitchRow, 0, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dpToPx(12f) })
+        ).apply { topMargin = dpToPx(8f); bottomMargin = dpToPx(4f) })
 
         // 状态卡最后处理：顶部放进第 0 位；底部回到悬浮层（用户更喜欢钉在导航上方那种）
         val statusParams = LinearLayout.LayoutParams(
@@ -4896,7 +5143,7 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dpToPx(4f) }
         if (statusPosition == STATUS_TOP) {
-            homePage.addView(statusView, 0, statusParams)
+            homeSlotViews[0].addView(statusView, 0, statusParams)
         } else {
             statusFloat.removeAllViews()
             statusFloat.addView(
@@ -4909,6 +5156,20 @@ class MainActivity : AppCompatActivity() {
             statusFloat.visibility = View.VISIBLE
         }
 
+        // 预览卡放最后：主视觉 → 饼图 → 预览行 → 预览卡，眼睛从上到下是"结论→是谁→细节"
+        listOf(
+            Triple(previewCard, showNotiPreview, 0),
+            Triple(wideCard, showWidePreview, 1),
+            Triple(tallCard, showTallPreview, 2)
+        ).forEach { (card, visible, idx) ->
+            // 预览行已隐藏，预览卡暂不挂载
+            if (visible && false) addPreviewCardWithClose(card, idx)
+        }
+
+        // 两个分页容器组装完了，通知分页器重新绑定
+        homePager.adapter?.notifyDataSetChanged()
+        // 重建后回第一屏：必须等 ViewPager2 量完再切，之前直接调无效（还没布局）
+        homePager.post { homePager.setCurrentItem(0, false) }
         updateSegments()
         updateStatus()
         updateDashboard()
@@ -4978,8 +5239,9 @@ class MainActivity : AppCompatActivity() {
             settingsPage, aboutPage, guidePage -> 3
             else -> 0
         }
-        // 导航本身就是 JellySegments，选中态它自己画，这里只同步位置
-        (bottomNav as? JellySegments)?.setSelectionImmediate(active)
+        // 用带滑块动画的 setSelection：页面在横滑，导航上的滑块也要滑过去才有呼应。
+        // 之前用的是 setSelectionImmediate（瞬时跳），页面动、滑块瞬移，看着是两件事。
+        (bottomNav as? JellySegments)?.setSelection(active)
     }
 
     private fun toggleService() {
@@ -5044,6 +5306,18 @@ class MainActivity : AppCompatActivity() {
         // 聚焦某个应用时，总数就是这条曲线的总和，跟图对得上
         val total = values.sum()
         tvChartNumber.text = total.toString()
+        // 第一屏主视觉同步：同一个 total，两个位置显示
+        if (::tvHeroNumber.isInitialized) {
+            tvHeroNumber.text = total.toString()
+            tvHeroDelta.text = when (chartRange) {
+                0 -> {
+                    val diff = total - yesterdayOpenCount()
+                    if (diff >= 0) "较昨日 +$diff" else "较昨日 $diff"
+                }
+                else -> ""
+            }
+            tvHeroMeta.text = "${NotifyCore.countsByPackageSince(this, now - 86_400_000L).size} 个应用 · 最近一天"
+        }
         tvChartDelta.text = when (chartRange) {
             0 -> {
                 val diff = todayOpenCount() - yesterdayOpenCount()
@@ -5199,16 +5473,23 @@ class MainActivity : AppCompatActivity() {
         ).show()
     }
 
-    /** 环形图取色：以当前主题色为起点，色相错开，保证相邻扇区能分清 */
+    /**
+     * 环形图取色：同色系明度渐变，不再打散色相。
+     * 六种高饱和色同场竞技会让每一块都在抢注意力（"吵"的来源）；
+     * 改成主题色的深浅阶梯后，最大扇区天然最重、其余逐级退后，主角自己就浮出来了。
+     * 明度每档差 ≥15%，浅档仍能靠图例色点区分。
+     */
     private fun donutColors(count: Int): List<Int> {
         val hsv = FloatArray(3)
         android.graphics.Color.colorToHSV(palette.accent, hsv)
         val out = ArrayList<Int>(count)
         for (i in 0 until count) {
-            val h = (hsv[0] + i * 46f) % 360f
-            val sat = (hsv[1] * 0.85f).coerceIn(0.35f, 0.95f)
-            val v = (hsv[2] * 0.95f).coerceIn(0.45f, 1f)
-            out.add(android.graphics.Color.HSVToColor(floatArrayOf(h, sat, v)))
+            val step = if (count <= 1) 0f else i / (count - 1).toFloat()
+            // 饱和度降 45%、明度降 38%，色相锁死
+            // 每档明度差拉到 28%，最浅档不低于 0.42 —— 否则图例色点彼此分不清
+            val sat = (hsv[1] * (1f - step * 0.50f)).coerceAtLeast(0.18f)
+            val v = (hsv[2] * (1f - step * 0.28f)).coerceAtLeast(0.42f)
+            out.add(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], sat, v)))
         }
         return out
     }
@@ -5226,21 +5507,6 @@ class MainActivity : AppCompatActivity() {
         val head = list.take(5)
         val restSum = list.drop(5).sumOf { it.second }
 
-        val colors = donutColors(head.size + 1)
-        val slices = ArrayList<DonutChartView.Slice>(head.size + 1)
-        val pkgs = ArrayList<String?>(head.size + 1)
-        head.forEachIndexed { i, item ->
-            slices.add(DonutChartView.Slice(item.second, colors[i]))
-            pkgs.add(item.first)
-        }
-        if (restSum > 0) {
-            slices.add(DonutChartView.Slice(restSum, colors.last()))
-            pkgs.add(null)   // null 代表「其他」
-        }
-        donutPkgs = pkgs
-
-        view.setData(slices, "$total", "次")
-
         val pm = packageManager
         fun nameOf(pkg: String): String = try {
             pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
@@ -5248,13 +5514,54 @@ class MainActivity : AppCompatActivity() {
             pkg
         }
 
-        head.forEachIndexed { i, item ->
-            val pct = if (total > 0) item.second * 100f / total else 0f
-            legend.addView(legendRow(colors[i], nameOf(item.first), item.second, pct))
+        // 先按占比降序排好再分色 —— 颜色按位置给（index 0 最深）时，
+        // 必须让位置本身代表大小。之前直接把 head 顺序喂进去，
+        // "其他 8 个"共 29% 排在末位拿了最浅色，结果是最大的块最淡、最小的块最深。
+        data class Piece(val pkg: String?, val label: String, val value: Int)
+        val pieces = ArrayList<Piece>(head.size + 1)
+        head.forEach { pieces.add(Piece(it.first, nameOf(it.first), it.second)) }
+        if (restSum > 0) pieces.add(Piece(null, "其他 ${list.size - head.size} 个", restSum))
+        val ordered = pieces.sortedByDescending { it.value }
+
+        // 扇区配色改成"每个应用用自己图标的主色"：
+        // 桌面图标是绿的、扇区就是绿的，眼睛不用再回头对图例。
+        // 「其他」给中性灰，不跟真实应用抢注意力。
+        val colors = ArrayList<Int>(ordered.size)
+        val hueSeen = HashMap<Int, Int>(8)
+        ordered.forEach { piece ->
+            if (piece.pkg == null) {
+                colors.add(alphaOf(palette.textTertiary, 0xCC))
+                return@forEach
+            }
+            val drawable = runCatching {
+                packageManager.getApplicationIcon(piece.pkg)
+            }.getOrNull()
+            val base = IconColor.dominant(drawable, palette.accent)
+            val hsv = FloatArray(3)
+            android.graphics.Color.colorToHSV(base, hsv)
+            val bucket = (hsv[0] / 20f).toInt()
+            val times = hueSeen[bucket] ?: 0
+            hueSeen[bucket] = times + 1
+            colors.add(if (times == 0) base else {
+                // 同色相撞车：每多一个压一档明度，保证能分开
+                hsv[2] = (hsv[2] * (1f - times * 0.14f)).coerceAtLeast(0.42f)
+                android.graphics.Color.HSVToColor(hsv)
+            })
         }
-        if (restSum > 0) {
-            val pct = if (total > 0) restSum * 100f / total else 0f
-            legend.addView(legendRow(colors.last(), "其他 ${list.size - head.size} 个", restSum, pct))
+        val slices = ArrayList<DonutChartView.Slice>(ordered.size)
+        val pkgs = ArrayList<String?>(ordered.size)
+        ordered.forEachIndexed { i, piece ->
+            slices.add(DonutChartView.Slice(piece.value, colors[i]))
+            pkgs.add(piece.pkg)
+        }
+        donutPkgs = pkgs
+
+        view.setData(slices, "$total", "次")
+
+        // 图例顺序与扇区保持一致（大的在上），色点一一对应
+        ordered.forEachIndexed { i, piece ->
+            val pct = if (total > 0) piece.value * 100f / total else 0f
+            legend.addView(legendRow(colors[i], piece.label, piece.value, pct))
         }
     }
 
@@ -5295,7 +5602,8 @@ class MainActivity : AppCompatActivity() {
             }
             // 应用图标：一眼认出是哪个 App，比纯文字快得多
             val appIcon = try {
-                AppIcons.drawable(this@MainActivity, item.first) ?: pm.getApplicationIcon(item.first)
+                AppIcons.drawable(this@MainActivity, item.first)
+                    ?: AppIcons.rounded(this@MainActivity, pm.getApplicationIcon(item.first), item.first)
             } catch (e: Exception) {
                 null
             }
@@ -5355,7 +5663,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dpToPx(3f), 0, dpToPx(3f))
         }
         val dot = View(this).apply {
-            background = roundedBg(color, 4f)
+            // 浅色扇区的色点靠白边会糊在一起，改用深色细边勾出来
+            background = roundedBg(color, 4f, alphaOf(palette.textPrimary, 0x2A))
         }
         row.addView(dot, LinearLayout.LayoutParams(dpToPx(8f), dpToPx(8f)).apply { rightMargin = dpToPx(6f) })
         row.addView(TextView(this).apply {

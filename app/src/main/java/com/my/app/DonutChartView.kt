@@ -134,7 +134,11 @@ class DonutChartView(context: Context) : View(context) {
 
         // 中心数字
         textPaint.color = primaryColor
-        textPaint.textSize = dp(26f)
+        // 大字号配细字重：26sp 加粗是"笨重"的来源，扩到 34sp 用 light 才有呼吸感
+        textPaint.textSize = dp(34f)
+        textPaint.typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL)
+        // 等宽数字：数值刷新时宽度不跳，位置纹丝不动
+        textPaint.fontFeatureSettings = "tnum"
         textPaint.isFakeBoldText = true
         canvas.drawText(
             centerValue,
@@ -146,6 +150,7 @@ class DonutChartView(context: Context) : View(context) {
         // 中心小字
         subPaint.color = secondaryColor
         subPaint.textSize = dp(11f)
+        subPaint.fontFeatureSettings = "tnum"
         canvas.drawText(
             centerLabel,
             cx,

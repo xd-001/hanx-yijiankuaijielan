@@ -195,6 +195,40 @@ object AppIcons {
      * 原生：纯系统图标；猫猫：单个 App 的自定义覆盖 > 猫图；自定义：只认自定义覆盖。
      * 都没命中返回 null，调用方回落系统图标。
      */
+
+    /**
+     * 图标圆角统一。
+     *
+     * 猫猫图标是直角方块，原生图标是系统 squircle —— 两者并排一眼就能看出不是一家人。
+     * 所有图标（原生/猫猫/自定义/借用）在这一个函数里过同一套圆角，视觉才统一。
+     * 半径取边长的 24%，贴近主流启动器的圆角比例。
+     */
+    private val roundedCache = object : android.util.LruCache<String, Bitmap>(48) {
+        override fun sizeOf(key: String, value: Bitmap): Int = 1
+    }
+
+    fun rounded(context: Context, src: Drawable?, pkg: String, sizePx: Int = 144): Drawable? {
+        if (src == null) return null
+        val key = "$pkg@$sizePx"
+        roundedCache.get(key)?.let { return BitmapDrawable(context.resources, it) }
+        val bmp = runCatching {
+            val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val path = android.graphics.Path()
+            val r = sizePx * 0.24f
+            path.addRoundRect(
+                android.graphics.RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat()),
+                r, r, android.graphics.Path.Direction.CW
+            )
+            canvas.clipPath(path)
+            src.setBounds(0, 0, sizePx, sizePx)
+            src.draw(canvas)
+            out
+        }.getOrNull() ?: return src
+        roundedCache.put(key, bmp)
+        return BitmapDrawable(context.resources, bmp)
+    }
+
     fun drawable(context: Context, pkg: String): Drawable? {
         val mode = iconPackMode(context)
         if (mode == 0) return null
@@ -213,9 +247,9 @@ object AppIcons {
                     else -> null
                 }
             }.getOrNull()
-            if (d != null) return d
+            if (d != null) return rounded(context, d, pkg)
         }
-        if (mode == 1) return catDrawable(context, pkg)
+        if (mode == 1) return rounded(context, catDrawable(context, pkg), pkg)
         return null
     }
 
