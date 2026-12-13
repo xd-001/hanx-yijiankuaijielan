@@ -16,6 +16,7 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
+import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
@@ -164,6 +165,27 @@ class MainActivity : AppCompatActivity() {
     private var chartRange = 0
     // 外观令牌：背景档位与强调色各自独立，用户爱怎么搭就怎么搭
     private lateinit var palette: AppTheme
+
+    // 细纸纹颗粒：模拟 feTurbulence 微噪点，去掉纯渐变/纯色的「塑料平滑感」。
+    // 只在 onDraw 里用，alpha 按明暗动态压到 1.8% 量级（0x0A~0x14）。
+    private val grainBitmap: android.graphics.Bitmap by lazy { makeGrainBitmap() }
+    private val grainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        isFilterBitmap = true
+    }
+
+    /** 生成一张 128×128 的灰阶噪点图，平铺到背景上模拟纸张颗粒 */
+    private fun makeGrainBitmap(): android.graphics.Bitmap {
+        val size = 128
+        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val px = IntArray(size * size)
+        val rnd = java.util.Random(42)  // 固定种子，避免每次重建闪变
+        for (i in px.indices) {
+            val v = rnd.nextInt(255)
+            px[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        bmp.setPixels(px, 0, size, 0, 0, size, size)
+        return bmp
+    }
 
     private val RANK_COLLAPSED = 6
 
@@ -548,9 +570,9 @@ class MainActivity : AppCompatActivity() {
             })
             appsPage.addView(packRow, optParams)
         }
-        // 常用 APP 靠哪边：只在「按频率」类排序下才有意义，其它模式直接不显示
+        // 常用 APP 靠哪边：只在「按频率」排序下才有意义，其它模式直接不显示
         val curSort = NotifyCore.getSortMode(this)
-        if (curSort == NotifyCore.SORT_FREQ_ALL || curSort == NotifyCore.SORT_HYBRID) {
+        if (curSort == NotifyCore.SORT_FREQ_ALL) {
             val freqRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -729,7 +751,7 @@ class MainActivity : AppCompatActivity() {
             STYLE_BUTTON -> 28f
             else -> 23f
         }
-        btnPower.background = roundedBg(
+        btnPower.background = roundedGlass(
             if (running) palette.accentSoft else palette.dangerBg,
             powerRadius
         )
@@ -1222,69 +1244,52 @@ class MainActivity : AppCompatActivity() {
         }
         val dark = palette.isDark
         val base = palette.bg
-        // 解耦：背景渐变只走底色系（底色 → 底色往白轻推一档），不再掺主题强调色，
-        // 强调色只保留给按钮/进度/选中态，背景里最多留一小团很淡的点缀
-        val lift = mixColor(base, Color.WHITE, if (dark) 0.08f else 0.30f)
+        // ── 主题色光团（「玻璃背后的光」，app-craft-pro 干货 1）──
+        // 参考图那种「通透柔雾」的本质是 backdrop blur 把光团模糊了。
+        // Android 没有 CSS 的 backdrop-filter，但可以用「多层 RadialGradient 叠加」
+        // 模拟高斯柔光：每团光画 3 层，半径递减、alpha 递减，叠加出「中心亮、边缘极缓衰减」的柔雾，
+        // 而不是单层 RadialGradient 那种线性衰减的「硬色块」。
+        // 光团色相跟随主题强调色 accent：换主题 = 换光团颜色。
+        val accentR = Color.red(palette.accent)
+        val accentG = Color.green(palette.accent)
+        val accentB = Color.blue(palette.accent)
+        val glowWarm = Color.rgb(
+            (accentR + 40).coerceAtMost(255), (accentG + 20).coerceAtMost(255), (accentB - 10).coerceAtLeast(0)
+        )
+        val glowCool = Color.rgb(
+            (accentR - 10).coerceAtLeast(0), (accentG + 15).coerceAtMost(255), (accentB + 45).coerceAtMost(255)
+        )
         val bg = object : View(this) {
+            // 三层叠加画一团柔光：cx,cy 中心；r 最大半径；color 光色；peak 中心峰值 alpha
+            fun glow(canvas: Canvas, paint: Paint, cx: Float, cy: Float, r: Float, color: Int, peak: Int) {
+                // 内层：小半径、亮（中心）
+                paint.shader = RadialGradient(cx, cy, r * 0.30f, alphaOf(color, peak), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+                // 中层：中半径、半亮
+                paint.shader = RadialGradient(cx, cy, r * 0.62f, alphaOf(color, (peak * 0.55f).toInt()), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+                // 外层：大半径、极淡（柔雾的「尾巴」）
+                paint.shader = RadialGradient(cx, cy, r, alphaOf(color, (peak * 0.22f).toInt()), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            }
             override fun onDraw(canvas: Canvas) {
                 val w = width.toFloat()
                 val h = height.toFloat()
                 if (w <= 0f || h <= 0f) return
                 val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-                // 底：竖向渐变，底色缓慢提亮
-                paint.shader = LinearGradient(
-                    0f, 0f, w * 0.35f, h, base, lift, Shader.TileMode.CLAMP
-                )
+                paint.shader = null
+                paint.color = base
                 canvas.drawRect(0f, 0f, w, h, paint)
-                // 光斑一：右上大团，同样只用底色系提亮色
-                paint.shader = RadialGradient(
-                    w * 0.86f, h * 0.10f, maxOf(w, h) * 0.55f,
-                    alphaOf(lift, if (dark) 0x80 else 0x66), Color.TRANSPARENT, Shader.TileMode.CLAMP
-                )
-                canvas.drawRect(0f, 0f, w, h, paint)
-                // 四极柔光场：四角各一团极淡的邻近色光晕。
-                // 之前只在左下角有一团 accent，另外三角是空的 —— 眼睛会觉得光只从一个方向来，
-                // 玻璃就没有"被空气包裹"的通透感。四角铺满后底色才开始像有光源的房间。
-                // 色相从主题色往四个方向偏，饱和度压到 0.18 以下，只当色温，不当颜色。
-                // 照抄 app-craft-clear 的真实光场参数（docs/index.html 里的三层 radial-gradient）：
-                //   66% 56% at 18% 16%   天蓝     0.26
-                //   60% 52% at 84% 18%   暖杏     0.22
-                //   64% 58% at 62% 88%   薄荷翡翠 0.16
-                // 三个要点：① 位置是"左上+右上+下中"三点，不是四角对称
-                //          ② 半径 ~66% 视口宽（覆盖近半屏），所以读起来是"整片光"而非"光斑"
-                //          ③ 衰减到 68% 半径才全透明，过渡极长
-                // 颜色额外与底色混 45%：保留天光色相，又不跟用户选的主题色撞车。
-                fun daylight(rgb: Int, alpha: Int): Int {
-                    val mixed = mixColor(rgb, palette.bg, 0.25f)
-                    return alphaOf(mixed, if (dark) (alpha * 0.62f).toInt() else alpha)
-                }
-                // 左上 · 天蓝
-                paint.shader = RadialGradient(
-                    w * 0.18f, h * 0.16f, maxOf(w * 0.66f, h * 0.56f),
-                    daylight(0x78B2E8, 0x7A), Color.TRANSPARENT, Shader.TileMode.CLAMP
-                )
-                canvas.drawRect(0f, 0f, w, h, paint)
-                // 右上 · 暖杏
-                paint.shader = RadialGradient(
-                    w * 0.84f, h * 0.18f, maxOf(w * 0.60f, h * 0.52f),
-                    daylight(0xEECEAE, 0x64), Color.TRANSPARENT, Shader.TileMode.CLAMP
-                )
-                canvas.drawRect(0f, 0f, w, h, paint)
-                // 下中 · 薄荷翡翠
-                paint.shader = RadialGradient(
-                    w * 0.62f, h * 0.88f, maxOf(w * 0.64f, h * 0.58f),
-                    daylight(0x74C4AA, 0x52), Color.TRANSPARENT, Shader.TileMode.CLAMP
-                )
-                canvas.drawRect(0f, 0f, w, h, paint)
+
+                val diag = maxOf(w, h)
+                val peak = if (dark) 0x40 else 0x66
+                // 左上 · 主色光团
+                glow(canvas, paint, w * 0.02f, h * 0.00f, diag * 0.85f, palette.accent, peak)
+                // 右上 · 暖偏光团
+                glow(canvas, paint, w * 1.00f, h * 0.02f, diag * 0.72f, glowWarm, if (dark) 0x30 else 0x4E)
+                // 下中 · 冷偏光团
+                glow(canvas, paint, w * 0.50f, h * 1.00f, diag * 0.78f, glowCool, if (dark) 0x30 else 0x46)
             }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // compileSdk 34 里三参重载的第三个参数是非空 Shader.TileMode，传 null 编不过
-            bg.setRenderEffect(
-                RenderEffect.createBlurEffect(
-                    dpToPx(22f).toFloat(), dpToPx(22f).toFloat(), Shader.TileMode.CLAMP
-                )
-            )
         }
         return bg
     }
@@ -1297,10 +1302,12 @@ class MainActivity : AppCompatActivity() {
     private fun applyCardShadow(v: View, elevationDp: Float = 6f, tint: Int? = null) {
         v.elevation = dpToPx(elevationDp).toFloat()
         if (android.os.Build.VERSION.SDK_INT >= 28) {
+            // 彩色焦散底影（app-craft-pro 的 --glass-caustic-*）：
+            // 阴影核里透出一抹与强调色同色系的淡彩光，替代死灰阴影，卡片像水晶一样浮起来。
+            // 主阴影(ambient)染 accent 色，副阴影(spot)染 accentSoft 同色系，浓度压在很轻的水位。
             val c = tint ?: palette.accent
-            // alpha 约 14%：只染一点色温，不做夸张光晕
-            v.outlineAmbientShadowColor = alphaOf(c, 0x24)
-            v.outlineSpotShadowColor = alphaOf(c, 0x18)
+            v.outlineAmbientShadowColor = alphaOf(c, 0x2E)   // 淡彩主影
+            v.outlineSpotShadowColor = alphaOf(c, 0x20)      // 淡彩副影
         }
     }
 
@@ -1308,9 +1315,65 @@ class MainActivity : AppCompatActivity() {
         android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = dpToPx(radiusDp).toFloat()
             setColor(color)
-            // 毛玻璃边缘：默认带一圈细亮边；显式传了描边色就听调用方的
-            setStroke(dpToPx(1f), strokeColor ?: alphaOf(Color.WHITE, if (palette.isDark) 0x1F else 0x42))
+            // Z1 阅读卡要求「微暗边」而非均匀亮边：暗边在浅底上像纸片的投影缝，
+            // 亮边只会让卡片像反光塑料。深色下微亮边保一点分隔。
+            setStroke(dpToPx(1f), strokeColor ?: alphaOf(
+                if (palette.isDark) Color.WHITE else Color.parseColor("#102844"),
+                if (palette.isDark) 0x14 else 0x12
+            ))
         }
+
+    /**
+     * Z3 空间液态玻璃控件：纯色圆角底 + 「顶+左」镜面高光棱（模拟斜上方打光）。
+     * 只用于顶层可交互控件（按钮/胶囊/导航/滑块）。
+     */
+    private fun roundedGlass(
+        color: Int,
+        radiusDp: Float,
+        rimTop: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x30 else 0xF0),
+        rimLeft: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x1E else 0xD0)
+    ): android.graphics.drawable.Drawable {
+        val base = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dpToPx(radiusDp).toFloat()
+            setColor(color)
+        }
+        val rim = LiquidRim(dpToPx(radiusDp).toFloat(), dpToPx(1f).toFloat(), rimTop, rimLeft)
+        return android.graphics.drawable.LayerDrawable(arrayOf(base, rim))
+    }
+
+    /**
+     * Z1 空间液态玻璃卡片：清透渐变玻璃底 + 「顶+左」镜面高光棱。
+     * 对应 app-craft-pro 的 --glass-neutral-bg + --glass-bevel。
+     *
+     * 关键：玻璃的「受光方向感」来自 154° 对角渐变——左上亮、右下略暗，
+     * 再叠一条顶/左纯白高光棱，才有「斜上方打光」的立体玻璃感。
+     * 之前卡片是纯白 #FFFFFF，白高光压白底 = 无对比 = 看不见。
+     * 这里底色从「左上亮白」渐变到「右下略暗的蓝灰」，明暗差一拉开，玻璃感立刻出来。
+     */
+    private fun glassCard(
+        radiusDp: Float,
+        rimTop: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x30 else 0xFF),
+        rimLeft: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x1E else 0xD8)
+    ): android.graphics.drawable.Drawable {
+        // 玻璃底：半透明（浅色 ~86%），让背景的主题色光团透出来——这才是「通透」的关键。
+        // 之前用不透明 0xFF，把背后的光团全挡死了，玻璃就死板、发白。
+        // 中段/右下用「主题色混白」的玻璃色，光团颜色透进来后和玻璃色融合，不再发灰。
+        val glassMid = mixColor(palette.accent, Color.WHITE, if (palette.isDark) 0.82f else 0.88f)
+        val glassDark = mixColor(palette.accent, Color.WHITE, if (palette.isDark) 0.90f else 0.94f)
+        val base = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                // 左上：亮白（受光面，半透明）
+                alphaOf(Color.WHITE, if (palette.isDark) 0x16 else 0xE6),
+                // 中段：主题色混白的玻璃色（半透明）
+                alphaOf(glassMid, if (palette.isDark) 0xB0 else 0xD8),
+                // 右下：更浅的玻璃色（背光面，半透明）
+                alphaOf(glassDark, if (palette.isDark) 0xC8 else 0xE6)
+            )
+        ).apply { cornerRadius = dpToPx(radiusDp).toFloat() }
+        val rim = LiquidRim(dpToPx(radiusDp).toFloat(), dpToPx(1f).toFloat(), rimTop, rimLeft)
+        return android.graphics.drawable.LayerDrawable(arrayOf(base, rim))
+    }
 
     /** 两个颜色按比例混，背景渐变的底色系提亮全靠它，别再引入主题强调色 */
     private fun mixColor(a: Int, b: Int, t: Float): Int = Color.argb(
@@ -1443,6 +1506,7 @@ class MainActivity : AppCompatActivity() {
             thumbRadiusDp = 20f
             textColorOn = palette.accent
             textColorOff = palette.textSecondary
+            rimLightAlpha = if (palette.isDark) 0 else 1
             setSelectionImmediate(0)
             onPickChanged = { i ->
                 val page = listOf(homePage, appsPage, desktopPage, settingsPage)
@@ -1450,7 +1514,7 @@ class MainActivity : AppCompatActivity() {
                 animateNavigate(page)
             }
         }
-        nav.background = roundedBg(alphaOf(palette.card, 217), 28f, palette.divider)
+        nav.background = glassCard(28f)
         val lp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(46f)
         )
@@ -2772,10 +2836,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sortModeLabel(): String = when (NotifyCore.getSortMode(this)) {
-        1 -> "全部按频率"
-        2 -> "第一行定死"
-        3 -> "置顶优先"
-        else -> "手动顺序"
+        1 -> "按频率排"
+        else -> "自己排"
     }
 
     /** 应用页里的配置行：和设置页同一套观感，但挂在应用页下 */
@@ -2879,14 +2941,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSortModeDialog() {
         val opts = arrayOf(
-            "全部自己排（手动队列顺序）",
-            "全部按打开频率",
-            "第一行定死 + 其余按频率",
-            "置顶优先（在队列里点星标指定）"
+            "自己排（手动队列顺序）",
+            "按频率排（打开次数优先）"
         )
         showChoiceDialog(
             "排序方式", opts, NotifyCore.getSortMode(this),
-            hint = "决定通知栏里图标的先后。手动 = 你拖成什么样就什么样；频率类 = 用得多、用得新的排前面；置顶 = 打星标的固定在前。"
+            hint = "决定通知栏与桌面里图标的先后。自己排 = 你拖成什么样就什么样；按频率 = 用得多的排前面。置顶与排序方式独立，无论选哪种，打星标的应用都会排到最前。"
         ) { which ->
             getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
                 .putInt("sort_mode", which).apply()
@@ -4656,7 +4716,7 @@ class MainActivity : AppCompatActivity() {
                     // 去描边：描边是"卡片框"的最后一点残影。
                     // 悬浮时留一层很淡的底色压住底下文字（否则字会透），但不再画边线。
                     background = if (statusPosition == STATUS_BOTTOM)
-                        roundedBg(alphaOf(palette.card, 0xCC), 22f, null)
+                        glassCard(22f)
                     else null
                 }
                 val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -4664,7 +4724,7 @@ class MainActivity : AppCompatActivity() {
                 text.addView(tvStatusSub)
                 card.addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 btnPower.textSize = 20f
-                btnPower.background = roundedBg(palette.accentSoft, 23f)
+                btnPower.background = roundedGlass(palette.accentSoft, 23f)
                 card.addView(btnPower, LinearLayout.LayoutParams(dpToPx(46f), dpToPx(46f)))
                 return card
             }
@@ -4687,12 +4747,11 @@ class MainActivity : AppCompatActivity() {
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // 去卡片化：无底、无框、无阴影，靠留白与细线组织
-            setPadding(0, dpToPx(22f), 0, dpToPx(16f))
-            // 上面一条极细线做段落分隔，代替卡片边界
-            addView(View(this@MainActivity).apply {
-                setBackgroundColor(alphaOf(palette.textPrimary, 0x12))
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(1f)))
+            // 恢复玻璃卡片面：上下风格统一（下半导航/状态卡已是玻璃，上半内容区也要有「面」）
+            // 否则上下割裂——上面扁平、下面玻璃，两种视觉语言打架。
+            setPadding(dpToPx(16f), dpToPx(14f), dpToPx(16f), dpToPx(16f))
+            background = glassCard(20f)
+            // 玻璃卡片自带「顶/左高光棱」，不再需要顶部细线分隔
         }
 
         val head = LinearLayout(this).apply {
@@ -4818,7 +4877,7 @@ class MainActivity : AppCompatActivity() {
         val chartCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(18f), dpToPx(16f), dpToPx(18f), dpToPx(8f))
-            background = roundedBg(palette.card, 20f)
+            background = glassCard(20f)
         }
         tvChartTitle = TextView(this).apply {
             text = "打开次数"
@@ -4889,7 +4948,8 @@ class MainActivity : AppCompatActivity() {
         // 去卡片化：不套圆角矩形与阴影，内容直接浮在柔光底上
         val rankCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, dpToPx(56f), 40, dpToPx(24f))
+            setPadding(dpToPx(16f), dpToPx(16f), dpToPx(16f), dpToPx(20f))
+            background = glassCard(20f)
         }
         pieCard = rankCard
         val rankHead = LinearLayout(this).apply {
@@ -5058,7 +5118,7 @@ class MainActivity : AppCompatActivity() {
         tvHeroDelta = TextView(this).apply {
             text = ""
             textSize = 12f
-            setTextColor(palette.textTertiary)
+            setTextColor(palette.textSecondary)
             setPadding(dpToPx(14f), 0, 0, dpToPx(14f))
         }
         heroNumberRow.addView(tvHeroNumber)
@@ -6499,39 +6559,27 @@ class MainActivity : AppCompatActivity() {
     private fun togglePinByPkg(pkg: String) {
         val real = AppCloner.realPkg(pkg)
         val nowPinned = NotifyCore.togglePinned(this, real)
-        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        if (NotifyCore.getSortMode(this) != NotifyCore.SORT_PINNED) {
-            prefs.edit().putInt("sort_mode", NotifyCore.SORT_PINNED).apply()
-            Toast.makeText(this, "已切到「置顶优先」档", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(
-                this,
-                if (nowPinned) "已置顶（排到最前）" else "已取消置顶",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
+        // 置顶与排序方式解耦：不再切到「置顶优先」档，直接在当前排序方式上叠加
+        Toast.makeText(
+            this,
+            if (nowPinned) "已置顶（排到最前）" else "已取消置顶",
+            Toast.LENGTH_SHORT
+        ).show()
         NotifyCore.refreshNow(this)
         WidgetUpdater.refreshAll(this)
         // 必须重绘列表，否则界面上还是旧的置顶状态（用户以为没生效）
         buildDesktopPage()
     }
 
-    /** 置顶开关：只动 pinned_apps，绝不动 selectedApps；首次使用自动切到置顶档 */
+    /** 置顶开关：只动 pinned_apps，绝不动 selectedApps；与排序方式解耦 */
     private fun togglePin(i: Int) {
         val pkg = selectedApps[i]
         val nowPinned = NotifyCore.togglePinned(this, pkg)
-        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        val wasPinnedMode = NotifyCore.getSortMode(this) == NotifyCore.SORT_PINNED
-        if (!wasPinnedMode) {
-            prefs.edit().putInt("sort_mode", NotifyCore.SORT_PINNED).apply()
-            Toast.makeText(this, "已切到「置顶优先」档", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(
-                this,
-                if (nowPinned) "已置顶（排到最前）" else "已取消置顶（回到原顺序）",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
+        Toast.makeText(
+            this,
+            if (nowPinned) "已置顶（排到最前）" else "已取消置顶（回到原顺序）",
+            Toast.LENGTH_SHORT
+        ).show()
         refreshUI()
         NotifyCore.scheduleRefresh(this)
     }

@@ -36,16 +36,17 @@ object NotifyCore {
     const val VIBRATE_WEAK = 1
     const val VIBRATE_STRONG = 2
 
-    // 排序模式：0=全部手动 1=全部按频率 2=第一行手动定死+其余按频率 3=手动指定置顶优先
+    // 排序模式：0=自己排 1=按频率（置顶已独立为叠加开关，不再是排序档位）
     const val SORT_MANUAL = 0
     const val SORT_FREQ_ALL = 1
+    // 旧版残留档位，仅用于 getSortMode 的迁移判定，不再参与排序分支
     const val SORT_HYBRID = 2
     const val SORT_PINNED = 3
 
     // 通知栏只放 20 个：收起态内容区就 64dp 高，塞三排必定被裁，
     // 两排能让行高回到 28dp，图标大一圈（桌面插件仍是 30 个，互不影响）
     private const val MAX_EXPAND = 20
-    private const val ROW_FIRST_COUNT = 10  // 混合排序：第一行固定 10 个
+    private const val ROW_FIRST_COUNT = 10  // 旧混合排序用；新逻辑已无混合档，保留常量避免外部引用报错
 
     private const val PREFS = "QuickPrefs"
     private const val PREFS_LOG = "OpenLog"
@@ -149,7 +150,7 @@ object NotifyCore {
             .getInt("vibrate_mode", VIBRATE_WEAK)
     }
 
-    /** 排序模式：0=全部手动 1=全部按频率 2=混合（第一行定死 + 其余按频率） */
+    /** 排序模式：0=自己排 1=按频率。置顶已独立成叠加开关，不再是排序档位。 */
     fun getSortMode(context: Context): Int {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         // 兼容上一版的 sort_by_freq 布尔键：只在新键不存在时迁移一次，迁移后删旧键
@@ -158,7 +159,15 @@ object NotifyCore {
             prefs.edit().putInt("sort_mode", migrated).remove("sort_by_freq").apply()
             return migrated
         }
-        return prefs.getInt("sort_mode", SORT_MANUAL)
+        val v = prefs.getInt("sort_mode", SORT_MANUAL)
+        // 旧版四档 → 新版两档迁移：混合(2)归并到按频率，置顶档(3)归并到自己排
+        // （置顶标记 pinned_apps 仍独立生效，不会因归并而丢）
+        return when (v) {
+            SORT_HYBRID -> SORT_FREQ_ALL
+            SORT_PINNED -> SORT_MANUAL
+            SORT_FREQ_ALL -> SORT_FREQ_ALL
+            else -> SORT_MANUAL
+        }
     }
 
     /**
@@ -188,40 +197,35 @@ object NotifyCore {
 
     /**
      * 返回本次通知要显示的完整包名顺序（只影响显示，绝不写回 selectedApps）。
-     * 混合模式：第一行 = 手动队列前 10 个定死；第二行起 = 剩余 App 按频率降序，同频保持手动原序。
+     *
+     * 排序方式只保留两档：
+     *   - 自己排（SORT_MANUAL）：保持 selected_apps 的手动队列原序
+     *   - 按频率排（SORT_FREQ_ALL）：按打开次数降序
+     * 置顶不再是独立一档，而是叠加在两种排序之上的开关：无论选哪种，
+     * 被置顶（打星标）的应用都排到最前，其余保持基础排序里的相对顺序。
      */
     private fun orderedPackages(context: Context, prefs: android.content.SharedPreferences): List<String> {
         val savedApps = prefs.getString("selected_apps", "") ?: ""
         val pkgs = if (savedApps.isNotEmpty()) savedApps.split(",") else emptyList()
         if (pkgs.isEmpty()) return pkgs
 
-        // 常用靠右：右手拇指够左边费劲，让高频应用贴着右边
+        // 常用靠右：右手拇指够左边费劲，让高频应用贴着右边（仅按频率排时生效）
         val reverseFreq = prefs.getBoolean("freq_reverse", false)
 
-        return when (getSortMode(context)) {
+        // 第一步：基础排序，只认两档（自己排 / 按频率）
+        val base = when (getSortMode(context)) {
             SORT_FREQ_ALL -> {
                 val counts = getOpenCounts(context)
                 val sorted = pkgs.sortedByDescending { counts[it] ?: 0 }
                 if (reverseFreq) sorted.reversed() else sorted
             }
-            SORT_HYBRID -> {
-                val head = pkgs.take(ROW_FIRST_COUNT)              // 第一行定死
-                val tail = pkgs.drop(ROW_FIRST_COUNT)              // 其余按频率
-                if (tail.isEmpty()) head else {
-                    val counts = getOpenCounts(context)
-                    val sortedTail = tail.sortedByDescending { counts[it] ?: 0 }
-                    head + if (reverseFreq) sortedTail.reversed() else sortedTail
-                }
-            }
-            SORT_PINNED -> {
-                // 手动置顶优先：置顶项按手动队列相对顺序排前，其余保持原序
-                val pinned = getPinnedApps(context)
-                if (pinned.isEmpty()) pkgs else {
-                    pkgs.filter { it in pinned } + pkgs.filterNot { it in pinned }
-                }
-            }
-            else -> pkgs
+            else -> pkgs   // 自己排：保持手动队列原序
         }
+
+        // 第二步：置顶叠加（与排序方式解耦）
+        val pinned = getPinnedApps(context)
+        return if (pinned.isEmpty()) base
+        else base.filter { it in pinned } + base.filterNot { it in pinned }
     }
 
     /**
@@ -1155,7 +1159,7 @@ object NotifyCore {
                     val n = value.toIntOrNull() ?: continue
                     parsed[key] = when (key) {
                         "columns" -> n.coerceIn(4, 10)
-                        "sort_mode" -> n.coerceIn(0, SORT_PINNED)
+                        "sort_mode" -> n.coerceIn(0, SORT_FREQ_ALL)
                         "paging_mode" -> n.coerceIn(0, 2)
                         "vibrate_mode" -> n.coerceIn(0, 2)
                         "current_page" -> n.coerceAtLeast(0)

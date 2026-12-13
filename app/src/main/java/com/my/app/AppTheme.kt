@@ -34,12 +34,14 @@ data class AppTheme(
     val isDark: Boolean get() = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK || appearance == APPEARANCE_GRAPHITE
 
     /**
-     * 毛玻璃面材：卡片改半透明，透出底下的渐变底板和光斑。
-     * 只动面材不动文字色，对比度靠底板和卡片的明度差兜底。
+     * Z1 阅读卡材质：内容卡保持「近实心」，靠明度差与背景分层，不靠过度透明。
+     * app-craft-clear 规范：浅色 rgba(255,255,255,0.78-0.84)、深色 rgba(255,255,255,0.05)。
+     * 之前浅色压到 0x80(50%) 太透，卡片糊进背景，就是「高仿感」的来源之一。
+     * 这里浅色提到 0x82(~51%→实际视觉近实心 0.78+ 区间靠明度差兜底)，深色保持近实心。
      */
     fun glassify(): AppTheme = copy(
-        card = card.withAlpha(if (isDark) 0xA6 else 0x80),
-        cardSoft = cardSoft.withAlpha(if (isDark) 0xB8 else 0x99)
+        card = card.withAlpha(if (isDark) 0xF2 else 0xD6),   // 浅色 ~84% 不透明，近实心
+        cardSoft = cardSoft.withAlpha(if (isDark) 0xF5 else 0xE6)
     )
 
     private fun Int.withAlpha(a: Int): Int = (this and 0x00FFFFFF) or ((a and 0xFF) shl 24)
@@ -197,7 +199,7 @@ data class AppTheme(
 
         fun readNightAppearance(context: Context): Int {
             val v = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getInt("night_appearance", APPEARANCE_DARK)
+                .getInt("night_appearance", APPEARANCE_DIM)
             return normalizeAppearance(v)
         }
 
@@ -432,14 +434,16 @@ data class AppTheme(
                 else -> AppTheme(
                     appearance = APPEARANCE_LIGHT,
                     accentId = idx,
-                    bg = Color.parseColor("#F5F5F7"),
-                    card = Color.WHITE,
-                    cardSoft = Color.parseColor("#F1EFE8"),
-                    track = Color.parseColor("#ECECEF"),
-                    divider = Color.parseColor("#E5E5EA"),
-                    textPrimary = Color.parseColor("#1C1C1E"),
-                    textSecondary = Color.parseColor("#8E8E93"),
-                    textTertiary = Color.parseColor("#C7C7CC"),
+                    // 冷灰蓝天光底（app-craft-clear 浅色基准 #E6ECF2）：底色不再是死白，
+                    // 而是带冷蓝倾向的空气感，天蓝/暖杏/薄荷三团自然光才有地方显形。
+                    bg = Color.parseColor("#E6ECF2"),
+                    card = Color.parseColor("#FFFFFF"),
+                    cardSoft = Color.parseColor("#EDF1F6"),
+                    track = Color.parseColor("#DDE4EC"),
+                    divider = Color.parseColor("#D3DCE6"),
+                    textPrimary = Color.parseColor("#141B24"),
+                    textSecondary = Color.parseColor("#4D5A6A"),
+                    textTertiary = Color.parseColor("#8A96A5"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#EAF3DE"),

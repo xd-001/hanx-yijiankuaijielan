@@ -6,8 +6,10 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.MotionEvent
@@ -62,6 +64,9 @@ class JellySegments(context: Context) : View(context) {
     /** 选中那格加粗（统计页原来就是加粗的） */
     var boldOn = false
 
+    /** 高光棱亮边强度：>0 用亮边（浅色主题），<=0 用极弱边（深色主题） */
+    var rimLightAlpha = 1
+
     /** 滑块当前位置，动画途中会短暂越界 */
     private var pos = 0f
     /** 拉长程度 0..1 */
@@ -69,6 +74,7 @@ class JellySegments(context: Context) : View(context) {
     private var running: ValueAnimator? = null
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
     private var cellLefts = FloatArray(0)
     private var cellRights = FloatArray(0)
@@ -213,6 +219,25 @@ class JellySegments(context: Context) : View(context) {
             rect.set(0f, 0f, w, h)
             val tr = min(dp(trackRadiusDp), h / 2f)
             canvas.drawRoundRect(rect, tr, tr, paint)
+            // 表镜高光棱：track 画完后，用 135° 渐变描一圈 1px 边，
+            // 左上亮白、右下微暗，切出玻璃的薄脆厚度（Z3 液态玻璃）。
+            rimPaint.style = Paint.Style.STROKE
+            rimPaint.strokeWidth = dp(1f)
+            val strong = if (rimLightAlpha > 0) 210 else 70
+            val weak = if (rimLightAlpha > 0) 55 else 18
+            rimPaint.shader = LinearGradient(
+                0f, 0f, w, h,
+                intArrayOf(
+                    android.graphics.Color.argb(strong, 255, 255, 255),
+                    android.graphics.Color.argb(weak, 255, 255, 255),
+                    android.graphics.Color.argb(weak, 255, 255, 255),
+                    android.graphics.Color.argb(strong, 255, 255, 255)
+                ),
+                floatArrayOf(0f, 0.44f, 0.60f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRoundRect(rect, tr, tr, rimPaint)
+            rimPaint.shader = null
         }
         val n = labels.size
         if (n == 0 || cellLefts.size != n) return
