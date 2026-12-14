@@ -56,6 +56,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvChartScope: TextView
     private lateinit var tvTopTitle: TextView
     private lateinit var tvTopTotal: TextView
+    private var clearStatusPill: TextView? = null
     private var topAppsBox: LinearLayout? = null
     private var tvTopMore: TextView? = null
     private lateinit var homePager: androidx.viewpager2.widget.ViewPager2
@@ -733,7 +734,8 @@ class MainActivity : AppCompatActivity() {
             val mainPages = page === homePage || page === appsPage ||
                 page === desktopPage || page === settingsPage
             statusFloat.visibility =
-                if (mainPages && statusPosition == STATUS_BOTTOM) View.VISIBLE else View.GONE
+                if (mainPages && palette.appearance != AppTheme.APPEARANCE_CLEAR &&
+                    statusPosition == STATUS_BOTTOM) View.VISIBLE else View.GONE
         }
         if (::bottomNav.isInitialized) {
             // 换页时把导航重新露出来，别让下一页一进来就看不到导航
@@ -802,6 +804,21 @@ class MainActivity : AppCompatActivity() {
             },
             powerRadius
         )
+        clearStatusPill?.let { pill ->
+            pill.text = when {
+                running -> "● 运行中"
+                starting -> "● 启动中…"
+                else -> "● 已停止"
+            }
+            pill.setTextColor(
+                when {
+                    running -> activeColor
+                    starting -> palette.textSecondary
+                    else -> palette.dangerText
+                }
+            )
+            pill.contentDescription = if (running) "通知服务运行中，点按暂停" else "通知服务已停止或启动中，点按开启"
+        }
     }
 
     override fun onDestroy() {
@@ -1114,7 +1131,8 @@ class MainActivity : AppCompatActivity() {
             val mainPages = page === homePage || page === appsPage ||
                 page === desktopPage || page === settingsPage
             statusFloat.visibility =
-                if (mainPages && statusPosition == STATUS_BOTTOM) View.VISIBLE else View.GONE
+                if (mainPages && palette.appearance != AppTheme.APPEARANCE_CLEAR &&
+                    statusPosition == STATUS_BOTTOM) View.VISIBLE else View.GONE
         }
         if (::bottomNav.isInitialized) {
             navHidden = false
@@ -5056,7 +5074,68 @@ class MainActivity : AppCompatActivity() {
 
         // ---------- 首屏：今日概览 ----------
         val hero = homeSlotViews[0]
-        hero.setPadding(40, dpToPx(24f), 40, 0)
+        hero.setPadding(40, dpToPx(20f), 40, 0)
+        clearStatusPill = null
+
+        // app-craft-clear：顶部日期胶囊 + 右侧运行态胶囊、问候与「今天」大标题
+        if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+            val nowCal = java.util.Calendar.getInstance()
+            val week = arrayOf("周日", "周一", "周二", "周三", "周四", "周五", "周六")
+            val dateText = "${nowCal.get(java.util.Calendar.MONTH) + 1}月" +
+                "${nowCal.get(java.util.Calendar.DAY_OF_MONTH)}日 ${week[nowCal.get(java.util.Calendar.DAY_OF_WEEK) - 1]}"
+            val hour = nowCal.get(java.util.Calendar.HOUR_OF_DAY)
+            val greeting = when { hour < 12 -> "上午好"; hour < 18 -> "下午好"; else -> "晚上好" }
+
+            val headerRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val datePill = TextView(this).apply {
+                text = dateText
+                textSize = 12.5f
+                setTextColor(palette.textPrimary)
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                background = roundedBg(Color.argb(0xBD, 255, 255, 255), 18f)
+                setPadding(dpToPx(14f), dpToPx(7f), dpToPx(14f), dpToPx(8f))
+            }
+            headerRow.addView(datePill, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            headerRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            val statusPill = TextView(this).apply {
+                text = "● 运行中"
+                textSize = 12.5f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(palette.accent)
+                background = roundedBg(Color.argb(0xBD, 255, 255, 255), 18f)
+                setPadding(dpToPx(14f), dpToPx(7f), dpToPx(14f), dpToPx(8f))
+                setOnClickListener { toggleService() }
+            }
+            clearStatusPill = statusPill
+            headerRow.addView(statusPill, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            hero.addView(headerRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+
+            hero.addView(TextView(this).apply {
+                text = greeting
+                textSize = 12.5f
+                setTextColor(palette.textSecondary)
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dpToPx(18f) })
+            hero.addView(TextView(this).apply {
+                text = "今天"
+                textSize = 28f
+                setTypeface(android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD))
+                letterSpacing = -0.02f
+                setTextColor(palette.textPrimary)
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dpToPx(14f) })
+        }
         val heroCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(20f), dpToPx(18f), dpToPx(20f), dpToPx(18f))
@@ -5237,12 +5316,15 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
 
-        // 状态卡：保留用户的置顶/悬浮偏好与样式设置
+        // 状态卡：Clear 用顶部左侧日期/右侧状态胶囊承载；其它主题沿用原状态卡设置
         val statusParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dpToPx(4f) }
-        if (statusPosition == STATUS_TOP) {
+        if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+            statusFloat.removeAllViews()
+            statusFloat.visibility = View.GONE
+        } else if (statusPosition == STATUS_TOP) {
             homeSlotViews[0].addView(statusView, 0, statusParams)
         } else {
             statusFloat.removeAllViews()
