@@ -1397,15 +1397,19 @@ class MainActivity : AppCompatActivity() {
                         canvas.restore()
                     }
                     if (proDark) {
-                        // Obsidian Mica：只留冷蓝与一点翡翠，不用满屏霓虹
-                        field(w * 0.20f, h * 0.22f, w * 0.56f, h * 0.62f, 0x0EA5E9, 0x29)
-                        field(w * 0.82f, h * 0.76f, w * 0.52f, h * 0.58f, 0x10B981, 0x21)
+                        // Obsidian Mica：两团主光跟随主题色，只用邻近色做冷暖层次，不另起一套蓝绿
+                        val proMain = palette.accent
+                        val proAlt = shiftHue(palette.accent, -36f)
+                        field(w * 0.20f, h * 0.22f, w * 0.56f, h * 0.62f, proMain, 0x30)
+                        field(w * 0.82f, h * 0.76f, w * 0.52f, h * 0.58f, proAlt, 0x26)
                     } else {
-                        // 日光四极：天蓝 / 暖杏 / 薄荷翡翠 / 柔薰衣草，base #DCE7F5
-                        field(w * 0.18f, h * 0.20f, w * 0.58f, h * 0.64f, 0x3898FF, 0x4D)
-                        field(w * 0.84f, h * 0.22f, w * 0.54f, h * 0.58f, 0xFFA66C, 0x42)
-                        field(w * 0.52f, h * 0.86f, w * 0.58f, h * 0.60f, 0x24C896, 0x47)
-                        field(w * 0.88f, h * 0.82f, w * 0.46f, h * 0.52f, 0x8A7AF8, 0x29)
+                        // 日光四极：两团主光由主题色派生（主色 + 邻近色），暖杏/薰衣草保留作环境色
+                        val proMain = mixColor(palette.accent, Color.WHITE, 0.20f)
+                        val proAlt = mixColor(shiftHue(palette.accent, -36f), Color.WHITE, 0.24f)
+                        field(w * 0.18f, h * 0.20f, w * 0.58f, h * 0.64f, proMain, 0x52)
+                        field(w * 0.84f, h * 0.22f, w * 0.54f, h * 0.58f, 0xFFA66C, 0x38)
+                        field(w * 0.52f, h * 0.86f, w * 0.58f, h * 0.60f, proAlt, 0x44)
+                        field(w * 0.88f, h * 0.82f, w * 0.46f, h * 0.52f, 0x8A7AF8, 0x24)
                     }
                     paint.shader = android.graphics.BitmapShader(
                         grainBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT
@@ -2939,7 +2943,9 @@ class MainActivity : AppCompatActivity() {
         val followRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dpToPx(14f), 0, dpToPx(14f))
+            // 右侧留一点呼吸位：JellySegments 贴到父容器右边界会被裁成直角
+            setPadding(0, dpToPx(14f), dpToPx(7f), dpToPx(14f))
+            clipChildren = false
         }
         followRow.addView(TextView(this).apply {
             text = "明暗模式"
@@ -2956,7 +2962,7 @@ class MainActivity : AppCompatActivity() {
                 AppTheme.saveMode(this, which)
                 fadeRecreate()
             }
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f))
+        }, LinearLayout.LayoutParams(dpToPx(190f), LinearLayout.LayoutParams.WRAP_CONTENT))
         settingsGroupBox?.addView(followRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
@@ -3194,7 +3200,7 @@ class MainActivity : AppCompatActivity() {
             background = if (isProStyle) glassCard(24f) else roundedBg(palette.card, 16f)
             setPadding(dpToPx(14f), dpToPx(2f), dpToPx(14f), dpToPx(2f))
         }
-        if (isProStyle) applyCardShadow(box, 7f, Color.parseColor("#0EA5E9"))
+        if (isProStyle) applyCardShadow(box, 7f, palette.accent)
         settingsPage.addView(
             box,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -5384,7 +5390,7 @@ class MainActivity : AppCompatActivity() {
             background = when {
                 isProStyle -> ProGlassDrawable(
                     dpToPx(26f).toFloat(), palette.isDark,
-                    heroTint = Color.parseColor("#34D399"), strokePx = dpToPx(1.6f).toFloat()
+                    heroTint = palette.accent, strokePx = dpToPx(1.6f).toFloat()
                 )
                 isClearFamily -> ClearHeroDrawable(dpToPx(24f).toFloat(), palette.isDark, palette.accent)
                 else -> glassCard(24f)
@@ -5393,7 +5399,7 @@ class MainActivity : AppCompatActivity() {
                 elevation = dpToPx(2f).toFloat()
             }
         }
-        if (isProStyle) applyCardShadow(heroCard, 14f, Color.parseColor("#10B981"))
+        if (isProStyle) applyCardShadow(heroCard, 14f, palette.accent)
 
         tvHeroLabel = TextView(this).apply {
             text = UsageStats.heroLabelOf(chartRange)
@@ -5497,7 +5503,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { homePager.setCurrentItem(1, true) }
         }
         topCard.addView(tvTopMore)
-        if (isProStyle) applyCardShadow(topCard, 9f, Color.parseColor("#0EA5E9"))
+        if (isProStyle) applyCardShadow(topCard, 9f, palette.accent)
         hero.addView(
             topCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -5510,7 +5516,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpToPx(18f), dpToPx(16f), dpToPx(18f), dpToPx(12f))
             background = glassCard(20f)
         }
-        if (isProStyle) applyCardShadow(chartCard, 8f, Color.parseColor("#F59E0B"))
+        if (isProStyle) applyCardShadow(chartCard, 8f, palette.accent)
         val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
