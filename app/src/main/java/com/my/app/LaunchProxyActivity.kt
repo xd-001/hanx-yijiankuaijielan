@@ -64,12 +64,14 @@ class LaunchProxyActivity : Activity() {
             runCatching { NotifyCore.startService(this) }
         }
 
-        // 3. 打开记录（隐私最小化）
-        NotifyCore.recordOpen(this, pkg, NotifyCore.SRC_NOTIFY)
-
-        // 3. 启动目标 App（可能是分身，交给 AppCloner 判断）
+        // 3. 先启动目标 App（可能是分身，交给 AppCloner 判断）
         val ok = runCatching { AppCloner.launch(this, pkg) }.getOrDefault(false)
-        if (!ok) {
+        if (ok) {
+            // 4. 真正启动成功后才记打开记录（隐私最小化）。
+            // 实际包名用 realPkg 去掉分身「@999」后缀，和桌面插件的统计口径一致；
+            // 启动失败不记，避免把点不开的图标也算成一次打开。
+            runCatching { NotifyCore.recordOpen(this, AppCloner.realPkg(pkg), NotifyCore.SRC_NOTIFY) }
+        } else {
             Toast.makeText(this, "应用启动失败或已卸载", Toast.LENGTH_SHORT).show()
         }
 

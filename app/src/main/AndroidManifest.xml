@@ -17,6 +17,7 @@
     <application
         android:label="快捷通知"
         android:icon="@drawable/app_icon"
+        android:allowBackup="false"
         android:theme="@style/Theme.QuickNotify">
 
         <!-- 入口改为 activity-alias（见下），Activity 本身不再挂 LAUNCHER 过滤，
@@ -90,14 +91,14 @@
                  android:foregroundServiceType="dataSync" />
 
         <!-- 桌面插件：横版 4x2 / 竖版 2x4，内容与通知栏同源 -->
-        <receiver android:name=".QuickWidgetWideProvider" android:exported="true" android:label="@string/widget_wide_label">
+        <receiver android:name=".QuickWidgetWideProvider" android:exported="true" android:permission="android.permission.BIND_APPWIDGET" android:label="@string/widget_wide_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick_wide_info" />
         </receiver>
 
-        <receiver android:name=".QuickWidgetTallProvider" android:exported="true" android:label="@string/widget_tall_label">
+        <receiver android:name=".QuickWidgetTallProvider" android:exported="true" android:permission="android.permission.BIND_APPWIDGET" android:label="@string/widget_tall_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

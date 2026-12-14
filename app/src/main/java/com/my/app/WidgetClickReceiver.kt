@@ -32,26 +32,25 @@ class WidgetClickReceiver : BroadcastReceiver() {
         val pkg = intent.getStringExtra(EXTRA_PKG) ?: return
         val appContext = context.applicationContext
 
-        // 记一笔来源为桌面插件，统计里才能分开算。
-        // 动作（手电筒/扫码）不是应用，别混进「打开次数」里
-        if (!QuickActions.isAction(pkg)) {
-            runCatching { NotifyCore.recordOpen(appContext, AppCloner.realPkg(pkg), NotifyCore.SRC_WIDGET) }
-        }
-
-        launchApp(appContext, pkg)
-    }
-
-    private fun launchApp(context: Context, pkg: String) {
-        // 动作（手电筒 / 扫码 / 付款码）：直接执行，失败给个提示
+        // 动作（手电筒 / 扫码 / 付款码）：直接执行，失败给个提示。
+        // 动作不是应用，不计入「打开次数」。
         if (QuickActions.isAction(pkg)) {
-            val err = QuickActions.execute(context, pkg)
+            val err = QuickActions.execute(appContext, pkg)
             if (err != null) {
-                android.widget.Toast.makeText(context, err, android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(appContext, err, android.widget.Toast.LENGTH_SHORT).show()
             }
             return
         }
-        // pkg 可能是「包名@999」形式的分身，统一交给 AppCloner
-        runCatching { AppCloner.launch(context, pkg) }
+
+        // 应用：真正启动成功后才记一笔（来源=桌面插件），启动失败不污染统计。
+        // 实际包名用 realPkg：分身是「包名@999」，统计要按主包名合并，
+        // 和 LaunchProxyActivity（通知栏路径）保持同一口径。
+        val launched = runCatching { AppCloner.launch(appContext, pkg) }.getOrDefault(false)
+        if (launched) {
+            runCatching { NotifyCore.recordOpen(appContext, AppCloner.realPkg(pkg), NotifyCore.SRC_WIDGET) }
+        } else {
+            android.widget.Toast.makeText(appContext, "应用启动失败或已卸载", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     /** 给某个格子生成点击用的 PendingIntent（带包名信息） */

@@ -12,7 +12,24 @@ def ksProps = new Properties()
 if (ksPropsFile.exists()) {
     ksPropsFile.withInputStream { ksProps.load(it) }
 }
-def hasSigning = ksPropsFile.exists() || System.getenv("KEYSTORE_PASSWORD") != null
+// properties 里没写 / 写了空串时回退到环境变量；GitHub Secrets 未配置时给的是空串，
+// 不能把空字符串当成“有密码”。也兼容属性文件存在但里面全是空值的情况。
+def propOrEnv = { String key, String envName ->
+    def fromProps = ksProps.getProperty(key)?.trim() ?: ""
+    return fromProps.isEmpty() ? (System.getenv(envName)?.trim() ?: "") : fromProps
+}
+def ksStoreName = ksProps.getProperty("storeFile")?.trim() ?: ""
+if (ksStoreName.isEmpty()) ksStoreName = "keystore.jks"
+// 注释约定是「项目根目录放 keystore.properties + keystore.jks」，storeFile 相对路径
+// 必须相对项目根目录解析（之前的 file() 会解析到 app/ 下）；绝对路径 rootProject.file() 也支持。
+def ksStoreFile = rootProject.file(ksStoreName)
+def ksStorePassword = propOrEnv("storePassword", "KEYSTORE_PASSWORD")
+def ksKeyAlias = propOrEnv("keyAlias", "KEY_ALIAS")
+if (ksKeyAlias.isEmpty()) ksKeyAlias = "mykey"
+def ksKeyPassword = propOrEnv("keyPassword", "KEY_PASSWORD")
+// 只有 storePassword 非空、且 keystore 文件真的存在时才算“能签名”；
+// 否则 release 不绑定 signingConfig，走原来的「只编译不签名」检查分支。
+def hasSigning = ksStoreFile.exists() && !ksStorePassword.isEmpty()
 
 android {
     namespace 'com.my.app'
@@ -28,10 +45,10 @@ android {
                 keyAlias System.getenv("KEY_ALIAS") ?: "mykey"
                 keyPassword System.getenv("KEY_PASSWORD") ?: "123456"
             } else if (hasSigning) {
-                storeFile file(ksProps.getProperty("storeFile", "keystore.jks"))
-                storePassword ksProps.getProperty("storePassword", System.getenv("KEYSTORE_PASSWORD"))
-                keyAlias ksProps.getProperty("keyAlias", System.getenv("KEY_ALIAS") ?: "mykey")
-                keyPassword ksProps.getProperty("keyPassword", System.getenv("KEY_PASSWORD"))
+                storeFile ksStoreFile
+                storePassword ksStorePassword
+                keyAlias ksKeyAlias
+                keyPassword ksKeyPassword
             }
         }
     }
@@ -41,8 +58,8 @@ android {
         minSdk 26
         targetSdk 30 
         // 必须大于手机上已安装的版本，否则覆盖安装会被系统拒绝
-        versionCode 174
-        versionName "4.0.2"
+        versionCode 175
+        versionName "4.0.3"
         resConfigs "zh"
     }
 
@@ -93,4 +110,5 @@ dependencies {
     implementation 'androidx.core:core-ktx:1.10.1'
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'androidx.viewpager2:viewpager2:1.0.0'
+    testImplementation 'junit:junit:4.13.2'
 }

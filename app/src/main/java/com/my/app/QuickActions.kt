@@ -13,7 +13,11 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 槽位可以放「动作」而不只是应用。
@@ -48,8 +52,6 @@ object QuickActions {
     /** 显示名（列表、预览、日志都用这个） */
     fun label(id: String): String = find(id)?.label ?: id.removePrefix(PREFIX)
 
-    private var torchOn = false
-
     /**
      * 执行动作。返回 null 表示成功，返回字符串表示失败原因（可以直接弹给用户）。
      */
@@ -66,18 +68,64 @@ object QuickActions {
         }
     }
 
+    /**
+     * 手电筒开关不能靠进程内布尔：进程被回收重建后它又变回 false，而手电筒其实还亮着，
+     * 再点一下就会「反向」。这里每次切换都向 CameraManager 注册一次 TorchCallback 回读
+     * 系统真实状态（首次注册会立刻回调所有带闪光灯相机的当前状态），取反后下发，用完即注销；
+     * 不保留进程内状态，所以系统快捷开关 / 其他应用改过状态、进程重建后都不会翻错。
+     */
     private fun toggleTorch(context: Context): String? {
-        return runCatching {
+        val thread = HandlerThread("QuickTorchState")
+        thread.start()
+        var callback: CameraManager.TorchCallback? = null
+        var manager: CameraManager? = null
+        return try {
             val mgr = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            manager = mgr
             val id = mgr.cameraIdList.firstOrNull { camId ->
                 val ch = mgr.getCameraCharacteristics(camId)
                 ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
                     ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
             } ?: return "这台机器没有闪光灯"
-            torchOn = !torchOn
-            mgr.setTorchMode(id, torchOn)
+
+            val known = AtomicBoolean(false)
+            val currentOn = AtomicBoolean(false)
+            val ready = CountDownLatch(1)
+            val cb = object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    if (cameraId == id) {
+                        currentOn.set(enabled)
+                        known.set(true)
+                        ready.countDown()
+                    }
+                }
+
+                override fun onTorchModeUnavailable(cameraId: String) {
+                    if (cameraId == id) {
+                        known.set(false)
+                        ready.countDown()
+                    }
+                }
+            }
+            callback = cb
+            // 回调放独立 HandlerThread：下面要等首次回调把当前状态送过来，
+            // 若回调排在主线程 looper，主线程一 await 就互相等死了。
+            mgr.registerTorchCallback(cb, Handler(thread.looper))
+            // 首次回调是异步的，通常几毫秒到；最多等 800ms，超时按失败提示，绝不瞎翻状态
+            if (!ready.await(800, TimeUnit.MILLISECONDS)) return "读取手电筒状态超时，请重试"
+            if (!known.get()) return "手电筒暂时不可用（可能被相机占用）"
+            mgr.setTorchMode(id, !currentOn.get())
             null
-        }.getOrElse { "手电筒开不了（${it.javaClass.simpleName}）" }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            "手电筒开不了（${e.javaClass.simpleName}）"
+        } catch (e: Exception) {
+            "手电筒开不了（${e.javaClass.simpleName}）"
+        } finally {
+            // 用完就注销，不长期持有相机服务回调
+            callback?.let { cb -> manager?.let { m -> runCatching { m.unregisterTorchCallback(cb) } } }
+            thread.quitSafely()
+        }
     }
 
     private fun openScheme(context: Context, url: String, appName: String): String? {

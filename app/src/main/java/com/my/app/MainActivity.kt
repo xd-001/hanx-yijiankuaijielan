@@ -49,8 +49,15 @@ class MainActivity : AppCompatActivity() {
     /** 统计页分页容器：一屏一事，上下滑动一屏一停 */
     /** 第一屏主视觉：今日总次数（去卡片化后的唯一焦点） */
     private lateinit var tvHeroNumber: TextView
+    private lateinit var tvHeroLabel: TextView
+    private lateinit var tvHeroUnit: TextView
     private lateinit var tvHeroDelta: TextView
     private lateinit var tvHeroMeta: TextView
+    private lateinit var tvChartScope: TextView
+    private lateinit var tvTopTitle: TextView
+    private lateinit var tvTopTotal: TextView
+    private var topAppsBox: LinearLayout? = null
+    private var tvTopMore: TextView? = null
     private lateinit var homePager: androidx.viewpager2.widget.ViewPager2
     /** 四个页面容器（0 总览固定，1-3 可排序） */
     private val homeSlotViews = ArrayList<LinearLayout>(4)
@@ -204,6 +211,7 @@ class MainActivity : AppCompatActivity() {
         // 重建 Activity 时跨实例传递「回到哪一页、滚到哪」
         private var restorePageIndex = -1
         private var restoreScrollY = 0
+        private var restoreHomeItem = -1
         /** 相册选图的请求码 */
         private const val REQ_PICK_ICON = 4201
         /** 自定义背景图（系统文件选择器） */
@@ -257,6 +265,12 @@ class MainActivity : AppCompatActivity() {
         // 打开 App 也是一次唤醒机会：杀掉后用户点进来，顺手把服务拉起来
         runCatching { NotifyCore.ensureRunning(this) }
         super.onCreate(savedInstanceState)
+        // 进程被系统回收后重建：恢复目标从 Bundle 读，不只依赖进程内静态字段
+        if (savedInstanceState != null) {
+            restorePageIndex = savedInstanceState.getInt("dsh_restore_page", -1)
+            restoreScrollY = savedInstanceState.getInt("dsh_restore_scroll", 0)
+            restoreHomeItem = savedInstanceState.getInt("dsh_restore_home_item", -1)
+        }
         // glassify：卡片改半透明，透出底层的渐变底板和光斑（毛玻璃观感）
         palette = AppTheme.current(this).glassify()
         // recreate 的空窗期露出的是窗口底色 —— 默认白，切夜间时会"白→突然黑"。
@@ -633,31 +647,30 @@ class MainActivity : AppCompatActivity() {
         updateStatus()
         refreshUI()
 
-        // 若是主题/形态切换引起的重建，回到原来的页面并滚回原位置
-        if (restorePageIndex > 0) {
-            val target = when (restorePageIndex) {
+        newApps = detectNewApps()
+
+        // 重建恢复优先于启动页设置；恢复完必须消费掉目标，不能再被 startPage 覆盖
+        val pendingRestore = restorePageIndex
+        if (pendingRestore >= 0) {
+            val target = when (pendingRestore) {
                 1 -> appsPage
                 2 -> settingsPage
                 3 -> aboutPage
                 4 -> guidePage
+                5 -> desktopPage
                 else -> homePage
             }
-            showPage(target)
             val y = restoreScrollY
-            rootScroll.post { rootScroll.scrollTo(0, y) }
             restorePageIndex = -1
             restoreScrollY = 0
-        }
-
-        newApps = detectNewApps()
-
-        // 冷启动按用户选的启动页落脚（重建恢复优先，见上面的 restorePageIndex）
-        if (restorePageIndex < 0 && startPage == 1) {
+            showPage(target)
+            if (y > 0) rootScroll.post { rootScroll.scrollTo(0, y) }
+        } else if (startPage == 1) {
             showPage(appsPage)
-        } else if (restorePageIndex < 0 && startPage >= 2) {
-            // 桌面横版 / 竖版：先切好布局再跳过去
+        } else if (startPage >= 2) {
+            // 先定 deskSet 再读槽位；这里只切布局，不能 saveData，否则会把横版数据写进竖版键
             deskSet = if (startPage == 3) 1 else 0
-            saveData()
+            loadWidgetSlots()
             showPage(desktopPage)
         } else if (currentPageView == null) {
             // 默认停在统计页时不会走 showPage，这里补上，否则滑动找不到起点
@@ -684,6 +697,7 @@ class MainActivity : AppCompatActivity() {
     private fun recreateKeepingPage() {
         restorePageIndex = currentPageIndex
         restoreScrollY = if (::rootScroll.isInitialized) rootScroll.scrollY else 0
+        restoreHomeItem = if (::homePager.isInitialized) homePager.currentItem else -1
         recreate()
     }
 
@@ -693,6 +707,7 @@ class MainActivity : AppCompatActivity() {
             settingsPage -> 2
             aboutPage -> 3
             guidePage -> 4
+            desktopPage -> 5
             else -> 0
         }
         currentPageView = page
@@ -741,18 +756,50 @@ class MainActivity : AppCompatActivity() {
     private fun updateStatus() {
         if (!::tvStatus.isInitialized) return
         val running = NotifyCore.isNotificationAlive(this)
-        tvStatus.text = if (running) "● 运行中" else "● 已停止"
-        tvStatus.setTextColor(if (running) palette.accent else palette.dangerText)
-        tvStatusSub.text = "${selectedApps.size} 个应用 · 今日打开 ${todayOpenCount()} 次"
+        // 刚启动 FGS 时通知可能晚几百毫秒到一两秒，期间别闪一下红色「已停止」吓人
+        val starting = !running && !NotifyCore.isStoppedByUser(this)
+        val activeColor = if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+            Color.parseColor("#0E6CD0")
+        } else palette.accent
+        tvStatus.text = when {
+            running -> "● 运行中"
+            starting -> "● 启动中…"
+            else -> "● 已停止"
+        }
+        tvStatus.setTextColor(
+            when {
+                running -> activeColor
+                starting -> palette.textSecondary
+                else -> palette.dangerText
+            }
+        )
+        // 总数已经在首屏大数字里讲过了，这里只讲服务状态，别再重复一个口径可能不同的数字
+        tvStatusSub.text = if (running) {
+            "已选 ${selectedApps.size} 个应用 · 快捷入口已就绪"
+        } else if (starting) {
+            "已选 ${selectedApps.size} 个应用 · 正在启动快捷入口"
+        } else {
+            "已选 ${selectedApps.size} 个应用 · 点击右侧按钮启动"
+        }
         btnPower.text = if (running) "Ⅱ" else "▶"
-        btnPower.setTextColor(if (running) palette.accent else palette.dangerText)
+        btnPower.setTextColor(
+            when {
+                running -> activeColor
+                starting -> palette.textSecondary
+                else -> palette.dangerText
+            }
+        )
         val powerRadius = when (statusStyle) {
             STYLE_STRIP -> 18f
             STYLE_BUTTON -> 28f
             else -> 23f
         }
         btnPower.background = roundedGlass(
-            if (running) palette.accentSoft else palette.dangerBg,
+            when {
+                running -> palette.accentSoft
+                starting -> palette.accentSoft
+                else -> palette.dangerBg
+            },
             powerRadius
         )
     }
@@ -767,9 +814,32 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         if (::selectedListContainer.isInitialized) {
             refreshUI()
+            // startForegroundService 是异步的：通知真正挂出来后再刷新一次，别把刚启动误显示成「已停止」
+            scheduleServiceStateRefresh()
+        }
+    }
+
+    private var serviceStateRefreshTries = 0
+    private val serviceStateRefreshTask = object : Runnable {
+        override fun run() {
+            if (!::tvStatus.isInitialized) return
             updateStatus()
             updateDashboard()
+            val waiting = !NotifyCore.isNotificationAlive(this@MainActivity) &&
+                !NotifyCore.isStoppedByUser(this@MainActivity)
+            if (waiting && serviceStateRefreshTries < 40) {
+                serviceStateRefreshTries++
+                uiHandler.postDelayed(this, if (serviceStateRefreshTries < 8) 400L else 1000L)
+            } else {
+                serviceStateRefreshTries = 0
+            }
         }
+    }
+
+    private fun scheduleServiceStateRefresh() {
+        serviceStateRefreshTries = 0
+        uiHandler.removeCallbacks(serviceStateRefreshTask)
+        serviceStateRefreshTask.run()
     }
 
     @Deprecated("Deprecated in Java")
@@ -826,13 +896,22 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
                 if (dragging) {
                     val dx = ev.x - touchDownX
                     val pass = abs(dx) > widthPx() * 0.26f
                     settleDrag(pass)
                     dragging = false
                     return true       // 吞掉抬手，避免穿透成点击
+                }
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                // 手势被取消时必须弹回，不能把被取消的滑动当成翻页
+                if (dragging) {
+                    settleDrag(false)
+                    dragging = false
+                    return true
                 }
             }
         }
@@ -919,6 +998,7 @@ class MainActivity : AppCompatActivity() {
 
         if (target === settingsPage) buildSettingsPage()
         if (target === aboutPage) buildAboutPage()
+        if (target === desktopPage) buildDesktopPage()
 
         for ((content, scroll) in pageScrolls) {
             if (content !== from && content !== target) scroll.visibility = View.GONE
@@ -1026,6 +1106,7 @@ class MainActivity : AppCompatActivity() {
             settingsPage -> 2
             aboutPage -> 3
             guidePage -> 4
+            desktopPage -> 5
             else -> 0
         }
         currentPageView = page
@@ -1057,6 +1138,10 @@ class MainActivity : AppCompatActivity() {
         // 系统深浅色切换会重建 Activity，这里把页面位置带上
         restorePageIndex = currentPageIndex
         restoreScrollY = if (::rootScroll.isInitialized) rootScroll.scrollY else 0
+        restoreHomeItem = if (::homePager.isInitialized) homePager.currentItem else -1
+        outState.putInt("dsh_restore_page", restorePageIndex)
+        outState.putInt("dsh_restore_scroll", restoreScrollY)
+        outState.putInt("dsh_restore_home_item", restoreHomeItem)
     }
 
     override fun onBackPressed() {
@@ -1244,6 +1329,41 @@ class MainActivity : AppCompatActivity() {
         }
         val dark = palette.isDark
         val base = palette.bg
+        // app-craft-clear V5C 自然天光底：不跟强调色走，固定极淡蓝/暖象牙/海玻璃青。
+        // 这是 Z0，只做空气感；内容卡保持中性安静，不再让彩色光团透过每张卡片。
+        if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+            return object : View(this) {
+                override fun onDraw(canvas: Canvas) {
+                    val w = width.toFloat()
+                    val h = height.toFloat()
+                    if (w <= 0f || h <= 0f) return
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                    canvas.drawColor(Color.parseColor("#F3F5F8"))
+                    fun sky(cx: Float, cy: Float, rx: Float, ry: Float, color: Int, peak: Int) {
+                        canvas.save()
+                        canvas.scale(1f, ry / rx, cx, cy)
+                        paint.shader = RadialGradient(
+                            cx, cy, rx,
+                            intArrayOf(alphaOf(color, peak), alphaOf(color, (peak * 0.52f).toInt()), Color.TRANSPARENT),
+                            floatArrayOf(0f, 0.42f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                        canvas.drawCircle(cx, cy, rx, paint)
+                        canvas.restore()
+                    }
+                    sky(w * 0.14f, h * 0.08f, w * 0.78f, h * 0.46f, 0x66A8E6, 0x4D)
+                    sky(w * 0.92f, h * 0.16f, w * 0.72f, h * 0.42f, 0xF0CAA4, 0x3D)
+                    sky(w * 0.24f, h * 0.68f, w * 0.74f, h * 0.46f, 0x66C0A4, 0x2B)
+                    sky(w * 0.84f, h * 0.92f, w * 0.66f, h * 0.40f, 0x70AEEA, 0x38)
+                    // V5C：1.8% 细纸纹颗粒，消掉纯渐变的塑料平滑感
+                    paint.shader = android.graphics.BitmapShader(
+                        grainBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT
+                    )
+                    paint.alpha = 5
+                    canvas.drawRect(0f, 0f, w, h, paint)
+                }
+            }
+        }
         // ── 主题色光团（「玻璃背后的光」，app-craft-pro 干货 1）──
         // 参考图那种「通透柔雾」的本质是 backdrop blur 把光团模糊了。
         // Android 没有 CSS 的 backdrop-filter，但可以用「多层 RadialGradient 叠加」
@@ -1355,6 +1475,18 @@ class MainActivity : AppCompatActivity() {
         rimTop: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x30 else 0xFF),
         rimLeft: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x1E else 0xD8)
     ): android.graphics.drawable.Drawable {
+        if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+            // Z1 安静阅读卡（V5C）：近实心浅纸面 + 1px 微暗边，不加塑料高光棱、不叠粗白渐变。
+            return android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dpToPx(radiusDp).toFloat()
+                setColor(palette.card)
+                setStroke(
+                    dpToPx(1f),
+                    if (palette.isDark) Color.argb(0x17, 220, 234, 250)
+                    else Color.argb(0x11, 16, 36, 58)
+                )
+            }
+        }
         // 玻璃底：半透明（浅色 ~86%），让背景的主题色光团透出来——这才是「通透」的关键。
         // 之前用不透明 0xFF，把背后的光团全挡死了，玻璃就死板、发白。
         // 中段/右下用「主题色混白」的玻璃色，光团颜色透进来后和玻璃色融合，不再发灰。
@@ -1373,6 +1505,22 @@ class MainActivity : AppCompatActivity() {
         ).apply { cornerRadius = dpToPx(radiusDp).toFloat() }
         val rim = LiquidRim(dpToPx(radiusDp).toFloat(), dpToPx(1f).toFloat(), rimTop, rimLeft)
         return android.graphics.drawable.LayerDrawable(arrayOf(base, rim))
+    }
+
+    /**
+     * Z3 表镜液态玻璃：只给导航等顶层可操作控件用。
+     * V5C 无色切割版近透明，不再把内容卡的彩色渐变拿来当导航底。
+     */
+    private fun liquidChrome(radiusDp: Float): android.graphics.drawable.Drawable {
+        if (palette.appearance != AppTheme.APPEARANCE_CLEAR) return glassCard(radiusDp)
+        val fill = if (palette.isDark) Color.argb(0xB0, 26, 32, 42)
+            else Color.argb(0xBA, 255, 255, 255)
+        return roundedGlass(
+            fill,
+            radiusDp,
+            rimTop = alphaOf(Color.WHITE, if (palette.isDark) 0x6E else 0xD8),
+            rimLeft = alphaOf(Color.WHITE, if (palette.isDark) 0x35 else 0xB8)
+        )
     }
 
     /** 两个颜色按比例混，背景渐变的底色系提亮全靠它，别再引入主题强调色 */
@@ -1492,6 +1640,7 @@ class MainActivity : AppCompatActivity() {
      * 之前是四个纯 TextView，点下去除了翻页没有任何反馈。
      */
     private fun buildBottomNav(): View {
+        val craftClear = palette.appearance == AppTheme.APPEARANCE_CLEAR
         val nav = JellySegments(this).apply {
             labels = listOf("统计", "图标", "桌面", "设置")
             equalWeights = true
@@ -1500,11 +1649,15 @@ class MainActivity : AppCompatActivity() {
             vPadDp = 12f
             textSizeSp = 12.5f
             boldOn = true
-            trackColor = alphaOf(palette.card, 217)
+            trackColor = if (craftClear) Color.TRANSPARENT else alphaOf(palette.card, 217)
             trackRadiusDp = 24f
-            thumbColor = palette.accentSoft
+            thumbColor = if (craftClear) {
+                if (palette.isDark) Color.argb(0x25, 255, 255, 255) else Color.argb(0xC7, 255, 255, 255)
+            } else palette.accentSoft
             thumbRadiusDp = 20f
-            textColorOn = palette.accent
+            textColorOn = if (craftClear) {
+                if (palette.isDark) Color.parseColor("#7DBEFF") else Color.parseColor("#0E6CD0")
+            } else palette.accent
             textColorOff = palette.textSecondary
             rimLightAlpha = if (palette.isDark) 0 else 1
             setSelectionImmediate(0)
@@ -1514,7 +1667,7 @@ class MainActivity : AppCompatActivity() {
                 animateNavigate(page)
             }
         }
-        nav.background = glassCard(28f)
+        nav.background = liquidChrome(28f)
         val lp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(46f)
         )
@@ -4607,15 +4760,14 @@ class MainActivity : AppCompatActivity() {
 
     /** 最近 days 天的刻度：首尾 + 三个等分点 */
     private fun axisLabelsForDays(days: Int): List<String> {
-        val last = (days - 1).coerceAtLeast(1)
-        // 早 → 晚，与 X 轴方向一致（原来是从晚到早，整条轴是反的）
-        return listOf(
-            dayLabel(0),
-            dayLabel(last / 4),
-            dayLabel(last / 2),
-            dayLabel(last * 3 / 4),
-            dayLabel(last)
-        )
+        val n = days.coerceAtLeast(2)
+        val last = n - 1
+        val today = java.time.LocalDate.now()
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("MM/dd")
+        // seriesDaily 是「最早 → 今天」，刻度也必须从左到右同向
+        return listOf(last, last * 3 / 4, last / 2, last / 4, 0).map { ago ->
+            if (ago == 0) "今天" else today.minusDays(ago.toLong()).format(fmt)
+        }
     }
 
     /** 按时间档给刻度：今日按小时、7/30 天按日期、全部按月 */
@@ -4757,26 +4909,33 @@ class MainActivity : AppCompatActivity() {
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dpToPx(48f)
         }
         val titleView = TextView(this).apply {
             text = title
-            textSize = 11f
-            setTextColor(palette.textSecondary)
+            textSize = 14f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(palette.textPrimary)
         }
         head.addView(titleView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
         val arrow = TextView(this).apply {
             text = if (collapsed) "⌄" else "⌃"
-            textSize = 12f
-            setTextColor(palette.textTertiary)
+            textSize = 15f
+            setTextColor(palette.textSecondary)
             setPadding(dpToPx(6f), 0, 0, 0)
         }
         head.addView(arrow)
+        fun syncFoldA11y() {
+            head.contentDescription = "$title，" + if (collapsed) "已收起，点按展开" else "已展开，点按收起"
+        }
+        syncFoldA11y()
 
         head.setOnClickListener {
             collapsed = !collapsed
             prefs.edit().putBoolean("fold_$key", collapsed).apply()
             arrow.text = if (collapsed) "⌄" else "⌃"
+            syncFoldA11y()
             toggleFold(content, collapsed)
             if (!collapsed) onTitleTap?.invoke()
         }
@@ -4816,11 +4975,14 @@ class MainActivity : AppCompatActivity() {
             anim.start()
         } else {
             target.visibility = View.VISIBLE
-            val boxWidth = if (::rootFrame.isInitialized && rootFrame.width > 0) {
-                rootFrame.width
-            } else {
-                resources.displayMetrics.widthPixels
-            }
+            // 用父容器实际内容宽度量：之前拿整屏宽（没扣卡片左右 padding）会量矮、展开末帧跳一下
+            val parent = target.parent as? View
+            val boxWidth = if (parent != null && parent.width > 0) {
+                (parent.width - parent.paddingLeft - parent.paddingRight).coerceAtLeast(1)
+            } else if (::rootFrame.isInitialized && rootFrame.width > 0) {
+                rootFrame.width - dpToPx(32f)
+            } else resources.displayMetrics.widthPixels
+            target.animate().cancel()
             target.measure(
                 View.MeasureSpec.makeMeasureSpec(boxWidth, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
@@ -4847,15 +5009,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildHomeDashboard() {
-        // 清的是四个分页容器，不是 homePage —— homePage 只装分页器本身，
-        // removeAllViews 会把 homePager 一起删掉，分页就消失了
+        // 只清两页容器；homePage 本身装着 homePager，不能整体 removeAllViews
         homeSlotViews.forEach { it.removeAllViews() }
 
-        // 先把控件建出来（updateStatus 依赖 tvStatus 等），真正插入放到最后
         val statusView = buildStatusView()
 
         segRanges = JellySegments(this).apply {
-            this.labels = listOf("今日", "8 小时", "7 天", "一个月", "全部")
+            labels = listOf("今日", "8 小时", "7 天", "一个月", "全部")
             equalWeights = true
             outerPadDp = 4f
             trackColor = palette.track
@@ -4867,242 +5027,56 @@ class MainActivity : AppCompatActivity() {
             boldOn = true
             setSelectionImmediate(rangeToSegIndex(chartRange))
             onPickChanged = { which ->
-                // 就地滑过去 + 只刷数据，别再重建整页（重建会把动画掐掉）
                 chartRange = segIndexToRange(which)
+                barsLimit = 8
                 rankExpanded = false
                 setSelection(which)
                 updateDashboard()
             }
         }
-        val chartCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dpToPx(18f), dpToPx(16f), dpToPx(18f), dpToPx(8f))
-            background = glassCard(20f)
-        }
-        tvChartTitle = TextView(this).apply {
-            text = "打开次数"
-            textSize = 11f
-            setTextColor(palette.textSecondary)
-        }
-        val titleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        titleRow.addView(tvChartTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        // 右上角来源切换：合计 / 通知栏 / 桌面
+        // 全局唯一的一份「来源」：首屏总览、趋势、排行都跟着它走
         segSource = JellySegments(this).apply {
-            this.labels = listOf("合计", "通知栏", "桌面")
-            outerPadDp = 2f
-            hPadDp = 7f
-            vPadDp = 3f
-            textSizeSp = 10f
-            trackColor = 0
-            thumbColor = palette.accent
-            thumbRadiusDp = 8f
-            textColorOn = palette.bg
-            textColorOff = palette.textTertiary
-            setSelectionImmediate(sourceToSegIndex(chartSource))
+            labels = listOf("合计", "通知栏", "桌面")
+            equalWeights = true
+            outerPadDp = 4f
+            textSizeSp = 12.5f
+            trackColor = palette.track
+            trackRadiusDp = 17f
+            thumbColor = palette.card
+            thumbRadiusDp = 13f
+            textColorOn = palette.textPrimary
+            textColorOff = palette.textSecondary
+            boldOn = true
+            setSelectionImmediate(statSource)
             onPickChanged = { which ->
-                chartSource = segIndexToSource(which)
+                statSource = which
+                barsLimit = 8
                 setSelection(which)
                 updateDashboard()
             }
         }
-        titleRow.addView(
-            segSource,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = dpToPx(4f) })
-        chartCard.addView(titleRow)
-        val numRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
-        tvChartNumber = TextView(this).apply {
-            text = "0"
-            textSize = 30f
-            // 与饼图中心一致：大号配细字重，等宽防跳动
-            setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL))
-            fontFeatureSettings = "tnum"
-            setTextColor(palette.textPrimary)
-        }
-        tvChartDelta = TextView(this).apply {
-            text = "较昨日 +0"
-            textSize = 11f
-            setTextColor(palette.accent)
-            setPadding(dpToPx(8f), 0, 0, dpToPx(4f))
-        }
-        numRow.addView(tvChartNumber)
-        numRow.addView(tvChartDelta)
-        chartCard.addView(numRow)
-        chartView = UsageChartView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(100f))
-            setColors(palette.accent, palette.accentSoft, palette.textTertiary)
-        }
-        chartCard.addView(chartView)
-        // 档位并进曲线卡内部：独立添加会被后面的卡片插队挤到别处去
-        chartCard.addView(
-            segRanges,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(36f))
-                .apply { topMargin = dpToPx(10f) }
-        )
-        enableCardReorder(chartCard, 2)
 
-        // 去卡片化：不套圆角矩形与阴影，内容直接浮在柔光底上
-        val rankCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dpToPx(16f), dpToPx(16f), dpToPx(16f), dpToPx(20f))
-            background = glassCard(20f)
-        }
-        pieCard = rankCard
-        val rankHead = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, dpToPx(4f))
-        }
-        // 段落标题退后：不粗、稍小、用次级灰 —— 它只是分区标签，不该和主数字争层级
-        tvRankTitle = TextView(this).apply {
-            text = "使用占比"
-            textSize = 11f
-            setTextColor(palette.textTertiary)
-        }
-        rankHead.addView(tvRankTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-
-        // 来源切换：合计 / 通知栏 / 桌面 —— 换成果冻分段，和折线卡那组同款，
-        // 之前是三颗手写 TextView 互改背景色，切换是硬切、没有过渡
-        rankHead.addView(JellySegments(this).apply {
-            this.labels = listOf("合计", "通知栏", "桌面")
-            equalWeights = false
-            outerPadDp = 2f
-            hPadDp = 9f
-            vPadDp = 4f
-            textSizeSp = 11f
-            trackColor = palette.cardSoft
-            trackRadiusDp = 13f
-            thumbColor = palette.card
-            thumbRadiusDp = 11f
-            textColorOn = palette.textPrimary
-            textColorOff = palette.textTertiary
-            setSelectionImmediate(statSource)
-            onPickChanged = { which ->
-                statSource = which
-                updateRank()
-            }
-        })
-
-        rankCard.addView(rankHead)
-
-        // 占比环形图：一眼看清这几个 App 谁占大头
-        donutView = DonutChartView(this).apply {
-            setColors(palette.track, palette.textPrimary, palette.textTertiary)
-        }
-        donutView?.onCenterClick = { selectAppForChart(null) }
-        donutView?.onSliceClick = { index ->
-            val pkg = donutPkgs.getOrNull(index)
-            if (pkg != null) {
-                selectAppForChart(pkg)
-            } else if (index == donutPkgs.size) {
-                // 点「其他」回到全部
-                selectAppForChart(null)
-            }
-        }
-        rankCard.addView(
-            donutView,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(190f))
-        )
-        donutLegend = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        rankCard.addView(
-            donutLegend,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { bottomMargin = dpToPx(6f) }
-        )
-        // 饼图卡插到第 1 位（第 0 位是折叠的预览）：预览 → 占比 → 趋势 → 排名
-        enableCardReorder(rankCard, 1)
-
-        // 排名卡：柱状 + 明细，跟饼图分成两张
-        barBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dpToPx(4f), 0, dpToPx(6f))
-        }
-        rankContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val barCardInner = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(barBox)
-            // 排行明细已并入柱状（柱状自带名称+次数+百分比+图标），不再单列一份
-        }
-        val barCardLocal = collapsibleCard(
-            title = "按应用排名",
-            key = "bars",
-            defaultCollapsed = false,
-            content = barCardInner
-        )
-        barCard = barCardLocal
-        enableCardReorder(barCardLocal, 3)
-
-        // 预览卡：放最上、默认折叠
-        previewContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(0, dpToPx(8f), 0, dpToPx(6f))
-        }
-        // 自己新建一个容器 —— previewContainer 是全局单例，图标页已经占了它，
-        // 同一个 View 不能有两个父，统计页再 add 会把图标页那份抢走，这边就空了
-        val notiBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fillPreview(notiBox)
-        val previewContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(notiBox)
-            addView(TextView(this@MainActivity).apply {
-                text = "点按进入应用页"
-                textSize = 11f
-                setTextColor(palette.textSecondary)
-            })
-            setOnClickListener { showPage(appsPage) }
-        }
-        // 三张预览各自独立开关，默认都关着（用户开了才显示，关了记住不再弹）
-        val notiCard = collapsibleCard(
-            title = "通知栏预览",
-            key = "preview_noti",   // 换 key：旧版的 fold_preview 记的是折叠，会继承过来
-            defaultCollapsed = false,
-            content = previewContent
-        )
-        enableCardReorder(notiCard, 0)
-
-        val wideCard = collapsibleCard(
-            title = "桌面预览 · 横版",
-            key = "preview_wide",
-            defaultCollapsed = false,
-            content = buildWidgetPreview(0)
-        )
-        enableCardReorder(wideCard, 4)
-
-        val tallCard = collapsibleCard(
-            title = "桌面预览 · 竖版",
-            key = "preview_tall",
-            defaultCollapsed = false,
-            content = buildWidgetPreview(1)
-        )
-        enableCardReorder(tallCard, 5)
-
-        val previewCard = notiCard
-        // 折叠状态下点不到内容，用长按标题补一条「直达应用页」的通道
-        (previewCard.getChildAt(0) as? View)?.setOnLongClickListener {
-            showPage(appsPage)
-            true
-        }
-
-        // 按用户定的顺序把四张卡排进去
-        val cardRefs = arrayOf(previewCard, rankCard, chartCard, barCardLocal, wideCard, tallCard)
-
-        // ---- 第一屏主视觉：去卡片化 ----
-        // 内容直接浮在柔光底上，靠字号层级与留白组织，不套圆角矩形。
+        // ---------- 首屏：今日概览 ----------
         val hero = homeSlotViews[0]
-        hero.setPadding(40, dpToPx(56f), 40, 0)
+        hero.setPadding(40, dpToPx(24f), 40, 0)
+        val heroCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(20f), dpToPx(18f), dpToPx(20f), dpToPx(18f))
+            background = if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+                ClearHeroDrawable(dpToPx(24f).toFloat())
+            } else glassCard(24f)
+            if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+                elevation = dpToPx(2f).toFloat()
+            }
+        }
 
-        hero.addView(TextView(this).apply {
-            text = "今日"
-            textSize = 12f
-            setTextColor(palette.textTertiary)
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dpToPx(6f) })
+        tvHeroLabel = TextView(this).apply {
+            text = UsageStats.heroLabelOf(chartRange)
+            textSize = 13f
+            setTextColor(palette.textSecondary)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        heroCard.addView(tvHeroLabel)
 
         val heroNumberRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -5113,91 +5087,159 @@ class MainActivity : AppCompatActivity() {
             textSize = 62f
             setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL))
             fontFeatureSettings = "tnum"
+            letterSpacing = -0.04f
+            translationX = -dpToPx(2f).toFloat() // V5C：大数字左拉 2px 抵消字形侧边留白
             setTextColor(palette.textPrimary)
+        }
+        tvHeroUnit = TextView(this).apply {
+            text = "次"
+            textSize = 16f
+            setTextColor(palette.textSecondary)
+            setPadding(dpToPx(6f), 0, 0, dpToPx(14f))
         }
         tvHeroDelta = TextView(this).apply {
             text = ""
-            textSize = 12f
+            textSize = 13f
             setTextColor(palette.textSecondary)
             setPadding(dpToPx(14f), 0, 0, dpToPx(14f))
         }
         heroNumberRow.addView(tvHeroNumber)
+        heroNumberRow.addView(tvHeroUnit)
         heroNumberRow.addView(tvHeroDelta)
-        hero.addView(heroNumberRow)
+        heroCard.addView(heroNumberRow)
 
-        // 一条极细的分隔线，代替卡片边界
-        hero.addView(View(this).apply {
-            setBackgroundColor(alphaOf(palette.textPrimary, 0x14))
+        heroCard.addView(View(this).apply {
+            setBackgroundColor(alphaOf(palette.textPrimary, 0x1A))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(1f))
-            .apply { topMargin = dpToPx(4f); bottomMargin = dpToPx(14f) })
+            .apply { topMargin = dpToPx(4f); bottomMargin = dpToPx(12f) })
 
         tvHeroMeta = TextView(this).apply {
             text = ""
-            textSize = 12f
-            setTextColor(palette.textTertiary)
+            textSize = 13f
+            setTextColor(palette.textSecondary)
         }
-        hero.addView(tvHeroMeta)
+        heroCard.addView(tvHeroMeta)
+        hero.addView(
+            heroCard,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
 
-        // 占比 / 折线 / 排名 各占一屏；分页后"顺序"由屏序决定，cardOrder 只管显示与否
-        for (id in cardOrder) {
-            if (id == 0 || id == 4 || id == 5) continue
-            val card = cardRefs.getOrNull(id) ?: continue
-            // 占比跟主数字同屏（"多少次"和"是谁"是一个问题），趋势/排名留在详情屏
-            val slot = when (id) {
-                1 -> homeSlotViews[0]
-                else -> homeSlotViews[1]
-            }
-            slot.addView(
-                card,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                    .apply { bottomMargin = dpToPx(12f) }
-            )
+        // 筛选移到首屏可见处，不再藏到第二屏
+        hero.addView(
+            segRanges,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(46f))
+                .apply { topMargin = dpToPx(16f) }
+        )
+        hero.addView(
+            segSource,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(42f))
+                .apply { topMargin = dpToPx(8f) }
+        )
+
+        // 首屏核心：最常用的 App（带图标、次数、占比条，比读环形图更快）
+        val topCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(16f), dpToPx(14f), dpToPx(16f), dpToPx(10f))
+            background = glassCard(20f)
         }
-
-        // 三张预览的开关：放在卡片区最前面一行，随时能开回来
-        // 与主视觉同一条语言：不套卡片框，只用上下两条极细线把它和内容轻轻分开
-        val pvSwitchRow = LinearLayout(this).apply {
+        val topHead = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dpToPx(12f), 0, dpToPx(12f))
+            setPadding(0, 0, 0, dpToPx(4f))
         }
-        pvSwitchRow.addView(TextView(this).apply {
-            text = "预览"
+        tvTopTitle = TextView(this).apply {
+            text = "最常用的 App · 今日"
+            textSize = 13f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(palette.textSecondary)
+        }
+        topHead.addView(tvTopTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        tvTopTotal = TextView(this).apply {
+            text = ""
             textSize = 12f
-            setTextColor(palette.textPrimary)
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        listOf(
-            Triple("通知栏", 0, showNotiPreview),
-            Triple("横版", 1, showWidePreview),
-            Triple("竖版", 2, showTallPreview)
-        ).forEach { (label, idx, on) ->
-            pvSwitchRow.addView(TextView(this).apply {
-                text = label
-                textSize = 11f
-                gravity = Gravity.CENTER
-                setTextColor(if (on) palette.bg else palette.textSecondary)
-                background = if (on) roundedBg(palette.accent, 9f) else roundedBg(palette.cardSoft, 9f)
-                setPadding(dpToPx(10f), dpToPx(5f), dpToPx(10f), dpToPx(5f))
-                setOnClickListener {
-                    when (idx) {
-                        0 -> showNotiPreview = !showNotiPreview
-                        1 -> showWidePreview = !showWidePreview
-                        else -> showTallPreview = !showTallPreview
-                    }
-                    saveData()
-                    buildHomeDashboard()
-                }
-            }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = dpToPx(6f) })
+            setTextColor(palette.textSecondary)
         }
-        // 预览行暂时隐藏（用户要求先不要）。代码保留，需要时去掉 GONE 即可
-        pvSwitchRow.visibility = View.GONE
-        homeSlotViews[0].addView(pvSwitchRow, 0, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dpToPx(8f); bottomMargin = dpToPx(4f) })
+        topHead.addView(tvTopTotal)
+        topCard.addView(topHead)
+        topAppsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        topCard.addView(topAppsBox)
+        tvTopMore = TextView(this).apply {
+            text = "上滑看趋势与完整排行 ↓"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(palette.textSecondary)
+            setPadding(0, dpToPx(10f), 0, dpToPx(2f))
+            setOnClickListener { homePager.setCurrentItem(1, true) }
+        }
+        topCard.addView(tvTopMore)
+        hero.addView(
+            topCard,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { topMargin = dpToPx(16f) }
+        )
 
-        // 状态卡最后处理：顶部放进第 0 位；底部回到悬浮层（用户更喜欢钉在导航上方那种）
+        // ---------- 第二屏：趋势 + 完整排行 ----------
+        val chartCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(18f), dpToPx(16f), dpToPx(18f), dpToPx(12f))
+            background = glassCard(20f)
+        }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        tvChartTitle = TextView(this).apply {
+            text = "打开次数"
+            textSize = 14f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(palette.textPrimary)
+            setOnClickListener {
+                if (selectedPkg != null) selectAppForChart(null)
+            }
+        }
+        titleRow.addView(tvChartTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        tvChartScope = TextView(this).apply {
+            textSize = 12f
+            setTextColor(palette.textSecondary)
+        }
+        titleRow.addView(tvChartScope)
+        chartCard.addView(titleRow)
+
+        chartView = UsageChartView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(124f))
+            setColors(palette.accent, palette.accentSoft, palette.textSecondary)
+        }
+        chartCard.addView(chartView, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(124f)
+        ).apply { topMargin = dpToPx(6f) })
+
+        barBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dpToPx(4f), 0, dpToPx(2f))
+        }
+        val barCardInner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(barBox)
+        }
+        val barCardLocal = collapsibleCard(
+            title = "按应用排名",
+            key = "bars",
+            defaultCollapsed = false,
+            content = barCardInner
+        )
+        barCard = barCardLocal
+
+        homeSlotViews[1].addView(
+            chartCard,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = dpToPx(12f) }
+        )
+        homeSlotViews[1].addView(
+            barCardLocal,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
+        // 状态卡：保留用户的置顶/悬浮偏好与样式设置
         val statusParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -5216,20 +5258,13 @@ class MainActivity : AppCompatActivity() {
             statusFloat.visibility = View.VISIBLE
         }
 
-        // 预览卡放最后：主视觉 → 饼图 → 预览行 → 预览卡，眼睛从上到下是"结论→是谁→细节"
-        listOf(
-            Triple(previewCard, showNotiPreview, 0),
-            Triple(wideCard, showWidePreview, 1),
-            Triple(tallCard, showTallPreview, 2)
-        ).forEach { (card, visible, idx) ->
-            // 预览行已隐藏，预览卡暂不挂载
-            if (visible && false) addPreviewCardWithClose(card, idx)
-        }
-
-        // 两个分页容器组装完了，通知分页器重新绑定
         homePager.adapter?.notifyDataSetChanged()
-        // 重建后回第一屏：必须等 ViewPager2 量完再切，之前直接调无效（还没布局）
-        homePager.post { homePager.setCurrentItem(0, false) }
+        val targetItem = (if (restoreHomeItem >= 0) restoreHomeItem else homePager.currentItem)
+            .coerceIn(0, homeSlotViews.lastIndex)
+        homePager.post {
+            homePager.setCurrentItem(targetItem, false)
+            restoreHomeItem = -1
+        }
         updateSegments()
         updateStatus()
         updateDashboard()
@@ -5272,11 +5307,17 @@ class MainActivity : AppCompatActivity() {
         else -> 4
     }
 
-    /** 来源切换的下标 ↔ chartSource（合计 / 通知栏 / 桌面） */
+    /** 来源切换的下标 ↔ 数据层来源标记（合计 / 通知栏 / 桌面） */
     private fun segIndexToSource(i: Int): String? = when (i) {
         1 -> "n"
         2 -> "w"
         else -> null
+    }
+
+    private fun sourceLabel(i: Int): String = when (i) {
+        1 -> "通知栏"
+        2 -> "桌面"
+        else -> "合计"
     }
 
     private fun sourceToSegIndex(src: String?): Int = when (src) {
@@ -5287,7 +5328,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSegments() {
         if (::segRanges.isInitialized) segRanges.setSelection(rangeToSegIndex(chartRange))
-        if (::segSource.isInitialized) segSource.setSelection(sourceToSegIndex(chartSource))
+        if (::segSource.isInitialized) segSource.setSelection(statSource.coerceIn(0, 2))
     }
 
     private fun updateNav(page: View) {
@@ -5316,6 +5357,7 @@ class MainActivity : AppCompatActivity() {
             NotifyCore.startService(this)
             NotifyCore.scheduleWatchdog(this)
             Toast.makeText(this, "已开启通知服务", Toast.LENGTH_SHORT).show()
+            scheduleServiceStateRefresh()
         }
         updateStatus()
         updateDashboard()
@@ -5329,68 +5371,42 @@ class MainActivity : AppCompatActivity() {
         return NotifyCore.countSince(this, start - 86_400_000L) - NotifyCore.countSince(this, start)
     }
 
-    /** 当前时间档对应的起点：0=今日 1=7天 2=30天 3=全部（0 表示不限） */
-    private fun rangeStart(): Long {
-        val now = System.currentTimeMillis()
-        val start = NotifyCore.dayStart(now)
-        return when (chartRange) {
-            0 -> start
-            5 -> now - 8 * 3_600_000L   // 过去 8 小时（滚动，跨天也能看趋势）
-            1 -> start - 6 * 86_400_000L
-            2 -> start - 29 * 86_400_000L
-            else -> 0L
-        }
-    }
-
-    private fun rangeLabel(): String = when (chartRange) {
-        0 -> "今日"
-        1 -> "7 天"
-        2 -> "30 天"
-        else -> "全部"
-    }
-
     private fun updateDashboard() {
         if (!::chartView.isInitialized) return
-        val now = System.currentTimeMillis()
-        val start = NotifyCore.dayStart(now)
+        val src = segIndexToSource(statSource)
+        val daily = NotifyCore.dailySnapshot(this)
+        val hourly = NotifyCore.hourlySnapshot(this)
+        // 总览永远看全量应用；只有折线可以聚焦到单个应用
+        val overall = UsageStats.query(daily, hourly, chartRange, src)
+        val focused = selectedPkg?.let {
+            UsageStats.query(daily, hourly, chartRange, src, focusPkg = it)
+        }
+        val trend = focused ?: overall
+        val rangeName = UsageStats.labelOf(chartRange)
 
-        val values: List<Int>
-        val focus = selectedPkg
-        when (chartRange) {
-            0 -> values = NotifyCore.seriesHourlyToday(this, focus, chartSource)
-            5 -> values = NotifyCore.seriesHourly(this, 8, focus, chartSource)
-            1 -> values = NotifyCore.seriesDaily(this, 7, focus, chartSource)
-            2 -> values = NotifyCore.seriesDaily(this, 30, focus, chartSource)
-            else -> values = NotifyCore.seriesMonthly(this, 12, focus, chartSource)
+        tvHeroLabel.text = UsageStats.heroLabelOf(chartRange)
+        tvHeroNumber.text = overall.total.toString()
+        tvHeroDelta.text = if (chartRange == UsageStats.RANGE_TODAY) {
+            UsageStats.comparisonText(overall.total, overall.previousTotal ?: 0)
+        } else ""
+        tvHeroDelta.visibility = if (tvHeroDelta.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+        tvHeroMeta.text = when (chartRange) {
+            UsageStats.RANGE_TODAY -> "今天共打开 ${overall.activeApps} 个应用"
+            UsageStats.RANGE_8H -> "近 8 小时用到 ${overall.activeApps} 个应用"
+            else -> "${rangeName}用到 ${overall.activeApps} 个应用"
         }
-        // 聚焦某个应用时，总数就是这条曲线的总和，跟图对得上
-        val total = values.sum()
-        tvChartNumber.text = total.toString()
-        // 第一屏主视觉同步：同一个 total，两个位置显示
-        if (::tvHeroNumber.isInitialized) {
-            tvHeroNumber.text = total.toString()
-            tvHeroDelta.text = when (chartRange) {
-                0 -> {
-                    val diff = total - yesterdayOpenCount()
-                    if (diff >= 0) "较昨日 +$diff" else "较昨日 $diff"
-                }
-                else -> ""
-            }
-            tvHeroMeta.text = "${NotifyCore.countsByPackageSince(this, now - 86_400_000L).size} 个应用 · 最近一天"
-        }
-        tvChartDelta.text = when (chartRange) {
-            0 -> {
-                val diff = todayOpenCount() - yesterdayOpenCount()
-                if (diff >= 0) "较昨日 +$diff" else "较昨日 $diff"
-            }
-            5 -> "近 8 小时"
-            1 -> "近 7 天"
-            2 -> "近 30 天"
-            else -> "累计"
-        }
-        if (::tvRankTitle.isInitialized) tvRankTitle.text = "使用占比 · ${rangeLabel()}"
-        chartView.setData(values, axisLabelsFor(chartRange))
-        updateRank()
+
+        tvTopTitle.text = "最常用的 App · $rangeName"
+        tvTopTotal.text = "${sourceLabel(statSource)} · 共 ${overall.total} 次"
+
+        val focusName = selectedPkg?.let { appLabelOf(it) }
+        tvChartTitle?.text = if (focusName == null) "打开次数" else "打开次数 · $focusName"
+        tvChartTitle?.contentDescription =
+            if (focusName == null) "打开次数" else "正在查看 $focusName 的打开次数，点标题回到全部应用"
+        tvChartScope.text = "$rangeName · ${sourceLabel(statSource)}"
+        chartView.setData(trend.series, trend.labels)
+        renderTopApps(overall.perApp)
+        updateRank(overall.perApp)
     }
 
     /**
@@ -5419,8 +5435,10 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, dpToPx(8f))
         }
-        val chipLabels = arrayOf("最近一天", "一周", "一月")
-        val chipDays = longArrayOf(1L, 7L, 30L)
+        val chipLabels = arrayOf("今日", "近 7 天", "近 30 天")
+        val chipRanges = intArrayOf(
+            UsageStats.RANGE_TODAY, UsageStats.RANGE_7D, UsageStats.RANGE_30D
+        )
         val chips = ArrayList<TextView>(3)
         var current = 0
 
@@ -5438,11 +5456,28 @@ class MainActivity : AppCompatActivity() {
                 chip.background = if (on) roundedBg(palette.accentSoft, 12f) else null
                 chip.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
             }
-            val since = System.currentTimeMillis() - chipDays[current] * 86_400_000L
+            val snapshot = UsageStats.query(
+                NotifyCore.dailySnapshot(ctx), NotifyCore.hourlySnapshot(ctx),
+                chipRanges[current], src = null, focusPkg = pkg
+            )
             val rows = NotifyCore.getOpenRecordsWithSource(ctx)
-                .filter { it.first == pkg && it.second >= since }
+                .filter { it.first == pkg }
+                .filter { rec ->
+                    val recDay = NotifyCore.dayKey(rec.second)
+                    val today = java.time.LocalDate.now()
+                    val keepDays = when (chipRanges[current]) {
+                        UsageStats.RANGE_7D -> 6
+                        UsageStats.RANGE_30D -> 29
+                        else -> 0
+                    }
+                    recDay >= today.minusDays(keepDays.toLong()).toString().replace("-", "")
+                }
                 .sortedByDescending { it.second }
-            summary.text = "这段时间打开 ${rows.size} 次"
+            summary.text = if (rows.size < snapshot.total) {
+                "这段时间打开 ${snapshot.total} 次 · 下面列出最近保留的 ${rows.size} 条明细"
+            } else {
+                "这段时间打开 ${snapshot.total} 次"
+            }
             listBox.removeAllViews()
             if (rows.isEmpty()) {
                 listBox.addView(TextView(ctx).apply {
@@ -5528,7 +5563,7 @@ class MainActivity : AppCompatActivity() {
         updateDashboard()
         Toast.makeText(
             this,
-            if (pkg == null) "已回到全部应用" else "点柱状或扇区可切换，再点中间数字回全部",
+            if (pkg == null) "已回到全部应用" else "已聚焦该应用的趋势；点折线卡标题回到全部",
             Toast.LENGTH_SHORT
         ).show()
     }
@@ -5632,101 +5667,16 @@ class MainActivity : AppCompatActivity() {
         barCard?.visibility = View.VISIBLE
     }
 
-    /** 柱状版：每个应用一条横条，长度按次数占比，比环形更容易横向比较 */
-    private fun updateBars(list: List<Pair<String, Int>>) {
-        val box = barBox ?: return
-        box.removeAllViews()
-        if (list.isEmpty()) return
-
-        val total = list.sumOf { it.second }.coerceAtLeast(1)
-        val top = list.take(minOf(barsLimit, list.size))
-        val max = top.firstOrNull()?.second?.coerceAtLeast(1) ?: 1
-        val colors = donutColors(top.size)
-        val pm = packageManager
-
-        fun nameOf(pkg: String): String = try {
-            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-        } catch (e: Exception) {
-            pkg
-        }
-
-        top.forEachIndexed { i, item ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, dpToPx(4f), 0, dpToPx(4f))
-            }
-            // 名称 + 次数
-            val head = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            // 应用图标：一眼认出是哪个 App，比纯文字快得多
-            val appIcon = try {
-                AppIcons.drawable(this@MainActivity, item.first)
-                    ?: AppIcons.rounded(this@MainActivity, pm.getApplicationIcon(item.first), item.first)
-            } catch (e: Exception) {
-                null
-            }
-            if (appIcon != null) {
-                head.addView(ImageView(this).apply {
-                    setImageDrawable(appIcon)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                }, LinearLayout.LayoutParams(dpToPx(16f), dpToPx(16f)).apply { rightMargin = dpToPx(6f) })
-            }
-            head.addView(TextView(this).apply {
-                text = nameOf(item.first)
-                textSize = 11f
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-                setTextColor(palette.textSecondary)
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            head.addView(TextView(this).apply {
-                text = "${item.second} · ${String.format(java.util.Locale.getDefault(), "%.0f", item.second * 100f / total)}%"
-                textSize = 11f
-                setTextColor(palette.textTertiary)
-                setPadding(dpToPx(6f), 0, 0, 0)
-            })
-            row.addView(head)
-            // 点整行 → 二级菜单（最近一天/一周/一月 + 每次打开时间）
-            // 想切折线的话，弹窗里有「看趋势」按钮
-            row.setOnClickListener { showAppRecordsDialog(item.first) }
-
-            // 横条：外层是轨道，内层按比例铺
-            val track = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                weightSum = max.toFloat()
-                background = roundedBg(palette.track, 5f)
-            }
-            val filled = View(this).apply { background = roundedBg(colors[i % colors.size], 5f) }
-            track.addView(
-                filled,
-                LinearLayout.LayoutParams(0, dpToPx(7f), item.second.toFloat())
-            )
-            track.addView(
-                View(this),
-                LinearLayout.LayoutParams(0, dpToPx(7f), (max - item.second).coerceAtLeast(0).toFloat())
-            )
-            row.addView(
-                track,
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(7f))
-                    .apply { topMargin = dpToPx(4f) }
-            )
-            box.addView(row)
-        }
-    }
-
-    /** 图例一行：小色点 + 名称 + 次数 + 百分比 */
+    /** 旧占比图图例（保留组件兼容；新主页用 buildAppBarRow 排行） */
     private fun legendRow(color: Int, name: String, count: Int, pct: Float): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dpToPx(3f), 0, dpToPx(3f))
         }
-        val dot = View(this).apply {
-            // 浅色扇区的色点靠白边会糊在一起，改用深色细边勾出来
+        row.addView(View(this).apply {
             background = roundedBg(color, 4f, alphaOf(palette.textPrimary, 0x2A))
-        }
-        row.addView(dot, LinearLayout.LayoutParams(dpToPx(8f), dpToPx(8f)).apply { rightMargin = dpToPx(6f) })
+        }, LinearLayout.LayoutParams(dpToPx(8f), dpToPx(8f)).apply { rightMargin = dpToPx(6f) })
         row.addView(TextView(this).apply {
             text = name
             textSize = 11f
@@ -5737,62 +5687,140 @@ class MainActivity : AppCompatActivity() {
         row.addView(TextView(this).apply {
             text = "$count · ${String.format(java.util.Locale.getDefault(), "%.0f", pct)}%"
             textSize = 11f
-            setTextColor(palette.textTertiary)
+            setTextColor(palette.textSecondary)
             setPadding(dpToPx(8f), 0, 0, 0)
         })
         return row
     }
 
-    /** 曲线下方的「按应用查看」排行：每个 App 各自的次数，点行看单条曲线 */
-    private fun updateRank() {
-        if (!::rankContainer.isInitialized) return
-        rankContainer.removeAllViews()
-
-        // 按来源过滤：合计直接用聚合数据（快且不受明细上限影响），
-        // 单来源只能从明细里算（老数据没有来源字段，归到「未知」不计入）
-        val list: List<Pair<String, Int>> = if (statSource == 0) {
-            NotifyCore.countsByPackageSince(this, rangeStart())
-                .filterNot { QuickActions.isAction(it.first) }
-        } else {
-            val want = if (statSource == 1) NotifyCore.SRC_NOTIFY else NotifyCore.SRC_WIDGET
-            val since = rangeStart()
-            NotifyCore.getOpenRecordsWithSource(this)
-                .filter { it.second >= since && it.third == want && !QuickActions.isAction(it.first) }
-                .groupBy { it.first }
-                .map { (pkg, rows) -> pkg to rows.size }
-                .sortedByDescending { it.second }
-        }
+    /** 首屏「最常用的 App」前 5 条摘要：图标 + 次数 + 占比条 */
+    private fun renderTopApps(list: List<Pair<String, Int>>) {
+        val box = topAppsBox ?: return
+        box.removeAllViews()
         if (list.isEmpty()) {
-            donutView?.setData(emptyList(), "0", "次")
-            donutLegend?.removeAllViews()
-            rankContainer.addView(TextView(this).apply {
-                text = "这段还没有记录，点一下通知栏图标就记着了"
-                textSize = 12f
-                setTextColor(palette.textTertiary)
-                setPadding(0, dpToPx(12f), 0, dpToPx(10f))
+            box.addView(TextView(this).apply {
+                text = "这个范围和来源下还没有打开记录"
+                textSize = 13f
+                setTextColor(palette.textSecondary)
+                setPadding(0, dpToPx(12f), 0, dpToPx(8f))
+            })
+            tvTopMore?.text = "上滑看趋势 ↓"
+            return
+        }
+        val total = list.sumOf { it.second }.coerceAtLeast(1)
+        val top = list.take(5)
+        val max = top.first().second.coerceAtLeast(1)
+        top.forEach { item ->
+            box.addView(buildAppBarRow(item, total, max))
+        }
+        tvTopMore?.text = if (list.size > 5) {
+            "还有 ${list.size - 5} 个应用 · 上滑看完整排行与趋势 ↓"
+        } else {
+            "上滑看趋势与完整排行 ↓"
+        }
+        tvTopMore?.visibility = View.VISIBLE
+    }
+
+    /** 一行应用排行：图标、名称、次数/占比、长度按最大值的横条 */
+    private fun buildAppBarRow(item: Pair<String, Int>, total: Int, max: Int): LinearLayout {
+        val pm = packageManager
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dpToPx(5f), 0, dpToPx(5f))
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val appIcon = try {
+            AppIcons.drawable(this@MainActivity, item.first)
+                ?: AppIcons.rounded(this@MainActivity, pm.getApplicationIcon(item.first), item.first)
+        } catch (e: Exception) {
+            null
+        }
+        if (appIcon != null) {
+            head.addView(ImageView(this).apply {
+                setImageDrawable(appIcon)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+            }, LinearLayout.LayoutParams(dpToPx(22f), dpToPx(22f)).apply { rightMargin = dpToPx(8f) })
+        }
+        val name = appLabelOf(item.first)
+        val pct = String.format(java.util.Locale.getDefault(), "%.0f", item.second * 100f / total)
+        head.addView(TextView(this).apply {
+            text = name
+            textSize = 13f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(TextView(this).apply {
+            text = "${item.second} 次 · $pct%"
+            textSize = 12f
+            setTextColor(palette.textSecondary)
+            setPadding(dpToPx(8f), 0, 0, 0)
+        })
+        row.addView(head)
+        row.contentDescription = "$name，${item.second} 次，占 $pct%"
+        row.setOnClickListener { showAppRecordsDialog(item.first) }
+
+        val barHeight = dpToPx(6f)
+        val track = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            weightSum = max.toFloat()
+            background = roundedBg(palette.track, 4f)
+        }
+        track.addView(
+            View(this).apply { background = roundedBg(palette.accent, 4f) },
+            LinearLayout.LayoutParams(0, barHeight, item.second.toFloat())
+        )
+        track.addView(
+            View(this),
+            LinearLayout.LayoutParams(0, barHeight, (max - item.second).coerceAtLeast(0).toFloat())
+        )
+        row.addView(track, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, barHeight
+        ).apply { topMargin = dpToPx(5f) })
+        return row
+    }
+
+    /** 第二屏完整排行：默认 8 条，可展开也可收起 */
+    private fun updateBars(list: List<Pair<String, Int>>) {
+        val box = barBox ?: return
+        box.removeAllViews()
+        if (list.isEmpty()) {
+            box.addView(TextView(this).apply {
+                text = "这个范围和来源下还没有打开记录"
+                textSize = 13f
+                setTextColor(palette.textSecondary)
+                setPadding(0, dpToPx(12f), 0, dpToPx(8f))
             })
             return
         }
-
-        updateDonut(list)
-
+        val total = list.sumOf { it.second }.coerceAtLeast(1)
         val max = list.first().second.coerceAtLeast(1)
-        val limit = if (rankExpanded) list.size else minOf(RANK_COLLAPSED, list.size)
-        // 明细由柱状图承担（带图标与百分比），这里不再重复铺
-        // 柱状默认 8 条，多了给个展开入口（明细已经合并进柱状，不再另铺列表）
-        if (list.size > 8 && barsLimit <= 8) {
-            barBox?.addView(TextView(this).apply {
-                text = "展开全部 ${list.size} 个"
-                textSize = 11f
+        val expanded = barsLimit > 8
+        val shown = if (expanded) list else list.take(minOf(barsLimit, list.size))
+        shown.forEach { item ->
+            box.addView(buildAppBarRow(item, total, max))
+        }
+        if (list.size > 8) {
+            box.addView(TextView(this).apply {
+                text = if (expanded) "收起" else "展开全部 ${list.size} 个"
+                textSize = 12f
                 gravity = Gravity.CENTER
-                setTextColor(palette.accent)
-                setPadding(0, dpToPx(8f), 0, 0)
+                setTextColor(palette.textSecondary)
+                setPadding(0, dpToPx(10f), 0, dpToPx(4f))
                 setOnClickListener {
-                    barsLimit = Int.MAX_VALUE
-                    updateRank()
+                    barsLimit = if (expanded) 8 else Int.MAX_VALUE
+                    updateBars(list)
                 }
             })
         }
+    }
+
+    /** 排行卡片只负责把同一份统一查询结果画出来 */
+    private fun updateRank(list: List<Pair<String, Int>>) {
+        updateBars(list)
     }
 
     private fun showAppUsageDialog(pkg: String, label: String) {
@@ -6338,7 +6366,8 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 cell.addView(iv)
-                if (container === previewContainer) previewCells[idx] = iv
+                // 统计页预览卡已移除，previewContainer 可能没有初始化；只有它真挂着时才登记拖拽格
+                if (::previewContainer.isInitialized && container === previewContainer) previewCells[idx] = iv
             }
             container.addView(
                 row,
@@ -6373,7 +6402,7 @@ class MainActivity : AppCompatActivity() {
     private fun onPreviewTap(index: Int) {
         if (swapIndex < 0) {
             swapIndex = index
-            fillPreview(previewContainer)
+            if (::previewContainer.isInitialized) fillPreview(previewContainer)
             if (::appsPreviewContainer.isInitialized) fillPreview(appsPreviewContainer)
             Toast.makeText(this, "再点另一个图标，两者交换位置", Toast.LENGTH_SHORT).show()
             return

@@ -40,7 +40,10 @@ data class AppTheme(
      * 这里浅色提到 0x82(~51%→实际视觉近实心 0.78+ 区间靠明度差兜底)，深色保持近实心。
      */
     fun glassify(): AppTheme = copy(
-        card = card.withAlpha(if (isDark) 0xF2 else 0xD6),   // 浅色 ~84% 不透明，近实心
+        // Clear 的 Z1 阅读卡按 V5C：浅色 rgba(255,255,255,.78)，其它外观沿用原不透明度
+        card = card.withAlpha(
+            if (isDark) 0xF2 else if (appearance == APPEARANCE_CLEAR) 0xC7 else 0xD6
+        ),
         cardSoft = cardSoft.withAlpha(if (isDark) 0xF5 else 0xE6)
     )
 
@@ -59,6 +62,7 @@ data class AppTheme(
         const val APPEARANCE_TEAL = 9     // 青瓷
         const val APPEARANCE_LATTE = 10   // 奶咖
         const val APPEARANCE_GRAPHITE = 11 // 石墨（深色第二选择）
+        const val APPEARANCE_CLEAR = 12 // 天光 Clear（app-craft-clear V5C 基准）
 
         const val ACCENT_PURPLE = 0
         const val ACCENT_BLUE = 1
@@ -77,13 +81,13 @@ data class AppTheme(
             APPEARANCE_LIGHT, APPEARANCE_WARM, APPEARANCE_GREEN,
             APPEARANCE_SKY, APPEARANCE_ROSE, APPEARANCE_LAVENDER,
             APPEARANCE_PEACH, APPEARANCE_TEAL, APPEARANCE_LATTE,
-            APPEARANCE_GRAPHITE
+            APPEARANCE_GRAPHITE, APPEARANCE_CLEAR
         )
         /** 按 ID 顺序排。夜间温和/夜间激进在列表里合并成一个「夜间」（DARK 纯黑），
          *  DIM（温和灰）不在列表里，由设置页的 温和/激进 分段开关切换。 */
         val appearanceLabels = arrayOf(
             "白天", "护眼暖纸", "夜间", "夜间", "护眼绿",
-            "雾蓝", "藕粉", "淡紫", "蜜桃", "青瓷", "奶咖", "石墨"
+            "雾蓝", "藕粉", "淡紫", "蜜桃", "青瓷", "奶咖", "石墨", "天光"
         )
         val accentLabels = arrayOf(
             "紫（默认）", "海盐蓝", "蔷薇", "青柠", "落日", "鸢尾",
@@ -152,11 +156,17 @@ data class AppTheme(
         }
 
         fun readAppearance(context: Context): Int {
-            val v = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getInt(KEY_APPEARANCE, APPEARANCE_LIGHT)
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val saved = prefs.getInt(KEY_APPEARANCE, APPEARANCE_LIGHT)
+            // 只在本地预览版被自动切到天光的设备上回退一次；正常版本没有这个迁移标记。
+            if (prefs.getBoolean("clear_theme_migrated_v1", false) && saved == APPEARANCE_CLEAR) {
+                prefs.edit().putInt(KEY_APPEARANCE, APPEARANCE_GREEN)
+                    .putBoolean("clear_theme_migrated_v1", false).apply()
+                return APPEARANCE_GREEN
+            }
             // 上界要跟着 appearanceOrder 走，别再写死某个常量 ——
             // 之前写成 0..APPEARANCE_GREEN，新增的雾蓝/藕粉/淡紫都被判非法了
-            return normalizeAppearance(v)
+            return normalizeAppearance(saved)
         }
 
         fun readAccent(context: Context): Int {
@@ -220,11 +230,39 @@ data class AppTheme(
         }
 
         fun build(appearance: Int, accentId: Int): AppTheme {
-            val dark = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK
+            // GRAPHITE 也是深色档：漏掉它会让石墨拿到亮色系 accent/accentSoft
+            val dark = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK ||
+                appearance == APPEARANCE_GRAPHITE
             val idx = if (accentId in ACCENTS.indices) accentId else 0
-            val accent = ACCENTS[idx][if (dark) 1 else 0]
-            val accentSoft = ACCENT_SOFTS[idx][if (dark) 1 else 0]
+            val accent = if (appearance == APPEARANCE_CLEAR) Color.parseColor("#0E6CD0")
+                else ACCENTS[idx][if (dark) 1 else 0]
+            val accentSoft = if (appearance == APPEARANCE_CLEAR) Color.parseColor("#E8F1FB")
+                else ACCENT_SOFTS[idx][if (dark) 1 else 0]
 
+            // app-craft-clear V5C 天光：自然天光底 + 安静阅读面 + 无色表镜控件
+            if (appearance == APPEARANCE_CLEAR) {
+                return AppTheme(
+                    appearance = appearance,
+                    accentId = ACCENT_BLUE,
+                    bg = Color.parseColor("#F3F5F8"),
+                    card = Color.parseColor("#FFFFFF"),
+                    cardSoft = Color.parseColor("#EEF2F7"),
+                    track = Color.parseColor("#E6ECF3"),
+                    divider = Color.parseColor("#D9E2EC"),
+                    textPrimary = Color.parseColor("#141B24"),
+                    textSecondary = Color.parseColor("#4E5B6B"),
+                    textTertiary = Color.parseColor("#5A6776"),
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    successBg = Color.parseColor("#E4F2EB"),
+                    successText = Color.parseColor("#0B4D39"),
+                    dangerBg = Color.parseColor("#FCEAEA"),
+                    dangerText = Color.parseColor("#A32D2D")
+                )
+            }
+
+            // textSecondary / textTertiary 已按 sRGB 对比度校准：对 bg 和 card 都 ≥4.5:1
+            //（最低约 4.85），保留原色相与 primary → secondary → tertiary 的层级；textPrimary 未动。
             return when (appearance) {
                 APPEARANCE_WARM -> AppTheme(
                     appearance = appearance,
@@ -235,8 +273,8 @@ data class AppTheme(
                     track = Color.parseColor("#E6DECE"),
                     divider = Color.parseColor("#DFD6C4"),
                     textPrimary = Color.parseColor("#2E2A23"),
-                    textSecondary = Color.parseColor("#7A7367"),
-                    textTertiary = Color.parseColor("#B5AC9C"),
+                    textSecondary = Color.parseColor("#635E54"),
+                    textTertiary = Color.parseColor("#716755"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#E8EDD8"),
@@ -253,8 +291,8 @@ data class AppTheme(
                     track = Color.parseColor("#D8E3CE"),
                     divider = Color.parseColor("#CFDCC4"),
                     textPrimary = Color.parseColor("#29331F"),
-                    textSecondary = Color.parseColor("#6A7A5E"),
-                    textTertiary = Color.parseColor("#A7B79C"),
+                    textSecondary = Color.parseColor("#55614B"),
+                    textTertiary = Color.parseColor("#5B6C4F"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#E3EED3"),
@@ -271,8 +309,8 @@ data class AppTheme(
                     track = Color.parseColor("#1F1F23"),
                     divider = Color.parseColor("#45454C"),
                     textPrimary = Color.parseColor("#EDEDF0"),
-                    textSecondary = Color.parseColor("#A5A5AE"),
-                    textTertiary = Color.parseColor("#6E6E77"),
+                    textSecondary = Color.parseColor("#B9B9C0"),
+                    textTertiary = Color.parseColor("#A3A3A9"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#2F3A24"),
@@ -290,7 +328,7 @@ data class AppTheme(
                     divider = Color.parseColor("#26262B"),
                     textPrimary = Color.parseColor("#F2F2F5"),
                     textSecondary = Color.parseColor("#9A9AA2"),
-                    textTertiary = Color.parseColor("#5E5E66"),
+                    textTertiary = Color.parseColor("#83838C"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#16210F"),
@@ -307,8 +345,8 @@ data class AppTheme(
                     track = Color.parseColor("#DFE8F2"),
                     divider = Color.parseColor("#D8E1EC"),
                     textPrimary = Color.parseColor("#25313F"),
-                    textSecondary = Color.parseColor("#6E7C8C"),
-                    textTertiary = Color.parseColor("#B4BFCB"),
+                    textSecondary = Color.parseColor("#56616E"),
+                    textTertiary = Color.parseColor("#596B80"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#EAF3DE"),
@@ -326,8 +364,8 @@ data class AppTheme(
                     track = Color.parseColor("#F0DDE2"),
                     divider = Color.parseColor("#EBD5DA"),
                     textPrimary = Color.parseColor("#3A2C31"),
-                    textSecondary = Color.parseColor("#8C7278"),
-                    textTertiary = Color.parseColor("#C9B5BA"),
+                    textSecondary = Color.parseColor("#705C60"),
+                    textTertiary = Color.parseColor("#84616A"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#EAF3DE"),
@@ -345,8 +383,8 @@ data class AppTheme(
                     track = Color.parseColor("#E2DBEF"),
                     divider = Color.parseColor("#DAD2E8"),
                     textPrimary = Color.parseColor("#2E2A3C"),
-                    textSecondary = Color.parseColor("#7A7189"),
-                    textTertiary = Color.parseColor("#BEB5CC"),
+                    textSecondary = Color.parseColor("#645C70"),
+                    textTertiary = Color.parseColor("#73618D"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#EAF3DE"),
@@ -364,8 +402,8 @@ data class AppTheme(
                     track = Color.parseColor("#F0DBD0"),
                     divider = Color.parseColor("#EBD2C5"),
                     textPrimary = Color.parseColor("#3A2A22"),
-                    textSecondary = Color.parseColor("#8C7266"),
-                    textTertiary = Color.parseColor("#C9B2A6"),
+                    textSecondary = Color.parseColor("#705C52"),
+                    textTertiary = Color.parseColor("#846250"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#EAF3DE"),
@@ -383,8 +421,8 @@ data class AppTheme(
                     track = Color.parseColor("#D5E6E3"),
                     divider = Color.parseColor("#CCDFDB"),
                     textPrimary = Color.parseColor("#1F3634"),
-                    textSecondary = Color.parseColor("#5F7B78"),
-                    textTertiary = Color.parseColor("#A9C2BE"),
+                    textSecondary = Color.parseColor("#4C6361"),
+                    textTertiary = Color.parseColor("#4E6E69"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#EAF3DE"),
@@ -402,8 +440,8 @@ data class AppTheme(
                     track = Color.parseColor("#DFD4C5"),
                     divider = Color.parseColor("#D7CAB9"),
                     textPrimary = Color.parseColor("#322A20"),
-                    textSecondary = Color.parseColor("#7A6E5D"),
-                    textTertiary = Color.parseColor("#B2A491"),
+                    textSecondary = Color.parseColor("#645A4C"),
+                    textTertiary = Color.parseColor("#71624F"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#E8EDD8"),
@@ -421,8 +459,8 @@ data class AppTheme(
                     track = Color.parseColor("#191C21"),
                     divider = Color.parseColor("#3A3F47"),
                     textPrimary = Color.parseColor("#EDEFF2"),
-                    textSecondary = Color.parseColor("#A3AAB2"),
-                    textTertiary = Color.parseColor("#6C727A"),
+                    textSecondary = Color.parseColor("#A9B0B7"),
+                    textTertiary = Color.parseColor("#959BA1"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#243026"),
@@ -443,7 +481,7 @@ data class AppTheme(
                     divider = Color.parseColor("#D3DCE6"),
                     textPrimary = Color.parseColor("#141B24"),
                     textSecondary = Color.parseColor("#4D5A6A"),
-                    textTertiary = Color.parseColor("#8A96A5"),
+                    textTertiary = Color.parseColor("#5A6776"),
                     accent = accent,
                     accentSoft = accentSoft,
                     successBg = Color.parseColor("#EAF3DE"),
