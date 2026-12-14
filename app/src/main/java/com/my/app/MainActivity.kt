@@ -57,6 +57,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvTopTitle: TextView
     private lateinit var tvTopTotal: TextView
     private var clearStatusPill: TextView? = null
+    private var statusFabDownX = 0f
+    private var statusFabDownY = 0f
+    private var statusFabStartX = 0f
+    private var statusFabStartY = 0f
+    private var statusFabDragging = false
     private var topAppsBox: LinearLayout? = null
     private var tvTopMore: TextView? = null
     private lateinit var homePager: androidx.viewpager2.widget.ViewPager2
@@ -488,6 +493,13 @@ class MainActivity : AppCompatActivity() {
                 bottomMargin = dpToPx(82f)
             }
         )
+        // 可拖动悬浮状态按钮：小圆形玻璃，不放文字；所有页面、所有滚动位置都常驻
+        val floatingStatus = buildFloatingStatusButton()
+        clearStatusPill = floatingStatus
+        rootFrame.addView(floatingStatus, FrameLayout.LayoutParams(
+            dpToPx(54f), dpToPx(54f), Gravity.TOP or Gravity.START
+        ))
+        floatingStatus.post { placeFloatingStatus(floatingStatus) }
 
         setContentView(rootFrame)
         // 必须放在 setContentView 之后：之前 DecorView 还没建出来，
@@ -809,9 +821,9 @@ class MainActivity : AppCompatActivity() {
         )
         clearStatusPill?.let { pill ->
             pill.text = when {
-                running -> "● 运行中"
-                starting -> "● 启动中…"
-                else -> "● 已停止"
+                running -> "Ⅱ"
+                starting -> "…"
+                else -> "▶"
             }
             pill.setTextColor(
                 when {
@@ -821,10 +833,14 @@ class MainActivity : AppCompatActivity() {
                 }
             )
             pill.background = roundedGlass(
-                if (running || starting) palette.accentSoft else palette.dangerBg,
-                28f
+                statusTintFill(if (running || starting) palette.accent else palette.dangerText),
+                27f
             )
-            pill.contentDescription = if (running) "通知服务运行中，点按暂停" else "通知服务已停止或启动中，点按开启"
+            pill.contentDescription = when {
+                running -> "通知服务运行中，点按暂停，按住可拖动"
+                starting -> "通知服务启动中，按住可拖动"
+                else -> "通知服务已停止，点按开启，按住可拖动"
+            }
         }
     }
 
@@ -1549,8 +1565,10 @@ class MainActivity : AppCompatActivity() {
      */
     private fun liquidChrome(radiusDp: Float): android.graphics.drawable.Drawable {
         if (!isClearFamily) return glassCard(radiusDp)
-        val fill = if (palette.isDark) Color.argb(0xB0, 26, 32, 42)
-            else Color.argb(0xBA, 255, 255, 255)
+        // 表镜里只调一点主题色：浅色约 11%、深色约 16%，保留玻璃的通透
+        val tinted = if (palette.isDark) mixColor(palette.bg, palette.accent, 0.16f)
+            else mixColor(Color.WHITE, palette.accent, 0.11f)
+        val fill = alphaOf(tinted, if (palette.isDark) 0xB8 else 0xBA)
         return roundedGlass(
             fill,
             radiusDp,
@@ -1703,33 +1721,106 @@ class MainActivity : AppCompatActivity() {
         }
         navTabs = nav
         nav.background = liquidChrome(28f)
-        nav.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        nav.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(46f))
+        return nav
+    }
 
-        // 全局运行按钮：和底部导航一起常驻，所有页面都能看到、拇指也够得着
-        val statusBtn = TextView(this).apply {
-            text = "● 运行中"
-            textSize = 11.5f
-            gravity = Gravity.CENTER
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            includeFontPadding = false
-            maxLines = 1
-            setTextColor(palette.accent)
-            background = roundedGlass(palette.accentSoft, 28f)
-            contentDescription = "通知服务运行中，点按暂停"
-            setOnClickListener { toggleService() }
-        }
-        clearStatusPill = statusBtn
+    private fun statusTintFill(baseColor: Int = palette.accent): Int {
+        val blend = if (palette.isDark) mixColor(palette.bg, baseColor, 0.30f)
+        else mixColor(Color.WHITE, baseColor, 0.20f)
+        return alphaOf(blend, if (palette.isDark) 0xE8 else 0xE2)
+    }
 
-        val dock = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            clipChildren = false
+    /** 底部 Dock 旁边的运行态文字胶囊，改成可自由拖动的 54dp 小圆钮 */
+    private fun buildFloatingStatusButton(): TextView = TextView(this).apply {
+        text = "Ⅱ"
+        textSize = 21f
+        gravity = Gravity.CENTER
+        setTypeface(null, android.graphics.Typeface.BOLD)
+        includeFontPadding = false
+        maxLines = 1
+        setTextColor(palette.accent)
+        background = roundedGlass(statusTintFill(), 27f)
+        isClickable = true
+        isFocusable = true
+        contentDescription = "通知服务运行中，点按暂停；按住可拖动"
+        setOnClickListener { toggleService() }
+        setOnTouchListener { v, ev -> onStatusFabTouch(v, ev) }
+    }
+
+    private fun onStatusFabTouch(v: View, e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                statusFabDownX = e.rawX
+                statusFabDownY = e.rawY
+                statusFabStartX = v.x
+                statusFabStartY = v.y
+                statusFabDragging = false
+                v.animate().cancel()
+                v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80).start()
+                v.isPressed = true
+                return true
+            }
+            android.view.MotionEvent.ACTION_MOVE -> {
+                val dx = e.rawX - statusFabDownX
+                val dy = e.rawY - statusFabDownY
+                if (!statusFabDragging && Math.hypot(dx.toDouble(), dy.toDouble()) >
+                    android.view.ViewConfiguration.get(this).scaledTouchSlop
+                ) statusFabDragging = true
+                if (statusFabDragging) {
+                    v.animate().cancel()
+                    v.scaleX = 1f
+                    v.scaleY = 1f
+                    v.isPressed = false
+                    v.x = statusFabStartX + dx
+                    v.y = statusFabStartY + dy
+                    clampFloatingStatus(v)
+                }
+                return true
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                v.animate().cancel()
+                v.scaleX = 1f
+                v.scaleY = 1f
+                v.isPressed = false
+                if (e.actionMasked == android.view.MotionEvent.ACTION_UP && !statusFabDragging) {
+                    v.performClick()
+                } else if (statusFabDragging) {
+                    getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                        .putInt("status_fab_v2_x", v.x.toInt())
+                        .putInt("status_fab_v2_y", v.y.toInt())
+                        .apply()
+                }
+                return true
+            }
         }
-        dock.addView(nav)
-        dock.addView(statusBtn, LinearLayout.LayoutParams(
-            dpToPx(88f), LinearLayout.LayoutParams.MATCH_PARENT
-        ).apply { leftMargin = dpToPx(8f) })
-        return dock
+        return false
+    }
+
+    private fun clampFloatingStatus(v: View) {
+        if (!::rootFrame.isInitialized || rootFrame.width <= 0) return
+        val minX = rootFrame.paddingLeft.toFloat()
+        val maxX = (rootFrame.width - rootFrame.paddingRight - v.width).coerceAtLeast(0).toFloat()
+        val minY = rootFrame.paddingTop.toFloat()
+        val maxY = (rootFrame.height - rootFrame.paddingBottom - v.height).coerceAtLeast(0).toFloat()
+        v.x = v.x.coerceIn(minX, maxX)
+        v.y = v.y.coerceIn(minY, maxY)
+    }
+
+    private fun placeFloatingStatus(v: View) {
+        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        // v2：丢掉测试拖动留下的旧坐标，首次升级回到右下默认位；此后的拖动位置照常保存
+        val sx = prefs.getInt("status_fab_v2_x", Int.MIN_VALUE)
+        val sy = prefs.getInt("status_fab_v2_y", Int.MIN_VALUE)
+        if (sx != Int.MIN_VALUE && sy != Int.MIN_VALUE) {
+            v.x = sx.toFloat()
+            v.y = sy.toFloat()
+        } else {
+            // 默认在右下、底部导航上方 12dp，单手够得到，也不会挡主要操作
+            v.x = (rootFrame.width - rootFrame.paddingRight - dpToPx(18f) - v.width).toFloat()
+            v.y = (rootFrame.height - rootFrame.paddingBottom - dpToPx(140f)).toFloat()
+        }
+        clampFloatingStatus(v)
     }
 
     // ---------- 设置页：分组条目 + 点击弹窗（每次进入重建，数值永远是最新的） ----------
@@ -5092,8 +5183,9 @@ class MainActivity : AppCompatActivity() {
                 "${nowCal.get(java.util.Calendar.DAY_OF_MONTH)}日 ${week[nowCal.get(java.util.Calendar.DAY_OF_WEEK) - 1]}"
             val hour = nowCal.get(java.util.Calendar.HOUR_OF_DAY)
             val greeting = when { hour < 12 -> "上午好"; hour < 18 -> "下午好"; else -> "晚上好" }
-            val pillBg = if (palette.isDark) Color.argb(0xC7, 24, 33, 46)
-                else Color.argb(0xBD, 255, 255, 255)
+            val pillTint = if (palette.isDark) mixColor(palette.bg, palette.accent, 0.14f)
+                else mixColor(Color.WHITE, palette.accent, 0.055f)
+            val pillBg = alphaOf(pillTint, if (palette.isDark) 0xC7 else 0xBD)
 
             val headerRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
