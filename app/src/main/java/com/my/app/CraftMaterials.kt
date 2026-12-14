@@ -17,14 +17,19 @@ private fun analogAccent(color: Int, delta: Float): Int {
     val hsv = FloatArray(3)
     Color.colorToHSV(color, hsv)
     hsv[0] = (hsv[0] + delta + 360f) % 360f
-    hsv[1] = (hsv[1] * 0.86f).coerceIn(0f, 1f)
+    // 大面积光晕的邻近色只轻轻偏一点，避免一冷一暖出现第二块强色
+    hsv[1] = (hsv[1] * 0.66f).coerceIn(0f, 1f)
     return Color.HSVToColor(hsv)
 }
 
-/** 把强调色提亮一点再当光晕，避免深宝石蓝在浅底上像污渍。 */
+/**
+ * 小面积强调色 → 大面积光晕用的柔化色：
+ * 提亮同时降饱和。原来的鲜绿/玫红/橙直接铺满整张卡会显得很重。
+ */
 private fun glowAccent(color: Int, amount: Float): Int {
     val hsv = FloatArray(3)
     Color.colorToHSV(color, hsv)
+    hsv[1] = (hsv[1] * 0.68f).coerceIn(0f, 1f)
     hsv[2] = (hsv[2] + (1f - hsv[2]) * amount).coerceAtMost(1f)
     return Color.HSVToColor(hsv)
 }
@@ -43,8 +48,8 @@ class ClearHeroDrawable(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
     private val path = Path()
-    private val mainGlow = if (dark) accent else glowAccent(accent, 0.16f)
-    private val sideGlow = analogAccent(mainGlow, -32f)
+    private val mainGlow = glowAccent(accent, if (dark) 0.06f else 0.16f)
+    private val sideGlow = analogAccent(mainGlow, -26f)
 
     private fun bloom(canvas: Canvas, cx: Float, cy: Float, radius: Float, color: Int, a0: Int, a1: Int) {
         paint.shader = RadialGradient(
@@ -126,8 +131,8 @@ class ClearCardDrawable(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
     private val path = Path()
-    private val mainGlow = if (dark) accent else glowAccent(accent, 0.16f)
-    private val sideGlow = analogAccent(mainGlow, -32f)
+    private val mainGlow = glowAccent(accent, if (dark) 0.06f else 0.16f)
+    private val sideGlow = analogAccent(mainGlow, -26f)
 
     private fun bloom(canvas: Canvas, cx: Float, cy: Float, radius: Float, color: Int, a0: Int, a1: Int) {
         paint.shader = RadialGradient(

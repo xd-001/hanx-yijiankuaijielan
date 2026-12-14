@@ -1566,8 +1566,8 @@ class MainActivity : AppCompatActivity() {
     private fun liquidChrome(radiusDp: Float): android.graphics.drawable.Drawable {
         if (!isClearFamily) return glassCard(radiusDp)
         // 表镜里只调一点主题色：浅色约 11%、深色约 16%，保留玻璃的通透
-        val tinted = if (palette.isDark) mixColor(palette.bg, palette.accent, 0.16f)
-            else mixColor(Color.WHITE, palette.accent, 0.11f)
+        val tinted = if (palette.isDark) mixColor(palette.bg, palette.accent, 0.11f)
+            else mixColor(Color.WHITE, palette.accent, 0.075f)
         val fill = alphaOf(tinted, if (palette.isDark) 0xB8 else 0xBA)
         return roundedGlass(
             fill,
@@ -1726,8 +1726,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun statusTintFill(baseColor: Int = palette.accent): Int {
-        val blend = if (palette.isDark) mixColor(palette.bg, baseColor, 0.30f)
-        else mixColor(Color.WHITE, baseColor, 0.20f)
+        val blend = if (palette.isDark) mixColor(palette.bg, baseColor, 0.24f)
+        else mixColor(Color.WHITE, baseColor, 0.15f)
         return alphaOf(blend, if (palette.isDark) 0xE8 else 0xE2)
     }
 
@@ -5117,14 +5117,14 @@ class MainActivity : AppCompatActivity() {
         val controlTrack = if (useAccentControls) {
             alphaOf(
                 mixColor(if (palette.isDark) palette.bg else Color.WHITE, palette.accent,
-                    if (palette.isDark) 0.18f else 0.08f),
+                    if (palette.isDark) 0.13f else 0.055f),
                 if (palette.isDark) 0xE6 else 0xAA
             )
         } else palette.track
         val controlThumb = if (useAccentControls) {
             alphaOf(
                 mixColor(if (palette.isDark) palette.card else Color.WHITE, palette.accent,
-                    if (palette.isDark) 0.14f else 0.025f),
+                    if (palette.isDark) 0.10f else 0.02f),
                 if (palette.isDark) 0xE6 else 0xF5
             )
         } else palette.card
@@ -5183,8 +5183,8 @@ class MainActivity : AppCompatActivity() {
                 "${nowCal.get(java.util.Calendar.DAY_OF_MONTH)}日 ${week[nowCal.get(java.util.Calendar.DAY_OF_WEEK) - 1]}"
             val hour = nowCal.get(java.util.Calendar.HOUR_OF_DAY)
             val greeting = when { hour < 12 -> "上午好"; hour < 18 -> "下午好"; else -> "晚上好" }
-            val pillTint = if (palette.isDark) mixColor(palette.bg, palette.accent, 0.14f)
-                else mixColor(Color.WHITE, palette.accent, 0.055f)
+            val pillTint = if (palette.isDark) mixColor(palette.bg, palette.accent, 0.09f)
+                else mixColor(Color.WHITE, palette.accent, 0.035f)
             val pillBg = alphaOf(pillTint, if (palette.isDark) 0xC7 else 0xBD)
 
             val headerRow = LinearLayout(this).apply {
