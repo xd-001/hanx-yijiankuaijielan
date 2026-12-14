@@ -42,6 +42,7 @@ class ClearHeroDrawable(
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.width() <= 0 || b.height() <= 0) return
+        paint.alpha = 255
         rect.set(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat())
         path.reset()
         path.addRoundRect(rect, radiusPx, radiusPx, Path.Direction.CW)
@@ -83,9 +84,8 @@ class ClearHeroDrawable(
         paint.style = Paint.Style.FILL
     }
 
-    override fun setAlpha(alpha: Int) {
-        paint.alpha = alpha
-    }
+    // 基类要求实现；不把系统设置的 alpha 写进共享 paint，否则 Hero 白底和光晕会永久变淡
+    override fun setAlpha(alpha: Int) {}
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
         paint.colorFilter = colorFilter
