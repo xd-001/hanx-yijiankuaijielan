@@ -78,6 +78,9 @@ data class AppTheme(
         private const val PREFS = "QuickPrefs"
         private const val KEY_APPEARANCE = "appearance_id"
         private const val KEY_ACCENT = "accent_id"
+        private const val KEY_STYLE = "design_style_id"
+        const val STYLE_CLEAR = 0
+        const val STYLE_PRO = 1
         private const val KEY_FOLLOW_NIGHT = "follow_system_night"
 
         /** 设置页展示顺序：浅色档在前、深色档在后。ID 保持不变，旧设置不会错位 */
@@ -85,7 +88,7 @@ data class AppTheme(
             APPEARANCE_LIGHT, APPEARANCE_WARM, APPEARANCE_GREEN,
             APPEARANCE_SKY, APPEARANCE_ROSE, APPEARANCE_LAVENDER,
             APPEARANCE_PEACH, APPEARANCE_TEAL, APPEARANCE_LATTE,
-            APPEARANCE_GRAPHITE, APPEARANCE_CLEAR, APPEARANCE_PRO
+            APPEARANCE_GRAPHITE, APPEARANCE_CLEAR
         )
         /** 按 ID 顺序排。夜间温和/夜间激进在列表里合并成一个「夜间」（DARK 纯黑），
          *  DIM（温和灰）不在列表里，由设置页的 温和/激进 分段开关切换。 */
@@ -225,9 +228,42 @@ data class AppTheme(
                 .putInt("night_appearance", appearance).apply()
         }
 
+        /**
+         * 风格是独立于「背景 / 主题色」的第二维：
+         * 0 = 天光 Clear，1 = 空间光学 Pro。背景列表不再混入 Pro。
+         */
+        fun readStyle(context: Context): Int {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val saved = prefs.getInt(KEY_STYLE, -1)
+            if (saved == STYLE_CLEAR || saved == STYLE_PRO) return saved
+            val legacy = prefs.getInt(KEY_APPEARANCE, APPEARANCE_LIGHT)
+            if (legacy == APPEARANCE_PRO || legacy == APPEARANCE_PRO_DARK) {
+                // 首版 Pro 曾作为背景档位试装：迁到独立风格，并回到天光背景
+                prefs.edit().putInt(KEY_STYLE, STYLE_PRO)
+                    .putInt(KEY_APPEARANCE, APPEARANCE_CLEAR).apply()
+                return STYLE_PRO
+            }
+            prefs.edit().putInt(KEY_STYLE, STYLE_CLEAR).apply()
+            return STYLE_CLEAR
+        }
+
+        fun saveStyle(context: Context, style: Int) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt(KEY_STYLE, style.coerceIn(STYLE_CLEAR, STYLE_PRO)).apply()
+        }
+
         fun current(context: Context): AppTheme {
             val accent = readAccent(context)
             val saved = readAppearance(context)
+            val style = readStyle(context)
+            if (style == STYLE_PRO) {
+                val dark = when (readMode(context)) {
+                    MODE_NIGHT -> true
+                    MODE_FOLLOW -> isSystemDark(context)
+                    else -> false
+                }
+                return build(if (dark) APPEARANCE_PRO_DARK else APPEARANCE_PRO, accent)
+            }
             val pro = saved == APPEARANCE_PRO || saved == APPEARANCE_PRO_DARK
             fun dayTheme(): AppTheme {
                 // 石墨 / 夜间值一律进入 Clear 深色，而不是掉回旧暗色皮肤

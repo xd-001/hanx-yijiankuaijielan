@@ -831,6 +831,32 @@ object NotifyCore {
         return orderedPackages(context, prefs)
     }
 
+    // ── 桌面（主屏插件）自己的排序：与通知栏完全独立 ──
+    fun getDesktopSortMode(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt("desk_sort_mode", SORT_MANUAL).coerceIn(SORT_MANUAL, SORT_FREQ_ALL)
+
+    /** 桌面原始槽位数据；不套用通知栏排序。 */
+    fun desktopRawSelection(context: Context): List<String> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("selected_apps", "").orEmpty().split(",").filter { it.isNotEmpty() }
+
+    /**
+     * 只对「桌面上已经放好的槽位内容」排序，不写回槽位，也不碰通知栏。
+     * 按频率排时默认把最常用的放到最后（填满后就是右下角）。
+     */
+    fun sortDesktopForDisplay(context: Context, items: List<String?>): List<String?> {
+        if (getDesktopSortMode(context) != SORT_FREQ_ALL) return items
+        val alive = items.filterNotNull()
+        if (alive.size < 2) return items
+        val counts = getOpenCounts(context)
+        val reverse = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean("desk_freq_reverse", true)
+        val sorted = if (reverse) alive.sortedBy { counts[it] ?: 0 }
+            else alive.sortedByDescending { counts[it] ?: 0 }
+        return sorted + List(items.size - sorted.size) { null }
+    }
+
     fun countsByPackageSince(context: Context, sinceMs: Long): List<Pair<String, Int>> {
         val from = if (sinceMs <= 0L) "" else dayKey(sinceMs)
         val acc = mutableMapOf<String, Int>()

@@ -148,12 +148,14 @@ object WidgetUpdater {
         }
         val slotKeyPrefix = if (wide) "wide_slot" else "tall_slot"
         val fallback = selectedApps(context)
-        val apps = ArrayList<String?>(capacity)
+        val rawSlots = ArrayList<String?>(capacity)
         for (i in 0 until capacity) {
             // 横竖各存一套：横版读 wide_slot_*，竖版读 tall_slot_*
             val configured = slotPrefs.getString("${slotKeyPrefix}_$i", null)
-            apps.add(configured ?: fallback.getOrNull(i))
+            rawSlots.add(configured ?: fallback.getOrNull(i))
         }
+        // 桌面自己的排序（与通知栏独立）：按频率排时只影响上墙顺序，不写回槽位
+        val apps = NotifyCore.sortDesktopForDisplay(context, rawSlots)
         // 装不下就藏：拉小只显示放得下的那部分，拉回去自动补齐（槽位数据不动）
         val filled = apps.count { it != null }
         android.util.Log.d(

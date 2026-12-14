@@ -2001,6 +2001,75 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { gravity = Gravity.CENTER_VERTICAL })
         desktopPage.addView(actionRow)
 
+        // 桌面自己的排序，独立于通知栏/图标页：自己排 = 拖动槽位；按频率 = 用得多的排到右下
+        val deskSortMode = NotifyCore.getDesktopSortMode(this)
+        val deskSortRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg(palette.card, 12f)
+            setPadding(dpToPx(14f), dpToPx(10f), dpToPx(10f), dpToPx(10f))
+        }
+        val deskSortLabels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        deskSortLabels.addView(TextView(this).apply {
+            text = "桌面排序"
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+        })
+        deskSortLabels.addView(TextView(this).apply {
+            text = "只影响桌面插件，不改通知栏"
+            textSize = 10.5f
+            setTextColor(palette.textSecondary)
+        })
+        deskSortRow.addView(deskSortLabels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        deskSortRow.addView(segmentControl(
+            listOf("自己排", "按频率排"),
+            if (deskSortMode == NotifyCore.SORT_FREQ_ALL) 1 else 0
+        ) { which, _ ->
+            afterJelly {
+                val mode = if (which == 1) NotifyCore.SORT_FREQ_ALL else NotifyCore.SORT_MANUAL
+                getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                    .putInt("desk_sort_mode", mode).apply()
+                WidgetUpdater.refreshAll(this@MainActivity)
+                buildDesktopPage()
+                Toast.makeText(this@MainActivity,
+                    if (which == 1) "桌面已按频率排，常用在右下角" else "桌面已切回自己排，可长按拖动",
+                    Toast.LENGTH_SHORT).show()
+            }
+        })
+        desktopPage.addView(deskSortRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(8f) })
+
+        if (deskSortMode == NotifyCore.SORT_FREQ_ALL) {
+            val prefsDesk = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+            val right = prefsDesk.getBoolean("desk_freq_reverse", true)
+            val deskFreqRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundedBg(palette.card, 12f)
+                setPadding(dpToPx(14f), dpToPx(8f), dpToPx(10f), dpToPx(8f))
+            }
+            deskFreqRow.addView(TextView(this).apply {
+                text = "常用 APP"
+                textSize = 13f
+                setTextColor(palette.textPrimary)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            deskFreqRow.addView(segmentControl(
+                listOf("靠左", "靠右"),
+                if (right) 1 else 0
+            ) { which, _ ->
+                afterJelly {
+                    getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                        .putBoolean("desk_freq_reverse", which == 1).apply()
+                    WidgetUpdater.refreshAll(this@MainActivity)
+                    buildDesktopPage()
+                }
+            })
+            desktopPage.addView(deskFreqRow, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dpToPx(8f) })
+        }
+
         // 极速多选：一次勾一批塞进槽位（隐藏系统/排序在多选里的工具条上）
         desktopPage.addView(heroButton("极速多选 · ${if (deskSet == 0) "横版" else "竖版"}") { showUnifiedPicker(TARGET_WIDGET) }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -2132,7 +2201,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dpToPx(6f), 0, dpToPx(6f))
         })
         val capacity = widgetDisplayCapacity()
-        val ordered = NotifyCore.orderedForDisplay(this)
+        val ordered = NotifyCore.desktopRawSelection(this)
         val slotBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for (i in 0 until capacity) {
             // 映射优先；没单独指定过的位置，按当前排序结果兜底
@@ -2825,13 +2894,42 @@ class MainActivity : AppCompatActivity() {
         })
 
         settingsGroup("外观")
+        // 风格独立于背景 / 主题色：Clear 与 Pro 是两套完整皮肤，随时一键互换
+        val styleBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dpToPx(12f), 0, dpToPx(8f))
+        }
+        styleBlock.addView(TextView(this).apply {
+            text = "风格"
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+        })
+        styleBlock.addView(segmentControl(
+            listOf("天光 Clear", "空间光学 Pro"),
+            AppTheme.readStyle(this)
+        ) { which, _ ->
+            if (which != AppTheme.readStyle(this@MainActivity)) {
+                afterJelly {
+                    AppTheme.saveStyle(this@MainActivity, which)
+                    fadeRecreate()
+                }
+            }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dpToPx(9f) })
+        settingsGroupBox?.addView(styleBlock, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
         // 永远显示白天档（对话框编辑的也是白天档）；夜里跟随状态下实际观感是温和/激进，不受这里影响
         val dayShown = if (AppTheme.readAppearance(this) == AppTheme.APPEARANCE_DIM)
             AppTheme.APPEARANCE_DARK else AppTheme.readAppearance(this)
-        settingsRow(
-            "背景",
-            if (isCustomBackgroundOn()) "自定义图片" else AppTheme.appearanceLabels[dayShown]
-        ) { showAppearanceDialog() }
+        // Pro 拥有自己的四极散景光场；背景选择只属于 Clear
+        if (!palette.isPro) {
+            settingsRow(
+                "背景",
+                if (isCustomBackgroundOn()) "自定义图片" else AppTheme.appearanceLabels[dayShown]
+            ) { showAppearanceDialog() }
+        }
         settingsRow("主题色", AppTheme.accentLabels[palette.accentId]) { showAccentDialog() }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
         settingsRow("图标收藏夹", "${AppIcons.favorites(this).size} 张 · 可导入相册图") { showFavoritesDialog(null) }
@@ -3093,9 +3191,10 @@ class MainActivity : AppCompatActivity() {
         })
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg(palette.card, 16f)
+            background = if (isProStyle) glassCard(24f) else roundedBg(palette.card, 16f)
             setPadding(dpToPx(14f), dpToPx(2f), dpToPx(14f), dpToPx(2f))
         }
+        if (isProStyle) applyCardShadow(box, 7f, Color.parseColor("#0EA5E9"))
         settingsPage.addView(
             box,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -3839,7 +3938,7 @@ class MainActivity : AppCompatActivity() {
             applyWidgetPreviewBg(this)
         }
         // 按实际配置取：槽位映射优先，没配过的位置用通知栏顺序兜底
-        val ordered = NotifyCore.orderedForDisplay(this)
+        val ordered = NotifyCore.desktopRawSelection(this)
         // 预览要跟当前编辑的那一套对齐：横竖都按实际拉伸出的行列（WidgetUpdater 写回）
         val tallMode = if (forTall >= 0) forTall == 1 else deskSet == 1
         val pvCols = if (!tallMode) widgetCols else tallCols
@@ -3849,11 +3948,13 @@ class MainActivity : AppCompatActivity() {
         // widgetSlots 只装着「当前在编辑的那套」，竖版卡拿它画图就是「竖版没变」的病根
         val slotPrefix = if (forTall == 1) "tall_slot_" else if (forTall == 0) "wide_slot_" else null
         val slotPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        val merged = (0 until capacity).map { i ->
+        val mergedRaw = (0 until capacity).map { i ->
             val fromPref = if (slotPrefix != null) slotPrefs.getString(slotPrefix + i, null)
                 else widgetSlots.getOrNull(i)
             fromPref ?: ordered.getOrNull(i)
         }
+        // 只对桌面的槽位做独立频率排序；通知栏的排序完全不受影响
+        val merged = NotifyCore.sortDesktopForDisplay(this, mergedRaw)
         // 摆位和上墙同规则：连续铺满就均分行，手动留过空洞照原位
         val lastIdx = merged.indexOfLast { it != null }
         val hasHoles = lastIdx > 0 && merged.subList(0, lastIdx).any { it == null }
@@ -4521,8 +4622,12 @@ class MainActivity : AppCompatActivity() {
     private fun swapWidgetSlots(from: Int, to: Int) {
         if (from < 0 || to < 0 || from == to) return
         if (from >= widgetSlots.size || to >= widgetSlots.size) return
+        if (NotifyCore.getDesktopSortMode(this) == NotifyCore.SORT_FREQ_ALL) {
+            Toast.makeText(this, "当前桌面按频率排序，拖动请先切回「自己排」", Toast.LENGTH_SHORT).show()
+            return
+        }
         // 没单独指定过的位置，先按当前显示顺序固化下来，再交换
-        val ordered = NotifyCore.orderedForDisplay(this)
+        val ordered = NotifyCore.desktopRawSelection(this)
         val capacity = widgetDisplayCapacity()
         for (i in 0 until capacity) {
             if (widgetSlots[i] == null) {
