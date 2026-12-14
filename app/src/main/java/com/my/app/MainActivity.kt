@@ -1208,10 +1208,16 @@ class MainActivity : AppCompatActivity() {
             window.statusBarColor = palette.bg
             window.navigationBarColor = palette.bg
             val lightIcons = !palette.isDark
+            if (Build.VERSION.SDK_INT >= 29) {
+                // 关掉系统自带的对比度蒙层，否则暗色主题下的手势导航区会被垫成浅色
+                window.isNavigationBarContrastEnforced = false
+            }
             if (Build.VERSION.SDK_INT >= 30) {
+                val bothBars = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
                 window.insetsController?.setSystemBarsAppearance(
-                    if (lightIcons) android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else 0,
-                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    if (lightIcons) bothBars else 0,
+                    bothBars
                 )
             } else if (Build.VERSION.SDK_INT >= 23) {
                 @Suppress("DEPRECATION")
