@@ -42,10 +42,8 @@ data class AppTheme(
      */
     fun glassify(): AppTheme = copy(
         // Clear 的 Z1 纸面留出可见的底光：约 60% 不透明，稳定态就保留页面淡入时那种通透感
-        card = card.withAlpha(
-            if (appearance == APPEARANCE_CLEAR_DARK) 0xC2
-            else if (isDark) 0xF2 else if (appearance == APPEARANCE_CLEAR) 0x99 else 0xD6
-        ),
+        // 所有背景现在共用 Clear 皮肤：浅色半透纸面、深色炭蓝玻璃
+        card = card.withAlpha(if (isDark) 0xC2 else 0x99),
         cardSoft = cardSoft.withAlpha(if (isDark) 0xF5 else 0xE6)
     )
 
@@ -225,12 +223,18 @@ data class AppTheme(
 
         fun current(context: Context): AppTheme {
             val accent = readAccent(context)
+            fun dayTheme(): AppTheme {
+                val saved = readAppearance(context)
+                // 石墨 / 夜间值一律进入 Clear 深色，而不是掉回旧暗色皮肤
+                return if (saved == APPEARANCE_DIM || saved == APPEARANCE_DARK || saved == APPEARANCE_GRAPHITE)
+                    build(APPEARANCE_CLEAR_DARK, accent)
+                else build(saved, accent)
+            }
             return when (readMode(context)) {
-                // 当前是 Clear-only 预览：黑夜 / 跟随系统都进入 Clear 自己的深色变体
                 MODE_NIGHT -> build(APPEARANCE_CLEAR_DARK, accent)
                 MODE_FOLLOW -> if (isSystemDark(context)) build(APPEARANCE_CLEAR_DARK, accent)
-                    else build(readAppearance(context), accent)
-                else -> build(readAppearance(context), accent)
+                    else dayTheme()
+                else -> dayTheme()
             }
         }
 

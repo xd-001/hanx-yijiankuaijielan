@@ -173,9 +173,9 @@ class MainActivity : AppCompatActivity() {
     private var chartRange = 0
     // 外观令牌：背景档位与强调色各自独立，用户爱怎么搭就怎么搭
     private lateinit var palette: AppTheme
+    // 所有背景选项共用同一套 Clear 皮肤；背景只决定底色氛围，不再切走卡片/光晕系统
     private val isClearFamily: Boolean
-        get() = palette.appearance == AppTheme.APPEARANCE_CLEAR ||
-            palette.appearance == AppTheme.APPEARANCE_CLEAR_DARK
+        get() = true
 
     // 细纸纹颗粒：模拟 feTurbulence 微噪点，去掉纯渐变/纯色的「塑料平滑感」。
     // 只在 onDraw 里用，alpha 按明暗动态压到 1.8% 量级（0x0A~0x14）。
@@ -763,7 +763,7 @@ class MainActivity : AppCompatActivity() {
         val running = NotifyCore.isNotificationAlive(this)
         // 刚启动 FGS 时通知可能晚几百毫秒到一两秒，期间别闪一下红色「已停止」吓人
         val starting = !running && !NotifyCore.isStoppedByUser(this)
-        val activeColor = if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+        val activeColor = if (!palette.isDark) {
             ensureReadable(palette.accent)
         } else palette.accent
         tvStatus.text = when {
@@ -1363,7 +1363,12 @@ class MainActivity : AppCompatActivity() {
                     if (w <= 0f || h <= 0f) return
                     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
                     val clearDark = palette.appearance == AppTheme.APPEARANCE_CLEAR_DARK
-                    canvas.drawColor(Color.parseColor(if (clearDark) "#0C1016" else "#EEF3F8"))
+                    val clearDay = palette.appearance == AppTheme.APPEARANCE_CLEAR
+                    // 其它背景保留自己的底色，但使用同一套 Clear 光雾画法
+                    canvas.drawColor(
+                        if (clearDark) Color.parseColor("#0C1016")
+                        else if (clearDay) Color.parseColor("#EEF3F8") else palette.bg
+                    )
                     fun sky(cx: Float, cy: Float, rx: Float, ry: Float, color: Int, peak: Int) {
                         canvas.save()
                         canvas.scale(1f, ry / rx, cx, cy)
@@ -1383,10 +1388,12 @@ class MainActivity : AppCompatActivity() {
                         sky(w * 0.24f, h * 0.72f, w * 0.82f, h * 0.48f, 0x1C9270, 0x21)
                     } else {
                         // 把天光的色浓和范围提一点：卡片变透之后，背景需要有更清楚的冷暖层次
-                        sky(w * 0.12f, h * 0.06f, w * 0.80f, h * 0.46f, 0x66A8E6, 0x57)
-                        sky(w * 0.92f, h * 0.14f, w * 0.74f, h * 0.42f, 0xF0CAA4, 0x4A)
-                        sky(w * 0.22f, h * 0.68f, w * 0.76f, h * 0.46f, 0x66C0A4, 0x38)
-                        sky(w * 0.84f, h * 0.92f, w * 0.68f, h * 0.40f, 0x70AEEA, 0x45)
+                        // 天光保持满浓度；其它背景把色雾减淡，让各自底色仍看得出来
+                        val k = if (clearDay) 1f else 0.72f
+                        sky(w * 0.12f, h * 0.06f, w * 0.80f, h * 0.46f, 0x66A8E6, (0x57 * k).toInt())
+                        sky(w * 0.92f, h * 0.14f, w * 0.74f, h * 0.42f, 0xF0CAA4, (0x4A * k).toInt())
+                        sky(w * 0.22f, h * 0.68f, w * 0.76f, h * 0.46f, 0x66C0A4, (0x38 * k).toInt())
+                        sky(w * 0.84f, h * 0.92f, w * 0.68f, h * 0.40f, 0x70AEEA, (0x45 * k).toInt())
                     }
                     // V5C：1.8% 细纸纹颗粒，消掉纯渐变的塑料平滑感
                     paint.shader = android.graphics.BitmapShader(
