@@ -1509,16 +1509,8 @@ class MainActivity : AppCompatActivity() {
         rimLeft: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x1E else 0xD8)
     ): android.graphics.drawable.Drawable {
         if (isClearFamily) {
-            // Z1 安静阅读卡（V5C）：近实心浅纸面 + 1px 微暗边，不加塑料高光棱、不叠粗白渐变。
-            return android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dpToPx(radiusDp).toFloat()
-                setColor(palette.card)
-                setStroke(
-                    dpToPx(1f),
-                    if (palette.isDark) Color.argb(0x17, 220, 234, 250)
-                    else Color.argb(0x11, 16, 36, 58)
-                )
-            }
+            // Z1 安静阅读卡：半透明纸面 + 与 Hero 同源但更克制的主题色内光
+            return ClearCardDrawable(dpToPx(radiusDp).toFloat(), palette.accent, palette.isDark, palette.card)
         }
         // 玻璃底：半透明（浅色 ~86%），让背景的主题色光团透出来——这才是「通透」的关键。
         // 之前用不透明 0xFF，把背后的光团全挡死了，玻璃就死板、发白。
@@ -5044,14 +5036,29 @@ class MainActivity : AppCompatActivity() {
         homeSlotViews.forEach { it.removeAllViews() }
 
         val statusView = buildStatusView()
+        val useAccentControls = isClearFamily
+        val controlTrack = if (useAccentControls) {
+            alphaOf(
+                mixColor(if (palette.isDark) palette.bg else Color.WHITE, palette.accent,
+                    if (palette.isDark) 0.18f else 0.08f),
+                if (palette.isDark) 0xE6 else 0xAA
+            )
+        } else palette.track
+        val controlThumb = if (useAccentControls) {
+            alphaOf(
+                mixColor(if (palette.isDark) palette.card else Color.WHITE, palette.accent,
+                    if (palette.isDark) 0.14f else 0.025f),
+                if (palette.isDark) 0xE6 else 0xF5
+            )
+        } else palette.card
 
         segRanges = JellySegments(this).apply {
             labels = listOf("今日", "8 小时", "7 天", "一个月", "全部")
             equalWeights = true
             outerPadDp = 4f
-            trackColor = palette.track
+            trackColor = controlTrack
             trackRadiusDp = 18f
-            thumbColor = palette.card
+            thumbColor = controlThumb
             thumbRadiusDp = 14f
             textColorOn = palette.textPrimary
             textColorOff = palette.textSecondary
@@ -5071,9 +5078,9 @@ class MainActivity : AppCompatActivity() {
             equalWeights = true
             outerPadDp = 4f
             textSizeSp = 12.5f
-            trackColor = palette.track
+            trackColor = controlTrack
             trackRadiusDp = 17f
-            thumbColor = palette.card
+            thumbColor = controlThumb
             thumbRadiusDp = 13f
             textColorOn = palette.textPrimary
             textColorOff = palette.textSecondary
@@ -5157,7 +5164,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(20f), dpToPx(18f), dpToPx(20f), dpToPx(18f))
             background = if (isClearFamily) {
-                ClearHeroDrawable(dpToPx(24f).toFloat(), palette.isDark)
+                ClearHeroDrawable(dpToPx(24f).toFloat(), palette.isDark, palette.accent)
             } else glassCard(24f)
             if (isClearFamily) {
                 elevation = dpToPx(2f).toFloat()
