@@ -32,7 +32,9 @@ data class AppTheme(
     val dangerText: Int
 ) {
     val isDark: Boolean get() = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK ||
-        appearance == APPEARANCE_GRAPHITE || appearance == APPEARANCE_CLEAR_DARK
+        appearance == APPEARANCE_GRAPHITE || appearance == APPEARANCE_CLEAR_DARK ||
+        appearance == APPEARANCE_PRO_DARK
+    val isPro: Boolean get() = appearance == APPEARANCE_PRO || appearance == APPEARANCE_PRO_DARK
 
     /**
      * Z1 阅读卡材质：内容卡保持「近实心」，靠明度差与背景分层，不靠过度透明。
@@ -40,9 +42,8 @@ data class AppTheme(
      * 之前浅色压到 0x80(50%) 太透，卡片糊进背景，就是「高仿感」的来源之一。
      * 这里浅色提到 0x82(~51%→实际视觉近实心 0.78+ 区间靠明度差兜底)，深色保持近实心。
      */
-    fun glassify(): AppTheme = copy(
-        // Clear 的 Z1 纸面留出可见的底光：约 60% 不透明，稳定态就保留页面淡入时那种通透感
-        // 所有背景现在共用 Clear 皮肤：浅色半透纸面、深色炭蓝玻璃
+    fun glassify(): AppTheme = if (isPro) this else copy(
+        // Clear 的 Z1 纸面留出可见的底光
         card = card.withAlpha(if (isDark) 0xC2 else 0x99),
         cardSoft = cardSoft.withAlpha(if (isDark) 0xF5 else 0xE6)
     )
@@ -64,6 +65,8 @@ data class AppTheme(
         const val APPEARANCE_GRAPHITE = 11 // 石墨（深色第二选择）
         const val APPEARANCE_CLEAR = 12 // 天光 Clear（app-craft-clear V5C 基准）
         const val APPEARANCE_CLEAR_DARK = 14 // Clear 深色：深炭蓝画布 + 冷蓝/海玻璃青光晕
+        const val APPEARANCE_PRO = 15 // 空间液态光学 Pro（四极柔光 + 清透棱镜玻璃）
+        const val APPEARANCE_PRO_DARK = 16 // Pro 暗夜 Obsidian Mica
 
         const val ACCENT_PURPLE = 0
         const val ACCENT_BLUE = 1
@@ -82,13 +85,14 @@ data class AppTheme(
             APPEARANCE_LIGHT, APPEARANCE_WARM, APPEARANCE_GREEN,
             APPEARANCE_SKY, APPEARANCE_ROSE, APPEARANCE_LAVENDER,
             APPEARANCE_PEACH, APPEARANCE_TEAL, APPEARANCE_LATTE,
-            APPEARANCE_GRAPHITE, APPEARANCE_CLEAR
+            APPEARANCE_GRAPHITE, APPEARANCE_CLEAR, APPEARANCE_PRO
         )
         /** 按 ID 顺序排。夜间温和/夜间激进在列表里合并成一个「夜间」（DARK 纯黑），
          *  DIM（温和灰）不在列表里，由设置页的 温和/激进 分段开关切换。 */
         val appearanceLabels = arrayOf(
             "白天", "护眼暖纸", "夜间", "夜间", "护眼绿",
-            "雾蓝", "藕粉", "淡紫", "蜜桃", "青瓷", "奶咖", "石墨", "天光"
+            "雾蓝", "藕粉", "淡紫", "蜜桃", "青瓷", "奶咖", "石墨", "天光",
+            "", "", "Pro · 空间光学", "Pro · 暗夜"
         )
         val accentLabels = arrayOf(
             "紫（默认）", "海盐蓝", "蔷薇", "青柠", "落日", "鸢尾",
@@ -223,16 +227,18 @@ data class AppTheme(
 
         fun current(context: Context): AppTheme {
             val accent = readAccent(context)
+            val saved = readAppearance(context)
+            val pro = saved == APPEARANCE_PRO || saved == APPEARANCE_PRO_DARK
             fun dayTheme(): AppTheme {
-                val saved = readAppearance(context)
                 // 石墨 / 夜间值一律进入 Clear 深色，而不是掉回旧暗色皮肤
                 return if (saved == APPEARANCE_DIM || saved == APPEARANCE_DARK || saved == APPEARANCE_GRAPHITE)
                     build(APPEARANCE_CLEAR_DARK, accent)
                 else build(saved, accent)
             }
             return when (readMode(context)) {
-                MODE_NIGHT -> build(APPEARANCE_CLEAR_DARK, accent)
-                MODE_FOLLOW -> if (isSystemDark(context)) build(APPEARANCE_CLEAR_DARK, accent)
+                MODE_NIGHT -> build(if (pro) APPEARANCE_PRO_DARK else APPEARANCE_CLEAR_DARK, accent)
+                MODE_FOLLOW -> if (isSystemDark(context))
+                    build(if (pro) APPEARANCE_PRO_DARK else APPEARANCE_CLEAR_DARK, accent)
                     else dayTheme()
                 else -> dayTheme()
             }
@@ -241,11 +247,34 @@ data class AppTheme(
         fun build(appearance: Int, accentId: Int): AppTheme {
             // GRAPHITE 也是深色档：漏掉它会让石墨拿到亮色系 accent/accentSoft
             val dark = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK ||
-                appearance == APPEARANCE_GRAPHITE
+                appearance == APPEARANCE_GRAPHITE || appearance == APPEARANCE_CLEAR_DARK ||
+                appearance == APPEARANCE_PRO_DARK
             val idx = if (accentId in ACCENTS.indices) accentId else 0
             // 每套外观都尊重用户选的主题色；天光不再硬编码蓝色并覆盖 accent_id
             val accent = ACCENTS[idx][if (dark) 1 else 0]
             val accentSoft = ACCENT_SOFTS[idx][if (dark) 1 else 0]
+
+            // app-craft-pro V3 空间液态光学：四极柔光底场 + 清透棱镜卡片
+            if (appearance == APPEARANCE_PRO || appearance == APPEARANCE_PRO_DARK) {
+                return AppTheme(
+                    appearance = appearance,
+                    accentId = idx,
+                    bg = Color.parseColor(if (dark) "#0A0D12" else "#DCE7F5"),
+                    card = Color.parseColor(if (dark) "#141A26" else "#FFFFFF"),
+                    cardSoft = Color.parseColor(if (dark) "#1C2433" else "#EDF5FF"),
+                    track = Color.parseColor(if (dark) "#14FFFFFF" else "#140B1320"),
+                    divider = Color.parseColor(if (dark) "#1FFFFFFF" else "#170B1320"),
+                    textPrimary = Color.parseColor(if (dark) "#F8FAFC" else "#0B1320"),
+                    textSecondary = Color.parseColor(if (dark) "#94A3B8" else "#475569"),
+                    textTertiary = Color.parseColor(if (dark) "#7C8AA0" else "#596A80"),
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    successBg = Color.parseColor(if (dark) "#0D2B25" else "#D8F5E9"),
+                    successText = Color.parseColor(if (dark) "#34D399" else "#0F766E"),
+                    dangerBg = Color.parseColor(if (dark) "#321A1F" else "#FDE8E8"),
+                    dangerText = Color.parseColor(if (dark) "#FB7185" else "#B42318")
+                )
+            }
 
             // app-craft-clear V5C 天光：自然天光底 + 安静阅读面 + 无色表镜控件
             if (appearance == APPEARANCE_CLEAR || appearance == APPEARANCE_CLEAR_DARK) {

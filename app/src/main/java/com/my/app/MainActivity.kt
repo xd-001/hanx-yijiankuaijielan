@@ -181,6 +181,8 @@ class MainActivity : AppCompatActivity() {
     // 所有背景选项共用同一套 Clear 皮肤；背景只决定底色氛围，不再切走卡片/光晕系统
     private val isClearFamily: Boolean
         get() = true
+    private val isProStyle: Boolean
+        get() = palette.isPro
 
     // 细纸纹颗粒：模拟 feTurbulence 微噪点，去掉纯渐变/纯色的「塑料平滑感」。
     // 只在 onDraw 里用，alpha 按明暗动态压到 1.8% 量级（0x0A~0x14）。
@@ -1373,6 +1375,46 @@ class MainActivity : AppCompatActivity() {
         }
         val dark = palette.isDark
         val base = palette.bg
+        // app-craft-pro V3：四极光学散景。先让玻璃背后有光可折，再谈通透。
+        if (isProStyle) {
+            return object : View(this) {
+                override fun onDraw(canvas: Canvas) {
+                    val w = width.toFloat()
+                    val h = height.toFloat()
+                    if (w <= 0f || h <= 0f) return
+                    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+                    val proDark = palette.isDark
+                    canvas.drawColor(Color.parseColor(if (proDark) "#0A0D12" else "#DCE7F5"))
+                    fun field(cx: Float, cy: Float, rx: Float, ry: Float, color: Int, peak: Int) {
+                        canvas.save()
+                        canvas.scale(1f, ry / rx, cx, cy)
+                        paint.shader = RadialGradient(
+                            cx, cy, rx,
+                            intArrayOf(alphaOf(color, peak), alphaOf(color, (peak * 0.42f).toInt()), Color.TRANSPARENT),
+                            floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+                        )
+                        canvas.drawCircle(cx, cy, rx, paint)
+                        canvas.restore()
+                    }
+                    if (proDark) {
+                        // Obsidian Mica：只留冷蓝与一点翡翠，不用满屏霓虹
+                        field(w * 0.20f, h * 0.22f, w * 0.56f, h * 0.62f, 0x0EA5E9, 0x29)
+                        field(w * 0.82f, h * 0.76f, w * 0.52f, h * 0.58f, 0x10B981, 0x21)
+                    } else {
+                        // 日光四极：天蓝 / 暖杏 / 薄荷翡翠 / 柔薰衣草，base #DCE7F5
+                        field(w * 0.18f, h * 0.20f, w * 0.58f, h * 0.64f, 0x3898FF, 0x4D)
+                        field(w * 0.84f, h * 0.22f, w * 0.54f, h * 0.58f, 0xFFA66C, 0x42)
+                        field(w * 0.52f, h * 0.86f, w * 0.58f, h * 0.60f, 0x24C896, 0x47)
+                        field(w * 0.88f, h * 0.82f, w * 0.46f, h * 0.52f, 0x8A7AF8, 0x29)
+                    }
+                    paint.shader = android.graphics.BitmapShader(
+                        grainBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT
+                    )
+                    paint.alpha = if (proDark) 3 else 4
+                    canvas.drawRect(0f, 0f, w, h, paint)
+                }
+            }
+        }
         // app-craft-clear V5C 自然天光底：不跟强调色走，固定极淡蓝/暖象牙/海玻璃青。
         // 这是 Z0，只做空气感；内容卡保持中性安静，不再让彩色光团透过每张卡片。
         if (isClearFamily) {
@@ -1535,6 +1577,10 @@ class MainActivity : AppCompatActivity() {
         rimTop: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x30 else 0xFF),
         rimLeft: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x1E else 0xD8)
     ): android.graphics.drawable.Drawable {
+        if (isProStyle) {
+            // Pro：清透棱镜玻璃（浅色 68→32→56%，Obsidian Mica 深色），不是 Clear 的安静纸面
+            return ProGlassDrawable(dpToPx(radiusDp).toFloat(), palette.isDark, strokePx = dpToPx(1.4f).toFloat())
+        }
         if (isClearFamily) {
             // Z1 安静阅读卡：半透明纸面 + 与 Hero 同源但更克制的主题色内光
             return ClearCardDrawable(dpToPx(radiusDp).toFloat(), palette.accent, palette.isDark, palette.card)
@@ -1564,6 +1610,9 @@ class MainActivity : AppCompatActivity() {
      * V5C 无色切割版近透明，不再把内容卡的彩色渐变拿来当导航底。
      */
     private fun liquidChrome(radiusDp: Float): android.graphics.drawable.Drawable {
+        if (isProStyle) {
+            return ProGlassDrawable(dpToPx(radiusDp).toFloat(), palette.isDark, strokePx = dpToPx(1.25f).toFloat())
+        }
         if (!isClearFamily) return glassCard(radiusDp)
         // 表镜里只调一点主题色：浅色约 11%、深色约 16%，保留玻璃的通透
         val tinted = if (palette.isDark) mixColor(palette.bg, palette.accent, 0.11f)
@@ -5227,13 +5276,19 @@ class MainActivity : AppCompatActivity() {
         val heroCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(20f), dpToPx(18f), dpToPx(20f), dpToPx(18f))
-            background = if (isClearFamily) {
-                ClearHeroDrawable(dpToPx(24f).toFloat(), palette.isDark, palette.accent)
-            } else glassCard(24f)
-            if (isClearFamily) {
+            background = when {
+                isProStyle -> ProGlassDrawable(
+                    dpToPx(26f).toFloat(), palette.isDark,
+                    heroTint = Color.parseColor("#34D399"), strokePx = dpToPx(1.6f).toFloat()
+                )
+                isClearFamily -> ClearHeroDrawable(dpToPx(24f).toFloat(), palette.isDark, palette.accent)
+                else -> glassCard(24f)
+            }
+            if (isClearFamily && !isProStyle) {
                 elevation = dpToPx(2f).toFloat()
             }
         }
+        if (isProStyle) applyCardShadow(heroCard, 14f, Color.parseColor("#10B981"))
 
         tvHeroLabel = TextView(this).apply {
             text = UsageStats.heroLabelOf(chartRange)
@@ -5337,6 +5392,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { homePager.setCurrentItem(1, true) }
         }
         topCard.addView(tvTopMore)
+        if (isProStyle) applyCardShadow(topCard, 9f, Color.parseColor("#0EA5E9"))
         hero.addView(
             topCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -5349,6 +5405,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpToPx(18f), dpToPx(16f), dpToPx(18f), dpToPx(12f))
             background = glassCard(20f)
         }
+        if (isProStyle) applyCardShadow(chartCard, 8f, Color.parseColor("#F59E0B"))
         val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
