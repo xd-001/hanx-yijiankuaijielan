@@ -204,6 +204,7 @@ class MainActivity : AppCompatActivity() {
     private val REQ_IMPORT_USAGE = 3002
 
     private lateinit var bottomNav: View
+    private lateinit var navTabs: JellySegments
     private lateinit var rootFrame: FrameLayout
     /** 「每行显示几个图标」滑块：拖它的时候不能被当成翻页手势 */
     private var columnSeekBar: SeekBar? = null
@@ -752,10 +753,9 @@ class MainActivity : AppCompatActivity() {
         }
         // 不重置滚动：每页有自己的滚动条，切回来应该停在原处
         updateNav(page)
-        if (page === homePage) {
-            updateStatus()
-            updateDashboard()
-        }
+        // 底部状态按钮全页常驻，每次切页都刷新，别把首页的旧状态带过去
+        updateStatus()
+        if (page === homePage) updateDashboard()
     }
 
     private fun updateStatus() {
@@ -819,6 +819,10 @@ class MainActivity : AppCompatActivity() {
                     starting -> palette.textSecondary
                     else -> palette.dangerText
                 }
+            )
+            pill.background = roundedGlass(
+                if (running || starting) palette.accentSoft else palette.dangerBg,
+                28f
             )
             pill.contentDescription = if (running) "通知服务运行中，点按暂停" else "通知服务已停止或启动中，点按开启"
         }
@@ -1697,12 +1701,35 @@ class MainActivity : AppCompatActivity() {
                 animateNavigate(page)
             }
         }
+        navTabs = nav
         nav.background = liquidChrome(28f)
-        val lp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(46f)
-        )
-        nav.layoutParams = lp
-        return nav
+        nav.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+
+        // 全局运行按钮：和底部导航一起常驻，所有页面都能看到、拇指也够得着
+        val statusBtn = TextView(this).apply {
+            text = "● 运行中"
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            includeFontPadding = false
+            maxLines = 1
+            setTextColor(palette.accent)
+            background = roundedGlass(palette.accentSoft, 28f)
+            contentDescription = "通知服务运行中，点按暂停"
+            setOnClickListener { toggleService() }
+        }
+        clearStatusPill = statusBtn
+
+        val dock = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            clipChildren = false
+        }
+        dock.addView(nav)
+        dock.addView(statusBtn, LinearLayout.LayoutParams(
+            dpToPx(88f), LinearLayout.LayoutParams.MATCH_PARENT
+        ).apply { leftMargin = dpToPx(8f) })
+        return dock
     }
 
     // ---------- 设置页：分组条目 + 点击弹窗（每次进入重建，数值永远是最新的） ----------
@@ -2666,11 +2693,6 @@ class MainActivity : AppCompatActivity() {
             if (isCustomBackgroundOn()) "自定义图片" else AppTheme.appearanceLabels[dayShown]
         ) { showAppearanceDialog() }
         settingsRow("主题色", AppTheme.accentLabels[palette.accentId]) { showAccentDialog() }
-        settingsRow("状态卡形态", when (statusStyle) {
-            STYLE_STRIP -> "细条"
-            STYLE_BUTTON -> "仅按钮"
-            else -> "完整卡片"
-        }) { showStatusStyleDialog() }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
         settingsRow("图标收藏夹", "${AppIcons.favorites(this).size} 张 · 可导入相册图") { showFavoritesDialog(null) }
         // 跟随系统夜间：直接给开关，不再点进菜单（和上面几行共用一大块卡片）
@@ -2700,49 +2722,6 @@ class MainActivity : AppCompatActivity() {
         settingsGroupBox?.addView(followRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
-        // 夜间档只在真会用到时出现：白天 / 跟随且天还亮着，都没必要占位
-        val modeNow = AppTheme.readMode(this)
-        val showNightRow = modeNow == AppTheme.MODE_NIGHT ||
-            (modeNow == AppTheme.MODE_FOLLOW && AppTheme.isSystemDark(this))
-        if (showNightRow) {
-            // 温和=DIM 深灰，激进=DARK 纯黑。跟随夜间时改的是夜间档，直接选夜间时改的是白天档——
-            // 以前这里两个都写白天档，晚上跟随状态下切了没反应，就是那个死开关的病根。
-            val editingNight = isNightNow()
-            settingsGroupBox?.addView(View(this).apply { setBackgroundColor(palette.divider) },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
-            val nightRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dpToPx(14f), 0, dpToPx(14f))
-            }
-            nightRow.addView(TextView(this).apply {
-                text = "夜间背景"
-                textSize = 13f
-                setTextColor(palette.textPrimary)
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            fun makeNightSeg(): View = run {
-                // 这条分段管的只有"夜间用哪档"，一律读夜间档位。
-                // 之前分了 editingNight 分支去读主档 —— 主档是白天档，永远不是 DARK，
-                // 结果保存明明写进 night_appearance，重建后滑块却弹回「温和」。
-                val cur = AppTheme.readNightAppearance(this)
-                segmentControl(
-                    listOf("温和", "激进"),
-                    if (cur == AppTheme.APPEARANCE_DARK) 1 else 0
-                ) { which, seg ->
-                    val id = if (which == 1) AppTheme.APPEARANCE_DARK else AppTheme.APPEARANCE_DIM
-                    // 温和/激进只管"夜间用哪档"，一律写夜间档位，不动明暗模式
-                    afterJelly {
-                        AppTheme.saveNightAppearance(this, id)
-                        fadeRecreate()
-                    }
-                }
-            }
-            nightRow.addView(makeNightSeg())
-            settingsGroupBox?.addView(nightRow, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ))
-        }
-
         settingsGroup("运行")
         settingsRow("掉线自检", watchdogLabel()) { showWatchdogDialog() }
         // 点击震动是全局行为（通知栏/桌面点图标都震），从图标页挪过来归口到设置
@@ -5104,7 +5083,6 @@ class MainActivity : AppCompatActivity() {
         // ---------- 首屏：今日概览 ----------
         val hero = homeSlotViews[0]
         hero.setPadding(40, dpToPx(20f), 40, 0)
-        clearStatusPill = null
 
         // app-craft-clear：顶部日期胶囊 + 右侧运行态胶囊、问候与「今天」大标题
         if (isClearFamily) {
@@ -5133,19 +5111,6 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ))
             headerRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-            val statusPill = TextView(this).apply {
-                text = "● 运行中"
-                textSize = 12.5f
-                setTypeface(null, android.graphics.Typeface.BOLD)
-                setTextColor(palette.accent)
-                background = roundedBg(pillBg, 18f)
-                setPadding(dpToPx(14f), dpToPx(7f), dpToPx(14f), dpToPx(8f))
-                setOnClickListener { toggleService() }
-            }
-            clearStatusPill = statusPill
-            headerRow.addView(statusPill, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ))
             hero.addView(headerRow, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ))
@@ -5443,7 +5408,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateNav(page: View) {
-        if (!::bottomNav.isInitialized) return
+        if (!::navTabs.isInitialized) return
         val active = when (page) {
             homePage -> 0
             appsPage -> 1
@@ -5453,7 +5418,7 @@ class MainActivity : AppCompatActivity() {
         }
         // 用带滑块动画的 setSelection：页面在横滑，导航上的滑块也要滑过去才有呼应。
         // 之前用的是 setSelectionImmediate（瞬时跳），页面动、滑块瞬移，看着是两件事。
-        (bottomNav as? JellySegments)?.setSelection(active)
+        navTabs.setSelection(active)
     }
 
     private fun toggleService() {
