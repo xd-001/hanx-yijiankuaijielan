@@ -157,13 +157,15 @@ data class AppTheme(
 
         fun readAppearance(context: Context): Int {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val saved = prefs.getInt(KEY_APPEARANCE, APPEARANCE_LIGHT)
-            // 只在本地预览版被自动切到天光的设备上回退一次；正常版本没有这个迁移标记。
-            if (prefs.getBoolean("clear_theme_migrated_v1", false) && saved == APPEARANCE_CLEAR) {
-                prefs.edit().putInt(KEY_APPEARANCE, APPEARANCE_GREEN)
-                    .putBoolean("clear_theme_migrated_v1", false).apply()
-                return APPEARANCE_GREEN
+            // 本次测试在其它背景间切换过；恢复用户最喜欢的第一版「天光」一次，并把主题色留给用户自己的选择
+            if (!prefs.getBoolean("restore_first_clear_v1", false)) {
+                prefs.edit()
+                    .putInt(KEY_APPEARANCE, APPEARANCE_CLEAR)
+                    .putBoolean("restore_first_clear_v1", true)
+                    .apply()
+                return APPEARANCE_CLEAR
             }
+            val saved = prefs.getInt(KEY_APPEARANCE, APPEARANCE_LIGHT)
             // 上界要跟着 appearanceOrder 走，别再写死某个常量 ——
             // 之前写成 0..APPEARANCE_GREEN，新增的雾蓝/藕粉/淡紫都被判非法了
             return normalizeAppearance(saved)
@@ -234,16 +236,15 @@ data class AppTheme(
             val dark = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK ||
                 appearance == APPEARANCE_GRAPHITE
             val idx = if (accentId in ACCENTS.indices) accentId else 0
-            val accent = if (appearance == APPEARANCE_CLEAR) Color.parseColor("#0E6CD0")
-                else ACCENTS[idx][if (dark) 1 else 0]
-            val accentSoft = if (appearance == APPEARANCE_CLEAR) Color.parseColor("#E8F1FB")
-                else ACCENT_SOFTS[idx][if (dark) 1 else 0]
+            // 每套外观都尊重用户选的主题色；天光不再硬编码蓝色并覆盖 accent_id
+            val accent = ACCENTS[idx][if (dark) 1 else 0]
+            val accentSoft = ACCENT_SOFTS[idx][if (dark) 1 else 0]
 
             // app-craft-clear V5C 天光：自然天光底 + 安静阅读面 + 无色表镜控件
             if (appearance == APPEARANCE_CLEAR) {
                 return AppTheme(
                     appearance = appearance,
-                    accentId = ACCENT_BLUE,
+                    accentId = idx,
                     bg = Color.parseColor("#F3F5F8"),
                     card = Color.parseColor("#FFFFFF"),
                     cardSoft = Color.parseColor("#EEF2F7"),

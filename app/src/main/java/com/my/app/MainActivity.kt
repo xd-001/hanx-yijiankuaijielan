@@ -759,7 +759,7 @@ class MainActivity : AppCompatActivity() {
         // 刚启动 FGS 时通知可能晚几百毫秒到一两秒，期间别闪一下红色「已停止」吓人
         val starting = !running && !NotifyCore.isStoppedByUser(this)
         val activeColor = if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
-            Color.parseColor("#0E6CD0")
+            ensureReadable(palette.accent)
         } else palette.accent
         tvStatus.text = when {
             running -> "● 运行中"
@@ -1655,9 +1655,7 @@ class MainActivity : AppCompatActivity() {
                 if (palette.isDark) Color.argb(0x25, 255, 255, 255) else Color.argb(0xC7, 255, 255, 255)
             } else palette.accentSoft
             thumbRadiusDp = 20f
-            textColorOn = if (craftClear) {
-                if (palette.isDark) Color.parseColor("#7DBEFF") else Color.parseColor("#0E6CD0")
-            } else palette.accent
+            textColorOn = if (craftClear) ensureReadable(palette.accent) else palette.accent
             textColorOff = palette.textSecondary
             rimLightAlpha = if (palette.isDark) 0 else 1
             setSelectionImmediate(0)
