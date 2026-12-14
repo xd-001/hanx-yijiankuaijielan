@@ -40,9 +40,9 @@ data class AppTheme(
      * 这里浅色提到 0x82(~51%→实际视觉近实心 0.78+ 区间靠明度差兜底)，深色保持近实心。
      */
     fun glassify(): AppTheme = copy(
-        // Clear 的 Z1 阅读卡按 V5C：浅色 rgba(255,255,255,.78)，其它外观沿用原不透明度
+        // Clear 的 Z1 纸面留出可见的底光：约 70% 不透明，而不是盖成一块实心白
         card = card.withAlpha(
-            if (isDark) 0xF2 else if (appearance == APPEARANCE_CLEAR) 0xC7 else 0xD6
+            if (isDark) 0xF2 else if (appearance == APPEARANCE_CLEAR) 0xB3 else 0xD6
         ),
         cardSoft = cardSoft.withAlpha(if (isDark) 0xF5 else 0xE6)
     )
@@ -248,7 +248,8 @@ data class AppTheme(
                     bg = Color.parseColor("#F3F5F8"),
                     card = Color.parseColor("#FFFFFF"),
                     cardSoft = Color.parseColor("#EEF2F7"),
-                    track = Color.parseColor("#E6ECF3"),
+                    // V5C 滑块轨道：rgba(15,23,34,0.048)，透出天光而不是实心灰条
+                    track = Color.parseColor("#0C0F1722"),
                     divider = Color.parseColor("#D9E2EC"),
                     textPrimary = Color.parseColor("#141B24"),
                     textSecondary = Color.parseColor("#4E5B6B"),

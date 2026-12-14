@@ -1356,7 +1356,7 @@ class MainActivity : AppCompatActivity() {
                     val h = height.toFloat()
                     if (w <= 0f || h <= 0f) return
                     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-                    canvas.drawColor(Color.parseColor("#F3F5F8"))
+                    canvas.drawColor(Color.parseColor("#EEF3F8"))
                     fun sky(cx: Float, cy: Float, rx: Float, ry: Float, color: Int, peak: Int) {
                         canvas.save()
                         canvas.scale(1f, ry / rx, cx, cy)
@@ -1369,10 +1369,11 @@ class MainActivity : AppCompatActivity() {
                         canvas.drawCircle(cx, cy, rx, paint)
                         canvas.restore()
                     }
-                    sky(w * 0.14f, h * 0.08f, w * 0.78f, h * 0.46f, 0x66A8E6, 0x4D)
-                    sky(w * 0.92f, h * 0.16f, w * 0.72f, h * 0.42f, 0xF0CAA4, 0x3D)
-                    sky(w * 0.24f, h * 0.68f, w * 0.74f, h * 0.46f, 0x66C0A4, 0x2B)
-                    sky(w * 0.84f, h * 0.92f, w * 0.66f, h * 0.40f, 0x70AEEA, 0x38)
+                    // 把天光的色浓和范围提一点：卡片变透之后，背景需要有更清楚的冷暖层次
+                    sky(w * 0.12f, h * 0.06f, w * 0.80f, h * 0.46f, 0x66A8E6, 0x57)
+                    sky(w * 0.92f, h * 0.14f, w * 0.74f, h * 0.42f, 0xF0CAA4, 0x4A)
+                    sky(w * 0.22f, h * 0.68f, w * 0.76f, h * 0.46f, 0x66C0A4, 0x38)
+                    sky(w * 0.84f, h * 0.92f, w * 0.68f, h * 0.40f, 0x70AEEA, 0x45)
                     // V5C：1.8% 细纸纹颗粒，消掉纯渐变的塑料平滑感
                     paint.shader = android.graphics.BitmapShader(
                         grainBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT

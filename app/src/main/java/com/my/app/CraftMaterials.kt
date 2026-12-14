@@ -28,17 +28,15 @@ class ClearHeroDrawable(
     private val path = Path()
 
     private fun bloom(canvas: Canvas, cx: Float, cy: Float, rx: Float, ry: Float, color: Int, a0: Int, a1: Int) {
-        canvas.save()
-        canvas.scale(1f, ry / rx, cx, cy)
+        // 直接画径向渐变圆：不使用 canvas.scale，避免不同 ROM 对 shader 局部矩阵处理不一致
         paint.shader = RadialGradient(
             cx, cy, rx,
             intArrayOf(Color.argb(a0, Color.red(color), Color.green(color), Color.blue(color)),
                 Color.argb(a1, Color.red(color), Color.green(color), Color.blue(color)),
                 Color.TRANSPARENT),
-            floatArrayOf(0f, 0.48f, 1f), Shader.TileMode.CLAMP
+            floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
         )
         canvas.drawCircle(cx, cy, rx, paint)
-        canvas.restore()
     }
 
     override fun draw(canvas: Canvas) {
@@ -64,13 +62,15 @@ class ClearHeroDrawable(
         } else {
             paint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
-                intArrayOf(Color.argb(0xC2, 255, 255, 255), Color.argb(0x8F, 246, 251, 255), Color.argb(0xB8, 255, 255, 255)),
+                // 卡片本体更透：上 66% → 中 40% → 下 63%，背景天光能穿进来
+                intArrayOf(Color.argb(0xAD, 255, 255, 255), Color.argb(0x66, 246, 251, 255), Color.argb(0xA3, 255, 255, 255)),
                 floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
             )
             canvas.drawRect(rect, paint)
-            bloom(canvas, rect.left + w * 0.14f, rect.top + h * 0.92f, w * 0.62f, h * 0.92f, 0x2CAC88, 0x33, 0x12)
-            bloom(canvas, rect.left + w * 0.88f, rect.top + h * 0.12f, w * 0.62f, h * 0.92f, 0x3890E8, 0x3D, 0x14)
-            bloom(canvas, rect.left + w * 0.54f, rect.top + h * 0.08f, w * 0.48f, h * 0.62f, 0xF4C698, 0x24, 0x09)
+            // 参考图的三团独立内光：左下海玻璃青、右上透海蓝、顶部暖象牙
+            bloom(canvas, rect.left + w * 0.16f, rect.top + h * 0.94f, w * 0.52f, h, 0x2CAC88, 0x66, 0x24)
+            bloom(canvas, rect.left + w * 0.86f, rect.top + h * 0.10f, w * 0.52f, h, 0x3890E8, 0x70, 0x2A)
+            bloom(canvas, rect.left + w * 0.52f, rect.top + h * 0.05f, w * 0.40f, h, 0xF4C698, 0x3D, 0x14)
         }
         canvas.restore()
 
