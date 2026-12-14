@@ -40,9 +40,9 @@ data class AppTheme(
      * 这里浅色提到 0x82(~51%→实际视觉近实心 0.78+ 区间靠明度差兜底)，深色保持近实心。
      */
     fun glassify(): AppTheme = copy(
-        // Clear 的 Z1 纸面留出可见的底光：约 70% 不透明，而不是盖成一块实心白
+        // Clear 的 Z1 纸面留出可见的底光：约 60% 不透明，稳定态就保留页面淡入时那种通透感
         card = card.withAlpha(
-            if (isDark) 0xF2 else if (appearance == APPEARANCE_CLEAR) 0xB3 else 0xD6
+            if (isDark) 0xF2 else if (appearance == APPEARANCE_CLEAR) 0x99 else 0xD6
         ),
         cardSoft = cardSoft.withAlpha(if (isDark) 0xF5 else 0xE6)
     )

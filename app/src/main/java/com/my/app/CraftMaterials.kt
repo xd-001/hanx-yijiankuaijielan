@@ -62,8 +62,8 @@ class ClearHeroDrawable(
         } else {
             paint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
-                // 卡片本体更透：上 66% → 中 40% → 下 63%，背景天光能穿进来
-                intArrayOf(Color.argb(0xAD, 255, 255, 255), Color.argb(0x66, 246, 251, 255), Color.argb(0xA3, 255, 255, 255)),
+                // 卡片本体更透：上 60% → 中 35% → 下 58%，背景天光能穿进来
+                intArrayOf(Color.argb(0x99, 255, 255, 255), Color.argb(0x59, 246, 251, 255), Color.argb(0x94, 255, 255, 255)),
                 floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
             )
             canvas.drawRect(rect, paint)

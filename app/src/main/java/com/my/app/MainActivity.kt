@@ -987,7 +987,8 @@ class MainActivity : AppCompatActivity() {
 
         val progress = (abs(dx) / w).coerceIn(0f, 1f)
         from.alpha = 1f - progress * 0.30f
-        to.alpha = 0.7f + progress * 0.3f
+        // Clear 的卡片本身已经足够通透：不整页压暗，否则动画结束会像换了张灰图
+        to.alpha = if (palette.appearance == AppTheme.APPEARANCE_CLEAR) 1f else 0.7f + progress * 0.3f
     }
 
     /**
@@ -1025,7 +1026,7 @@ class MainActivity : AppCompatActivity() {
         val w = widthPx()
         toScroll.visibility = View.VISIBLE
         toScroll.translationX = dir * w
-        toScroll.alpha = 0.7f
+        toScroll.alpha = if (palette.appearance == AppTheme.APPEARANCE_CLEAR) 1f else 0.7f
 
         toScroll.animate().translationX(0f).alpha(1f).setDuration(220).start()
         fromScroll.animate().translationX(-dir * w).alpha(0f).setDuration(220)
@@ -1062,7 +1063,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 .start()
         } else {
-            to.animate().translationX(dir * w).alpha(0.7f).setDuration(160)
+            to.animate().translationX(dir * w).alpha(
+                if (palette.appearance == AppTheme.APPEARANCE_CLEAR) 1f else 0.7f
+            ).setDuration(160)
                 .withEndAction {
                     to.visibility = View.GONE
                     to.translationX = 0f
