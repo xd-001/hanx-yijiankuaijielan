@@ -31,7 +31,8 @@ data class AppTheme(
     val dangerBg: Int,
     val dangerText: Int
 ) {
-    val isDark: Boolean get() = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK || appearance == APPEARANCE_GRAPHITE
+    val isDark: Boolean get() = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK ||
+        appearance == APPEARANCE_GRAPHITE || appearance == APPEARANCE_CLEAR_DARK
 
     /**
      * Z1 阅读卡材质：内容卡保持「近实心」，靠明度差与背景分层，不靠过度透明。
@@ -42,7 +43,8 @@ data class AppTheme(
     fun glassify(): AppTheme = copy(
         // Clear 的 Z1 纸面留出可见的底光：约 60% 不透明，稳定态就保留页面淡入时那种通透感
         card = card.withAlpha(
-            if (isDark) 0xF2 else if (appearance == APPEARANCE_CLEAR) 0x99 else 0xD6
+            if (appearance == APPEARANCE_CLEAR_DARK) 0xC2
+            else if (isDark) 0xF2 else if (appearance == APPEARANCE_CLEAR) 0x99 else 0xD6
         ),
         cardSoft = cardSoft.withAlpha(if (isDark) 0xF5 else 0xE6)
     )
@@ -63,6 +65,7 @@ data class AppTheme(
         const val APPEARANCE_LATTE = 10   // 奶咖
         const val APPEARANCE_GRAPHITE = 11 // 石墨（深色第二选择）
         const val APPEARANCE_CLEAR = 12 // 天光 Clear（app-craft-clear V5C 基准）
+        const val APPEARANCE_CLEAR_DARK = 14 // Clear 深色：深炭蓝画布 + 冷蓝/海玻璃青光晕
 
         const val ACCENT_PURPLE = 0
         const val ACCENT_BLUE = 1
@@ -222,10 +225,10 @@ data class AppTheme(
 
         fun current(context: Context): AppTheme {
             val accent = readAccent(context)
-            val night = readNightAppearance(context)
             return when (readMode(context)) {
-                MODE_NIGHT -> build(night, accent)
-                MODE_FOLLOW -> if (isSystemDark(context)) build(night, accent)
+                // 当前是 Clear-only 预览：黑夜 / 跟随系统都进入 Clear 自己的深色变体
+                MODE_NIGHT -> build(APPEARANCE_CLEAR_DARK, accent)
+                MODE_FOLLOW -> if (isSystemDark(context)) build(APPEARANCE_CLEAR_DARK, accent)
                     else build(readAppearance(context), accent)
                 else -> build(readAppearance(context), accent)
             }
@@ -241,25 +244,28 @@ data class AppTheme(
             val accentSoft = ACCENT_SOFTS[idx][if (dark) 1 else 0]
 
             // app-craft-clear V5C 天光：自然天光底 + 安静阅读面 + 无色表镜控件
-            if (appearance == APPEARANCE_CLEAR) {
+            if (appearance == APPEARANCE_CLEAR || appearance == APPEARANCE_CLEAR_DARK) {
+                val clearDark = appearance == APPEARANCE_CLEAR_DARK
+                // 深色用文档的晴空蓝 #56AEFF；其它自选强调色沿用亮色档的深色变体
+                val clearAccent = if (clearDark && idx == ACCENT_BLUE) Color.parseColor("#56AEFF") else accent
                 return AppTheme(
                     appearance = appearance,
                     accentId = idx,
-                    bg = Color.parseColor("#F3F5F8"),
-                    card = Color.parseColor("#FFFFFF"),
-                    cardSoft = Color.parseColor("#EEF2F7"),
-                    // V5C 滑块轨道：rgba(15,23,34,0.048)，透出天光而不是实心灰条
-                    track = Color.parseColor("#0C0F1722"),
-                    divider = Color.parseColor("#D9E2EC"),
-                    textPrimary = Color.parseColor("#141B24"),
-                    textSecondary = Color.parseColor("#4E5B6B"),
-                    textTertiary = Color.parseColor("#5A6776"),
-                    accent = accent,
+                    bg = Color.parseColor(if (clearDark) "#0C1016" else "#F3F5F8"),
+                    card = Color.parseColor(if (clearDark) "#181E27" else "#FFFFFF"),
+                    cardSoft = Color.parseColor(if (clearDark) "#222C3B" else "#EEF2F7"),
+                    // V5C：浅色轨道 rgba(15,23,34,.048)，深色轨道 rgba(255,255,255,.06)
+                    track = Color.parseColor(if (clearDark) "#10FFFFFF" else "#0C0F1722"),
+                    divider = Color.parseColor(if (clearDark) "#17D8E8F8" else "#D9E2EC"),
+                    textPrimary = Color.parseColor(if (clearDark) "#F2F5F9" else "#141B24"),
+                    textSecondary = Color.parseColor(if (clearDark) "#A6B2C0" else "#4E5B6B"),
+                    textTertiary = Color.parseColor(if (clearDark) "#7A8694" else "#5A6776"),
+                    accent = clearAccent,
                     accentSoft = accentSoft,
-                    successBg = Color.parseColor("#E4F2EB"),
-                    successText = Color.parseColor("#0B4D39"),
-                    dangerBg = Color.parseColor("#FCEAEA"),
-                    dangerText = Color.parseColor("#A32D2D")
+                    successBg = Color.parseColor(if (clearDark) "#132A23" else "#E4F2EB"),
+                    successText = Color.parseColor(if (clearDark) "#38D29B" else "#0B4D39"),
+                    dangerBg = Color.parseColor(if (clearDark) "#321C1F" else "#FCEAEA"),
+                    dangerText = Color.parseColor(if (clearDark) "#FF6E66" else "#A32D2D")
                 )
             }
 

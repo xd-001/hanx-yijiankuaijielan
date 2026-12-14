@@ -173,6 +173,9 @@ class MainActivity : AppCompatActivity() {
     private var chartRange = 0
     // 外观令牌：背景档位与强调色各自独立，用户爱怎么搭就怎么搭
     private lateinit var palette: AppTheme
+    private val isClearFamily: Boolean
+        get() = palette.appearance == AppTheme.APPEARANCE_CLEAR ||
+            palette.appearance == AppTheme.APPEARANCE_CLEAR_DARK
 
     // 细纸纹颗粒：模拟 feTurbulence 微噪点，去掉纯渐变/纯色的「塑料平滑感」。
     // 只在 onDraw 里用，alpha 按明暗动态压到 1.8% 量级（0x0A~0x14）。
@@ -734,7 +737,7 @@ class MainActivity : AppCompatActivity() {
             val mainPages = page === homePage || page === appsPage ||
                 page === desktopPage || page === settingsPage
             statusFloat.visibility =
-                if (mainPages && palette.appearance != AppTheme.APPEARANCE_CLEAR &&
+                if (mainPages && !isClearFamily &&
                     statusPosition == STATUS_BOTTOM) View.VISIBLE else View.GONE
         }
         if (::bottomNav.isInitialized) {
@@ -988,7 +991,7 @@ class MainActivity : AppCompatActivity() {
         val progress = (abs(dx) / w).coerceIn(0f, 1f)
         from.alpha = 1f - progress * 0.30f
         // Clear 的卡片本身已经足够通透：不整页压暗，否则动画结束会像换了张灰图
-        to.alpha = if (palette.appearance == AppTheme.APPEARANCE_CLEAR) 1f else 0.7f + progress * 0.3f
+        to.alpha = if (isClearFamily) 1f else 0.7f + progress * 0.3f
     }
 
     /**
@@ -1026,7 +1029,7 @@ class MainActivity : AppCompatActivity() {
         val w = widthPx()
         toScroll.visibility = View.VISIBLE
         toScroll.translationX = dir * w
-        toScroll.alpha = if (palette.appearance == AppTheme.APPEARANCE_CLEAR) 1f else 0.7f
+        toScroll.alpha = if (isClearFamily) 1f else 0.7f
 
         toScroll.animate().translationX(0f).alpha(1f).setDuration(220).start()
         fromScroll.animate().translationX(-dir * w).alpha(0f).setDuration(220)
@@ -1064,7 +1067,7 @@ class MainActivity : AppCompatActivity() {
                 .start()
         } else {
             to.animate().translationX(dir * w).alpha(
-                if (palette.appearance == AppTheme.APPEARANCE_CLEAR) 1f else 0.7f
+                if (isClearFamily) 1f else 0.7f
             ).setDuration(160)
                 .withEndAction {
                     to.visibility = View.GONE
@@ -1134,7 +1137,7 @@ class MainActivity : AppCompatActivity() {
             val mainPages = page === homePage || page === appsPage ||
                 page === desktopPage || page === settingsPage
             statusFloat.visibility =
-                if (mainPages && palette.appearance != AppTheme.APPEARANCE_CLEAR &&
+                if (mainPages && !isClearFamily &&
                     statusPosition == STATUS_BOTTOM) View.VISIBLE else View.GONE
         }
         if (::bottomNav.isInitialized) {
@@ -1352,14 +1355,15 @@ class MainActivity : AppCompatActivity() {
         val base = palette.bg
         // app-craft-clear V5C 自然天光底：不跟强调色走，固定极淡蓝/暖象牙/海玻璃青。
         // 这是 Z0，只做空气感；内容卡保持中性安静，不再让彩色光团透过每张卡片。
-        if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+        if (isClearFamily) {
             return object : View(this) {
                 override fun onDraw(canvas: Canvas) {
                     val w = width.toFloat()
                     val h = height.toFloat()
                     if (w <= 0f || h <= 0f) return
                     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-                    canvas.drawColor(Color.parseColor("#EEF3F8"))
+                    val clearDark = palette.appearance == AppTheme.APPEARANCE_CLEAR_DARK
+                    canvas.drawColor(Color.parseColor(if (clearDark) "#0C1016" else "#EEF3F8"))
                     fun sky(cx: Float, cy: Float, rx: Float, ry: Float, color: Int, peak: Int) {
                         canvas.save()
                         canvas.scale(1f, ry / rx, cx, cy)
@@ -1372,16 +1376,23 @@ class MainActivity : AppCompatActivity() {
                         canvas.drawCircle(cx, cy, rx, paint)
                         canvas.restore()
                     }
-                    // 把天光的色浓和范围提一点：卡片变透之后，背景需要有更清楚的冷暖层次
-                    sky(w * 0.12f, h * 0.06f, w * 0.80f, h * 0.46f, 0x66A8E6, 0x57)
-                    sky(w * 0.92f, h * 0.14f, w * 0.74f, h * 0.42f, 0xF0CAA4, 0x4A)
-                    sky(w * 0.22f, h * 0.68f, w * 0.76f, h * 0.46f, 0x66C0A4, 0x38)
-                    sky(w * 0.84f, h * 0.92f, w * 0.68f, h * 0.40f, 0x70AEEA, 0x45)
+                    if (clearDark) {
+                        // V5C 深色画布：深夜炭蓝 #0C1016，只留三团低饱和冷光
+                        sky(w * 0.14f, h * 0.08f, w * 0.88f, h * 0.46f, 0x2E7AD0, 0x33)
+                        sky(w * 0.90f, h * 0.18f, w * 0.76f, h * 0.40f, 0xC08A5C, 0x1A)
+                        sky(w * 0.24f, h * 0.72f, w * 0.82f, h * 0.48f, 0x1C9270, 0x21)
+                    } else {
+                        // 把天光的色浓和范围提一点：卡片变透之后，背景需要有更清楚的冷暖层次
+                        sky(w * 0.12f, h * 0.06f, w * 0.80f, h * 0.46f, 0x66A8E6, 0x57)
+                        sky(w * 0.92f, h * 0.14f, w * 0.74f, h * 0.42f, 0xF0CAA4, 0x4A)
+                        sky(w * 0.22f, h * 0.68f, w * 0.76f, h * 0.46f, 0x66C0A4, 0x38)
+                        sky(w * 0.84f, h * 0.92f, w * 0.68f, h * 0.40f, 0x70AEEA, 0x45)
+                    }
                     // V5C：1.8% 细纸纹颗粒，消掉纯渐变的塑料平滑感
                     paint.shader = android.graphics.BitmapShader(
                         grainBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT
                     )
-                    paint.alpha = 5
+                    paint.alpha = if (clearDark) 3 else 5
                     canvas.drawRect(0f, 0f, w, h, paint)
                 }
             }
@@ -1497,7 +1508,7 @@ class MainActivity : AppCompatActivity() {
         rimTop: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x30 else 0xFF),
         rimLeft: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x1E else 0xD8)
     ): android.graphics.drawable.Drawable {
-        if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+        if (isClearFamily) {
             // Z1 安静阅读卡（V5C）：近实心浅纸面 + 1px 微暗边，不加塑料高光棱、不叠粗白渐变。
             return android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = dpToPx(radiusDp).toFloat()
@@ -1534,7 +1545,7 @@ class MainActivity : AppCompatActivity() {
      * V5C 无色切割版近透明，不再把内容卡的彩色渐变拿来当导航底。
      */
     private fun liquidChrome(radiusDp: Float): android.graphics.drawable.Drawable {
-        if (palette.appearance != AppTheme.APPEARANCE_CLEAR) return glassCard(radiusDp)
+        if (!isClearFamily) return glassCard(radiusDp)
         val fill = if (palette.isDark) Color.argb(0xB0, 26, 32, 42)
             else Color.argb(0xBA, 255, 255, 255)
         return roundedGlass(
@@ -1662,7 +1673,7 @@ class MainActivity : AppCompatActivity() {
      * 之前是四个纯 TextView，点下去除了翻页没有任何反馈。
      */
     private fun buildBottomNav(): View {
-        val craftClear = palette.appearance == AppTheme.APPEARANCE_CLEAR
+        val craftClear = isClearFamily
         val nav = JellySegments(this).apply {
             labels = listOf("统计", "图标", "桌面", "设置")
             equalWeights = true
@@ -1674,10 +1685,10 @@ class MainActivity : AppCompatActivity() {
             trackColor = if (craftClear) Color.TRANSPARENT else alphaOf(palette.card, 217)
             trackRadiusDp = 24f
             thumbColor = if (craftClear) {
-                if (palette.isDark) Color.argb(0x25, 255, 255, 255) else Color.argb(0xC7, 255, 255, 255)
+                if (palette.isDark) Color.argb(0x1C, 255, 255, 255) else Color.argb(0xC7, 255, 255, 255)
             } else palette.accentSoft
             thumbRadiusDp = 20f
-            textColorOn = if (craftClear) ensureReadable(palette.accent) else palette.accent
+            textColorOn = if (craftClear && !palette.isDark) ensureReadable(palette.accent) else palette.accent
             textColorOff = palette.textSecondary
             rimLightAlpha = if (palette.isDark) 0 else 1
             setSelectionImmediate(0)
@@ -5082,13 +5093,15 @@ class MainActivity : AppCompatActivity() {
         clearStatusPill = null
 
         // app-craft-clear：顶部日期胶囊 + 右侧运行态胶囊、问候与「今天」大标题
-        if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+        if (isClearFamily) {
             val nowCal = java.util.Calendar.getInstance()
             val week = arrayOf("周日", "周一", "周二", "周三", "周四", "周五", "周六")
             val dateText = "${nowCal.get(java.util.Calendar.MONTH) + 1}月" +
                 "${nowCal.get(java.util.Calendar.DAY_OF_MONTH)}日 ${week[nowCal.get(java.util.Calendar.DAY_OF_WEEK) - 1]}"
             val hour = nowCal.get(java.util.Calendar.HOUR_OF_DAY)
             val greeting = when { hour < 12 -> "上午好"; hour < 18 -> "下午好"; else -> "晚上好" }
+            val pillBg = if (palette.isDark) Color.argb(0xC7, 24, 33, 46)
+                else Color.argb(0xBD, 255, 255, 255)
 
             val headerRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -5099,7 +5112,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 12.5f
                 setTextColor(palette.textPrimary)
                 setTypeface(null, android.graphics.Typeface.BOLD)
-                background = roundedBg(Color.argb(0xBD, 255, 255, 255), 18f)
+                background = roundedBg(pillBg, 18f)
                 setPadding(dpToPx(14f), dpToPx(7f), dpToPx(14f), dpToPx(8f))
             }
             headerRow.addView(datePill, LinearLayout.LayoutParams(
@@ -5111,7 +5124,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 12.5f
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 setTextColor(palette.accent)
-                background = roundedBg(Color.argb(0xBD, 255, 255, 255), 18f)
+                background = roundedBg(pillBg, 18f)
                 setPadding(dpToPx(14f), dpToPx(7f), dpToPx(14f), dpToPx(8f))
                 setOnClickListener { toggleService() }
             }
@@ -5143,10 +5156,10 @@ class MainActivity : AppCompatActivity() {
         val heroCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(20f), dpToPx(18f), dpToPx(20f), dpToPx(18f))
-            background = if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
-                ClearHeroDrawable(dpToPx(24f).toFloat())
+            background = if (isClearFamily) {
+                ClearHeroDrawable(dpToPx(24f).toFloat(), palette.isDark)
             } else glassCard(24f)
-            if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+            if (isClearFamily) {
                 elevation = dpToPx(2f).toFloat()
             }
         }
@@ -5325,7 +5338,7 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dpToPx(4f) }
-        if (palette.appearance == AppTheme.APPEARANCE_CLEAR) {
+        if (isClearFamily) {
             statusFloat.removeAllViews()
             statusFloat.visibility = View.GONE
         } else if (statusPosition == STATUS_TOP) {
