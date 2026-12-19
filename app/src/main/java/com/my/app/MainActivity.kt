@@ -144,9 +144,13 @@ class MainActivity : AppCompatActivity() {
     /** 存储键前缀随套切换 */
     private fun slotKey(i: Int) = if (deskSet == 0) "wide_slot_$i" else "tall_slot_$i"
 
-    /** 当前那套桌面（横/竖）实际能显示的格子数；槽位池上限 30 */
-    private fun widgetDisplayCapacity(): Int =
-        minOf(if (deskSet == 0) widgetCols * widgetRows else tallCols * tallRows, 30)
+    /** 当前那套桌面（横/竖）实际能显示的格子数；槽位池上限 30。实时读 prefs，不用可能过期的内存缓存 */
+    private fun widgetDisplayCapacity(): Int {
+        val p = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val cols = if (deskSet == 1) p.getInt("tall_cols", 3).coerceIn(1, 3) else p.getInt("widget_cols", 7).coerceIn(2, 10)
+        val rows = if (deskSet == 1) p.getInt("tall_rows", 10).coerceIn(1, 10) else p.getInt("widget_rows", 3).coerceIn(1, 10)
+        return minOf(cols * rows, 30)
+    }
 
     /** 按当前 deskSet 重新读一遍槽位（切换横竖、保存后调用） */
     private fun loadWidgetSlots() {
@@ -516,10 +520,10 @@ class MainActivity : AppCompatActivity() {
         maybeShowOnboarding()
 
         appsPage.addView(TextView(this).apply {
-            text = "编辑应用与排序"
-            textSize = 20f
+            text = "图标与排序"
+            textSize = 18f
             setTextColor(palette.textPrimary)
-            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL), android.graphics.Typeface.NORMAL)
             setPadding(0, 10, 0, 8)
         })
 
@@ -641,7 +645,7 @@ class MainActivity : AppCompatActivity() {
         }
         // 点击震动已移到设置页；隐藏系统/已添加位置/列表排序移进了极速多选的工具条
         val btnHideApps = Button(this).apply {
-            text = "把不想看到的 App 关进黑名单"
+            text = "隐藏不用的应用"
             setTextColor(palette.textSecondary)
             setBackgroundColor(palette.track)
             val params = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -658,7 +662,7 @@ class MainActivity : AppCompatActivity() {
         // 一周没怎么用的应用：日均 < 1 次（一周总数 < 7）
         idleAppsCard()?.let { appsPage.addView(it) }
 
-        appsPage.addView(TextView(this).apply { text = "已选队列（长按置顶，行尾换图标或删除）："; textSize = 15f; setPadding(0, 30, 0, 10); setTextColor(palette.textSecondary) })
+        appsPage.addView(TextView(this).apply { text = "已选队列"; textSize = 13f; setPadding(0, 24, 0, 8); setTextColor(palette.textSecondary) })
 
         selectedListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 20, 0, 0) }
         appsPage.addView(selectedListContainer)
@@ -1928,11 +1932,13 @@ class MainActivity : AppCompatActivity() {
      */
     private fun buildDesktopPage() {
         desktopPage.removeAllViews()
+        // 先让插件按真实尺寸重测一次，把 widget_cols/rows 校准成实际值，再画预览
+        runCatching { WidgetUpdater.refreshAll(this) }
 
         desktopPage.addView(TextView(this).apply {
             text = "桌面文件夹"
-            textSize = 20f
-            setTypeface(null, android.graphics.Typeface.BOLD)
+            textSize = 18f
+            setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL), android.graphics.Typeface.NORMAL)
             setTextColor(palette.textPrimary)
             setPadding(0, 8, 0, 2)
         })
@@ -1959,9 +1965,13 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, dpToPx(8f), 0, dpToPx(8f))
                 setOnClickListener {
                     if (deskSet == i) return@setOnClickListener
-                    deskSet = i
+                    // 必须先按「旧 deskSet」落盘，再切 —— 旧顺序会按新 deskSet 的 slotKey 写盘，
+                    // 把这套槽位写进另一套（横竖两套变同一套的老 bug）
                     saveData()
+                    deskSet = i
                     loadWidgetSlots()
+                    getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                        .putInt("desk_set", deskSet).apply()
                     buildDesktopPage()
                 }
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -2211,18 +2221,26 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dpToPx(6f), 0, dpToPx(6f))
         })
         val capacity = widgetDisplayCapacity()
+        val listPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val listedCleared = listPrefs.getBoolean(if (deskSet == 1) "slot_empty_tall" else "slot_empty_wide", false)
         val ordered = NotifyCore.desktopRawSelection(this)
         val slotBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (i in 0 until capacity) {
-            // 映射优先；没单独指定过的位置，按当前排序结果兜底
-            val pkg = widgetSlots.getOrNull(i) ?: ordered.getOrNull(i)
-            slotBox.addView(
-                desktopSlotRow(i, pkg),
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dpToPx(6f) }
-            )
+        if (!listedCleared) {
+            val mergedList = (0 until capacity).map { i ->
+                widgetSlots.getOrNull(i) ?: ordered.getOrNull(i)
+            }
+            // 和预览/上墙同一套：按频率排时这里也按频率展示（常用排后）
+            val shownList = NotifyCore.sortDesktopForDisplay(this, mergedList)
+            for (i in 0 until capacity) {
+                val pkg = shownList.getOrNull(i) ?: continue   // 空位不渲染空壳行
+                slotBox.addView(
+                    desktopSlotRow(i, pkg),
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dpToPx(6f) }
+                )
+            }
         }
         desktopPage.addView(slotBox)
     }
@@ -2897,9 +2915,9 @@ class MainActivity : AppCompatActivity() {
         settingsGroupBox = null
         settingsPage.addView(TextView(this).apply {
             text = "设置"
-            textSize = 20f
+            textSize = 18f
             setTextColor(palette.textPrimary)
-            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL), android.graphics.Typeface.NORMAL)
             setPadding(0, 8, 0, 4)
         })
 
@@ -3949,31 +3967,45 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpToPx(5f), dpToPx(5f), dpToPx(5f), dpToPx(5f))
             applyWidgetPreviewBg(this)
         }
-        // 按实际配置取：槽位映射优先，没配过的位置用通知栏顺序兜底
-        val ordered = NotifyCore.desktopRawSelection(this)
-        // 预览要跟当前编辑的那一套对齐：横竖都按实际拉伸出的行列（WidgetUpdater 写回）
+        // 预览要跟当前编辑的那一套对齐：横竖都按实际拉伸出的行列（WidgetUpdater 实测写回）。
+        // 直接读 prefs：内存缓存会被 saveData 旧值污染（widget_cols 卡 7 / 行 4 → 预览 4 行、桌面 3 行）
         val tallMode = if (forTall >= 0) forTall == 1 else deskSet == 1
-        val pvCols = if (!tallMode) widgetCols else tallCols
-        val pvRows = if (!tallMode) widgetRows else tallRows
-        val capacity = pvCols * pvRows
-        // 明确指定横/竖的预览（统计页那两张卡）直接读那一套槽位：
-        // widgetSlots 只装着「当前在编辑的那套」，竖版卡拿它画图就是「竖版没变」的病根
-        val slotPrefix = if (forTall == 1) "tall_slot_" else if (forTall == 0) "wide_slot_" else null
         val slotPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val pvCols = if (tallMode) slotPrefs.getInt("tall_cols", 3).coerceIn(1, 3)
+            else slotPrefs.getInt("widget_cols", 7).coerceIn(2, 10)
+        val pvRows = if (tallMode) slotPrefs.getInt("tall_rows", 10).coerceIn(1, 10)
+            else slotPrefs.getInt("widget_rows", 3).coerceIn(1, 10)
+        // 槽位池上限 30：物理最多 30 格（横版 10×3 / 竖版 3×10），多于 30 行不虚增空位
+        val capacity = minOf(pvCols * pvRows, 30)
+        // 显式清空过的这套：空预览，不再拿通知栏顺序兜底
+        val clearedPreview = slotPrefs.getBoolean(if (tallMode) "slot_empty_tall" else "slot_empty_wide", false)
+        val ordered = NotifyCore.desktopRawSelection(this)
+        // 明确指定横/竖的预览（统计页那两张卡）直接读那一套槽位
+        val slotPrefix = if (forTall == 1) "tall_slot_" else if (forTall == 0) "wide_slot_" else null
         val mergedRaw = (0 until capacity).map { i ->
-            val fromPref = if (slotPrefix != null) slotPrefs.getString(slotPrefix + i, null)
-                else widgetSlots.getOrNull(i)
-            fromPref ?: ordered.getOrNull(i)
+            if (clearedPreview) null
+            else {
+                val fromPref = if (slotPrefix != null) slotPrefs.getString(slotPrefix + i, null)
+                    else widgetSlots.getOrNull(i)
+                fromPref ?: ordered.getOrNull(i)
+            }
         }
         // 只对桌面的槽位做独立频率排序；通知栏的排序完全不受影响
         val merged = NotifyCore.sortDesktopForDisplay(this, mergedRaw)
+        // 拿不到图标的格子（应用卸载/图标失败）等同空位：和上墙同规则不占行
+        val cellDrawable = merged.map { pkg ->
+            if (pkg == null) null
+            else if (QuickActions.isAction(pkg)) QuickActions.drawable(this, pkg)
+            else IconCache.getWithOverride(this, AppCloner.realPkg(pkg))
+        }
+        val effective = merged.indices.map { if (cellDrawable[it] != null) merged[it] else null }
         // 摆位和上墙同规则：连续铺满就均分行，手动留过空洞照原位
-        val lastIdx = merged.indexOfLast { it != null }
-        val hasHoles = lastIdx > 0 && merged.subList(0, lastIdx).any { it == null }
+        val lastIdx = effective.indexOfLast { it != null }
+        val hasHoles = lastIdx > 0 && effective.subList(0, lastIdx).any { it == null }
         val rowsData: List<List<Int>> = if (hasHoles) {
             (0 until pvRows).map { r -> (0 until pvCols).map { c -> r * pvCols + c } }
         } else {
-            val filled = merged.count { it != null }
+            val filled = effective.count { it != null }
             val used = minOf(pvRows, (filled + pvCols - 1) / pvCols).coerceAtLeast(1)
             val perRow = (filled + used - 1) / used
             (0 until used).map { r ->
@@ -4009,17 +4041,10 @@ class MainActivity : AppCompatActivity() {
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     setPadding(dpToPx(2f), dpToPx(2f), dpToPx(2f), dpToPx(2f))
                 }
-                val pkg = merged.getOrNull(idx)
-                if (pkg != null && idx < capacity) {
-                    val d = if (QuickActions.isAction(pkg)) {
-                        QuickActions.drawable(this, pkg)
-                    } else {
-                        IconCache.getWithOverride(this, AppCloner.realPkg(pkg))
-                    }
-                    if (d != null) cell.setImageDrawable(d) else cell.visibility = View.INVISIBLE
-                } else {
-                    cell.visibility = View.INVISIBLE
-                }
+                val pkg = effective.getOrNull(idx)
+                val d = cellDrawable.getOrNull(idx)
+                val emptyCell = pkg == null || d == null || idx >= capacity
+                if (!emptyCell) cell.setImageDrawable(d) else cell.visibility = View.INVISIBLE
                 // 长按拖动 = 和另一格交换（只改插件槽位，不动通知栏顺序）。
                 // 只有桌面页那张能拖：它编辑的就是当前这一套，统计页的横/竖预览卡拖了会改到另一套去
                 cell.tag = idx
@@ -4051,7 +4076,8 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-                rowBox.addView(cell, LinearLayout.LayoutParams(0, dpToPx(rowHDp), 1f))
+                // 空位权重 0 不占宽度，免得把有图标的格子挤偏
+                rowBox.addView(cell, LinearLayout.LayoutParams(0, dpToPx(rowHDp), if (emptyCell) 0f else 1f))
             }
             box.addView(
                 rowBox,
@@ -4060,7 +4086,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         // 空的时候给个提示，别让人对着白板发愣
-        if (merged.all { it == null }) {
+        if (effective.all { it == null }) {
             box.addView(TextView(this).apply {
                 text = "还没选应用"
                 textSize = 10f
@@ -4378,8 +4404,10 @@ class MainActivity : AppCompatActivity() {
                 else -> list.sortedBy { it.label.lowercase() }
             }
             return when (addedPosition) {
-                1 -> byDim.sortedByDescending { picked.contains(it.id) }
-                2 -> byDim.sortedBy { picked.contains(it.id) }
+                // 「已添加应用的位置」= 把【另一处已选】的应用排到最前/最后（只影响列表顺序）。
+                // 不是把别处应用搬进本处已选（用户 2026-12-14 明确纠正）
+                1 -> byDim.sortedByDescending { otherSide.contains(it.id) }
+                2 -> byDim.sortedBy { otherSide.contains(it.id) }
                 else -> byDim
             }
         }
@@ -4457,11 +4485,11 @@ class MainActivity : AppCompatActivity() {
                         mask.setBackgroundColor(Color.parseColor("#88E53935"))
                         tvName.setTextColor(Color.parseColor("#E53935"))
                     }
-                    // 只有本处有：绿色蒙版
+                    // 只有一处有：绿色（名字绿 + 本处再叠一层轻绿蒙版）
                     on -> {
                         mask.visibility = View.VISIBLE
                         mask.setBackgroundColor(Color.parseColor("#884CAF50"))
-                        tvName.setTextColor(palette.accent)
+                        tvName.setTextColor(Color.parseColor("#4CAF50"))
                     }
                     // 只有另一处有：绿色文字（说明那边已经用上了）
                     other -> {
@@ -4589,12 +4617,25 @@ class MainActivity : AppCompatActivity() {
                     .setMessage(if (toWidget) "会清掉桌面全部 $capacity 个格子。\n\n清空后没法撤销。" else "会清掉通知栏全部应用。")
                     .setPositiveButton("清空") { _, _ ->
                         picked.clear()
-                        if (!toWidget) {
+                        if (toWidget) {
+                            // 显式清空：写 slot_empty_* 标记 + 清掉这套槽位 + 落盘 + 让插件下发空视图。
+                            // 没有标记的话预览/上墙会拿通知栏顺序兜底，看着「清不掉」
+                            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                                .putBoolean(if (isTall) "slot_empty_tall" else "slot_empty_wide", true).apply()
+                            for (i in widgetSlots.indices) widgetSlots[i] = null
+                            saveData()
+                            WidgetUpdater.refreshAll(this)
+                            buildDesktopPage()
+                        } else {
                             selectedApps.clear()
                             saveData()
                             refreshUI()
                             NotifyCore.refreshNow(this)
                         }
+                        // 弹窗还开着：立刻把勾和颜色刷掉，不用关掉重开
+                        rebuildRows()
+                        refreshCounter()
+                        adapter.notifyDataSetChanged()
                         Toast.makeText(this, "已清空", Toast.LENGTH_SHORT).show()
                     }
                     .setNegativeButton("取消", null)
@@ -4607,6 +4648,9 @@ class MainActivity : AppCompatActivity() {
                     for (i in widgetSlots.indices) {
                         widgetSlots[i] = list.getOrNull(i)
                     }
+                    // 保存成空 = 显式清空；保存了内容就撤掉清空标记
+                    getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                        .putBoolean(if (isTall) "slot_empty_tall" else "slot_empty_wide", list.isEmpty()).apply()
                     saveData()
                     WidgetUpdater.refreshAll(this)
                     buildDesktopPage()
@@ -6967,14 +7011,12 @@ class MainActivity : AppCompatActivity() {
             .putBoolean("widget_bg_dark", widgetBgDark)
             .putInt("widget_bg_color", widgetBgColor)
             .putInt("widget_bg_alpha", widgetAlpha)
-            .putInt("widget_cols", widgetCols)
             .putInt("picker_sort", pickerSort)
             .putInt("added_position", addedPosition)
             .putBoolean("hide_system_apps", hideSystemApps)
             .putBoolean("desk_hide_system", deskHideSystem)
             .putInt("desk_picker_sort", deskPickerSort)
             .putBoolean("widget_follow_notify", widgetFollowNotify)
-            .putInt("widget_rows", widgetRows)
             .putString("card_order", cardOrder.joinToString(","))
             .also { ed ->
                 for (i in widgetSlots.indices) {

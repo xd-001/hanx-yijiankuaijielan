@@ -128,6 +128,11 @@ object WidgetUpdater {
             if (rows != slotPrefs.getInt("widget_rows", 3)) {
                 slotPrefs.edit().putInt("widget_rows", rows).apply()
             }
+            // 列数也要写回！之前只写行数，widget_cols 一直停在默认 7，
+            // 插件实际 10 列 → App 预览按 7 列排出 4 行、桌面是 10 列 3 行
+            if (cols != slotPrefs.getInt("widget_cols", 10)) {
+                slotPrefs.edit().putInt("widget_cols", cols).apply()
+            }
         } else {
             if (rows != slotPrefs.getInt("tall_rows", MAX_ROWS)) {
                 slotPrefs.edit().putInt("tall_rows", rows).apply()
@@ -147,12 +152,14 @@ object WidgetUpdater {
             }
         }
         val slotKeyPrefix = if (wide) "wide_slot" else "tall_slot"
+        // 显式清空标记：用户在多选里清空过这套 → 空就是空，不许拿通知栏顺序兜底
+        val explicitlyEmpty = slotPrefs.getBoolean(if (wide) "slot_empty_wide" else "slot_empty_tall", false)
         val fallback = selectedApps(context)
         val rawSlots = ArrayList<String?>(capacity)
         for (i in 0 until capacity) {
             // 横竖各存一套：横版读 wide_slot_*，竖版读 tall_slot_*
             val configured = slotPrefs.getString("${slotKeyPrefix}_$i", null)
-            rawSlots.add(configured ?: fallback.getOrNull(i))
+            rawSlots.add(if (explicitlyEmpty) configured else (configured ?: fallback.getOrNull(i)))
         }
         // 桌面自己的排序（与通知栏独立）：按频率排时只影响上墙顺序，不写回槽位
         val apps = NotifyCore.sortDesktopForDisplay(context, rawSlots)
@@ -164,7 +171,7 @@ object WidgetUpdater {
         )
         // 一个格子都没内容就不下发：宁可保留上一版图标，
         // 也不能把插件推成空白（服务刚被杀时最容易读成空）
-        if (filled == 0) {
+        if (filled == 0 && !explicitlyEmpty) {
             throw IllegalStateException("no filled slots, keep last known good view")
         }
 
