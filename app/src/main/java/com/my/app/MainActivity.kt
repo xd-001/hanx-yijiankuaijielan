@@ -87,6 +87,8 @@ class MainActivity : AppCompatActivity() {
     /** 统计页的档位条与来源切换：果冻滑块分段控件（JellySegments） */
     private lateinit var segRanges: JellySegments
     private lateinit var segSource: JellySegments
+    /** 第二屏折线图上的时间档（和首屏档位条同款、双向同步） */
+    private lateinit var segChartRange: JellySegments
     private lateinit var rankContainer: LinearLayout
     /** 占比环形图与它的图例 */
     private var donutView: DonutChartView? = null
@@ -2190,7 +2192,8 @@ class MainActivity : AppCompatActivity() {
                 text = "底板"
                 textSize = 13f
                 setTextColor(palette.textPrimary)
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            })
+            // 白/黑 放左边：右边留给可拖动的悬浮圆钮（之前右对齐正好被它压住点不到）
             addView(segmentControl(listOf("白", "黑"), if (bgIsBlack) 1 else 0) { which, _ ->
                 afterJelly {
                     widgetBgColor = if (which == 1) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
@@ -2203,7 +2206,10 @@ class MainActivity : AppCompatActivity() {
                 hPadDp = 16f
                 vPadDp = 6f
                 textSizeSp = 12f
-            })
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dpToPx(12f) })
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
         }
         appearanceCard.addView(bgPickRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -5398,6 +5404,7 @@ class MainActivity : AppCompatActivity() {
                 barsLimit = 8
                 rankExpanded = false
                 setSelection(which)
+                if (::segChartRange.isInitialized) segChartRange.setSelection(which)
                 updateDashboard()
             }
         }
@@ -5630,6 +5637,32 @@ class MainActivity : AppCompatActivity() {
         titleRow.addView(tvChartScope)
         chartCard.addView(titleRow)
 
+        // 时间档切换：和首屏那条同款（今日/8 小时/7 天/一个月/全部），两条双向同步；
+        // 放第二屏最下面（按应用排名之后），不塞进折线图卡片里
+        segChartRange = JellySegments(this).apply {
+            labels = listOf("今日", "8 小时", "7 天", "一个月", "全部")
+            equalWeights = true
+            outerPadDp = 4f
+            vPadDp = 8f
+            textSizeSp = 12f
+            trackColor = controlTrack
+            trackRadiusDp = 18f
+            thumbColor = controlThumb
+            thumbRadiusDp = 14f
+            thumbStrokeColor = palette.divider
+            textColorOn = palette.textPrimary
+            textColorOff = palette.textSecondary
+            boldOn = true
+            setSelectionImmediate(rangeToSegIndex(chartRange))
+            onPickChanged = { which ->
+                chartRange = segIndexToRange(which)
+                barsLimit = 8
+                rankExpanded = false
+                setSelection(which)
+                if (::segRanges.isInitialized) segRanges.setSelection(which)
+                updateDashboard()
+            }
+        }
         chartView = UsageChartView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(124f))
             setColors(palette.accent, palette.accentSoft, palette.textSecondary)
@@ -5662,6 +5695,12 @@ class MainActivity : AppCompatActivity() {
         homeSlotViews[1].addView(
             barCardLocal,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        // 时间档切换放到第二屏最下面（按应用排名之后），和图表卡片分开
+        homeSlotViews[1].addView(
+            segChartRange,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(42f))
+                .apply { topMargin = dpToPx(18f) }
         )
 
         // 状态卡：Clear 用顶部左侧日期/右侧状态胶囊承载；其它主题沿用原状态卡设置
@@ -5756,6 +5795,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSegments() {
         if (::segRanges.isInitialized) segRanges.setSelection(rangeToSegIndex(chartRange))
+        if (::segChartRange.isInitialized) segChartRange.setSelection(rangeToSegIndex(chartRange))
         if (::segSource.isInitialized) segSource.setSelection(statSource.coerceIn(0, 2))
     }
 
