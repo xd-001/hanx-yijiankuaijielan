@@ -370,6 +370,8 @@ class MainActivity : AppCompatActivity() {
             base.toIntArray()
         } else intArrayOf(0, 1, 2, 3, 4, 5)
         loadWidgetSlots()
+        // 自愈：老版本可能留下「标记说竖版/横版已清空、槽位却有内容」的脏状态，按真实内容纠回
+        NotifyCore.healSlotEmptyFlags(prefs)
         val savedApps = prefs.getString("selected_apps", "") ?: ""
         if (savedApps.isNotEmpty()) {
             selectedApps.addAll(savedApps.split(","))
@@ -2266,7 +2268,7 @@ class MainActivity : AppCompatActivity() {
         })
         val capacity = widgetDisplayCapacity()
         val listPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        val listedCleared = listPrefs.getBoolean(if (deskSet == 1) "slot_empty_tall" else "slot_empty_wide", false)
+        val listedCleared = NotifyCore.isSlotSetExplicitlyEmpty(listPrefs, deskSet == 0)
         val ordered = NotifyCore.desktopRawSelection(this)
         val slotBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (!listedCleared) {
@@ -4026,7 +4028,7 @@ class MainActivity : AppCompatActivity() {
         // 槽位池上限 30：物理最多 30 格（横版 10×3 / 竖版 3×10），多于 30 行不虚增空位
         val capacity = minOf(pvCols * pvRows, 30)
         // 显式清空过的这套：空预览，不再拿通知栏顺序兜底
-        val clearedPreview = slotPrefs.getBoolean(if (tallMode) "slot_empty_tall" else "slot_empty_wide", false)
+        val clearedPreview = NotifyCore.isSlotSetExplicitlyEmpty(slotPrefs, !tallMode)
         val ordered = NotifyCore.desktopRawSelection(this)
         // 明确指定横/竖的预览（统计页那两张卡）直接读那一套槽位
         val slotPrefix = if (forTall == 1) "tall_slot_" else if (forTall == 0) "wide_slot_" else null
@@ -4188,6 +4190,8 @@ class MainActivity : AppCompatActivity() {
         widgetCols = prefs.getInt("widget_slots_backup_cols", widgetCols).coerceIn(2, 10)
         widgetRows = prefs.getInt("widget_slots_backup_rows", widgetRows).coerceIn(1, 10)
         saveData()
+        // 还原后按快照内容同步标记：还原出内容 → 撤掉清空标记；快照本来就是空 → 明确记为空
+        NotifyCore.syncSlotEmptyFlag(prefs, deskSet == 0)
         WidgetUpdater.refreshAll(this)
         buildDesktopPage()
         Toast.makeText(this, "已还原（$count 个格子）", Toast.LENGTH_SHORT).show()
@@ -4243,6 +4247,8 @@ class MainActivity : AppCompatActivity() {
             widgetSlots[i] = if (v.isEmpty() || v == "null") null else v
         }
         saveData()
+        // 载入存档后同步清空标记：存档有内容 → 撤掉旧标记；空存档 → 记为空
+        NotifyCore.syncSlotEmptyFlag(getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE), deskSet == 0)
         WidgetUpdater.refreshAll(this)
         buildDesktopPage()
         Toast.makeText(this, "已切到「${obj.optString("name")}」", Toast.LENGTH_SHORT).show()
@@ -4342,6 +4348,8 @@ class MainActivity : AppCompatActivity() {
         }
         widgetSlots[empty] = actionId
         saveData()
+        // 往「已清空」的一套里放进第一个动作 → 不再算空，撤掉清空标记
+        NotifyCore.syncSlotEmptyFlag(getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE), deskSet == 0)
         WidgetUpdater.refreshAll(this)
         buildDesktopPage()
         Toast.makeText(
@@ -4378,6 +4386,8 @@ class MainActivity : AppCompatActivity() {
             widgetSlots[i] = if (i < capacity) ordered.getOrNull(i) else null
         }
         saveData()
+        // 槽位刚被重新灌满：撤掉这套的「显式清空」标记，否则列表/预览仍显示空
+        NotifyCore.syncSlotEmptyFlag(getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE), deskSet == 0)
         WidgetUpdater.refreshAll(this)
         buildDesktopPage()
         Toast.makeText(this, "已按通知栏顺序填好", Toast.LENGTH_SHORT).show()
@@ -4742,6 +4752,8 @@ class MainActivity : AppCompatActivity() {
         widgetSlots[from] = widgetSlots[to]
         widgetSlots[to] = tmp
         saveData()
+        // 交换前可能把通知栏顺序固化进了空格 → 有内容就撤掉清空标记
+        NotifyCore.syncSlotEmptyFlag(getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE), deskSet == 0)
         WidgetUpdater.refreshAll(this)
         buildDesktopPage()
     }
@@ -7355,6 +7367,8 @@ class MainActivity : AppCompatActivity() {
             base.toIntArray()
         } else intArrayOf(0, 1, 2, 3, 4, 5)
         loadWidgetSlots()
+        // 自愈：同 onCreate 首段，按槽位真实内容纠正滞留的清空标记
+        NotifyCore.healSlotEmptyFlags(prefs)
         fun splitPref(key: String) = (prefs.getString(key, "") ?: "")
             .split(",").filter { it.isNotEmpty() }
         selectedApps.clear(); selectedApps.addAll(splitPref("selected_apps"))

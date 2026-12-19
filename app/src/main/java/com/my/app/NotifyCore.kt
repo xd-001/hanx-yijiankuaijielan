@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
@@ -86,6 +87,54 @@ object NotifyCore {
     private val BOOL_CONFIG_KEYS = setOf("paging_enabled", "user_stopped")
     private val STR_CONFIG_KEYS = setOf("selected_apps", "hidden_apps", "pinned_apps")
     private val CONFIG_KEYS = INT_CONFIG_KEYS + BOOL_CONFIG_KEYS + STR_CONFIG_KEYS
+
+    // ---------- 桌面槽位「显式清空」标记（slot_empty_wide / slot_empty_tall） ----------
+    // 标记只表示「这套槽位被用户显式清空过」，用来禁止拿通知栏顺序兜底。
+    // 坑：后来「从通知栏复制 / 还原上一次配置 / 载入配置存档 / 往空格放动作」会把槽位重新填上，
+    // 但旧代码没把标记撤掉 → 标记说空、槽位是满的：App 内列表/预览显示空，桌面控件却还在画旧图标。
+    // 统一口径：以槽位真实内容为准 —— 「标记为 true 且 30 格全空」才算显式清空。
+    const val SLOT_POOL_SIZE = 30
+
+    private fun slotPrefix(wide: Boolean) = if (wide) "wide_slot_" else "tall_slot_"
+    private fun slotEmptyKey(wide: Boolean) = if (wide) "slot_empty_wide" else "slot_empty_tall"
+
+    /** 某套桌面槽位是否真正「显式清空」：标记为 true 且 30 格全空。所有读标记的地方都走这里 */
+    fun isSlotSetExplicitlyEmpty(prefs: SharedPreferences, wide: Boolean): Boolean {
+        if (!prefs.getBoolean(slotEmptyKey(wide), false)) return false
+        val prefix = slotPrefix(wide)
+        for (i in 0 until SLOT_POOL_SIZE) {
+            if (!prefs.getString(prefix + i, null).isNullOrEmpty()) return false
+        }
+        return true
+    }
+
+    /** 槽位写完（复制 / 还原 / 存档 / 放动作 / 交换）后同步标记：有内容 → false，全空 → true */
+    fun syncSlotEmptyFlag(prefs: SharedPreferences, wide: Boolean) {
+        val prefix = slotPrefix(wide)
+        val hasContent = (0 until SLOT_POOL_SIZE).any { !prefs.getString(prefix + it, null).isNullOrEmpty() }
+        val key = slotEmptyKey(wide)
+        if (prefs.getBoolean(key, false) != !hasContent) {
+            prefs.edit().putBoolean(key, !hasContent).apply()
+        }
+    }
+
+    /**
+     * 升级自愈：老版本留下的「标记 true 但槽位有内容」→ 以槽位内容为准把标记纠回 false。
+     * 两套（横/竖）都扫一遍，不依赖当前 deskSet；返回是否做了纠正。
+     */
+    fun healSlotEmptyFlags(prefs: SharedPreferences): Boolean {
+        var healed = false
+        for (wide in booleanArrayOf(true, false)) {
+            if (!prefs.getBoolean(slotEmptyKey(wide), false)) continue
+            val prefix = slotPrefix(wide)
+            val hasContent = (0 until SLOT_POOL_SIZE).any { !prefs.getString(prefix + it, null).isNullOrEmpty() }
+            if (hasContent) {
+                prefs.edit().putBoolean(slotEmptyKey(wide), false).apply()
+                healed = true
+            }
+        }
+        return healed
+    }
 
     private val refreshHandler = Handler(Looper.getMainLooper())
     private var refreshPending = false

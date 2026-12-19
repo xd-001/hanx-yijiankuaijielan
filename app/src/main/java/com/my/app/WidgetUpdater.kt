@@ -152,8 +152,9 @@ object WidgetUpdater {
             }
         }
         val slotKeyPrefix = if (wide) "wide_slot" else "tall_slot"
-        // 显式清空标记：用户在多选里清空过这套 → 空就是空，不许拿通知栏顺序兜底
-        val explicitlyEmpty = slotPrefs.getBoolean(if (wide) "slot_empty_wide" else "slot_empty_tall", false)
+        // 显式清空：标记为 true 且 30 格全空 → 空就是空，不许拿通知栏顺序兜底。
+        // 标记 true 但槽位有内容（老版本复制/还原后没撤标记的脏状态）以内容为准，不按清空处理
+        val explicitlyEmpty = NotifyCore.isSlotSetExplicitlyEmpty(slotPrefs, wide)
         val fallback = selectedApps(context)
         val rawSlots = ArrayList<String?>(capacity)
         for (i in 0 until capacity) {
