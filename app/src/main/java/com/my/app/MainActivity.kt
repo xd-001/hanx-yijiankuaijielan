@@ -553,26 +553,32 @@ class MainActivity : AppCompatActivity() {
                 .apply { topMargin = dpToPx(4f) }
         )
 
-        appsPage.addView(TextView(this).apply { text = "每行显示几个图标（4 ~ 10 个）"; textSize = 14f; setPadding(0, 24, 0, 10); setTextColor(palette.textSecondary) })
-        val seekBar = SeekBar(this).apply {
-            max = 6 
-            progress = columnsPerRow - 4
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    columnsPerRow = progress + 4
-                    saveData()
-                    refreshUI()
-                }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                    // 松手这一刻立刻推一次，别等防抖，否则通知栏看着像没反应
-                    NotifyCore.refreshNow(this@MainActivity)
-                }
-            })
+        // 每行显示几个图标：4~10 七档分段（原来一根细滑杆要点准很难、也看不出当前值）
+        appsPage.addView(TextView(this).apply {
+            text = "每行显示几个图标"
+            textSize = 13f
+            setPadding(0, 20, 0, 8)
+            setTextColor(palette.textSecondary)
+        })
+        val colsSeg = segmentControl(
+            listOf("4", "5", "6", "7", "8", "9", "10"),
+            (columnsPerRow - 4).coerceIn(0, 6)
+        ) { which, _ ->
+            afterJelly {
+                columnsPerRow = which + 4
+                saveData()
+                refreshUI()
+                NotifyCore.refreshNow(this@MainActivity)
+            }
+        }.apply {
+            equalWeights = true
+            hPadDp = 4f
+            vPadDp = 8f
+            textSizeSp = 12f
         }
-        columnSeekBar = seekBar
-        disallowParentIntercept(seekBar)
-        appsPage.addView(seekBar)
+        appsPage.addView(colsSeg, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(10f) })
 
         val optParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -643,17 +649,27 @@ class MainActivity : AppCompatActivity() {
             )
             appsPage.addView(freqRow, optParams)
         }
-        // 点击震动已移到设置页；隐藏系统/已添加位置/列表排序移进了极速多选的工具条
-        val btnHideApps = Button(this).apply {
-            text = "隐藏不用的应用"
-            setTextColor(palette.textSecondary)
-            setBackgroundColor(palette.track)
-            val params = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            params.setMargins(0, 20, 0, 20)
-            layoutParams = params
+        // 隐藏不用的应用：安静的白卡条目（原来是一大块灰底，像禁用的按钮）
+        val hideAppsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(14f), dpToPx(12f), dpToPx(12f), dpToPx(12f))
+            background = roundedBg(palette.card, 12f)
             setOnClickListener { showHideAppsDialog() }
+            addView(TextView(this@MainActivity).apply {
+                text = "隐藏不用的应用"
+                textSize = 13f
+                setTextColor(palette.textPrimary)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(TextView(this@MainActivity).apply {
+                text = "›"
+                textSize = 15f
+                setTextColor(palette.textTertiary)
+            })
         }
-        appsPage.addView(btnHideApps)
+        appsPage.addView(hideAppsRow, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dpToPx(16f); bottomMargin = dpToPx(10f) })
 
         appsPage.addView(heroButton("打开网格极速多选") { showUnifiedPicker(TARGET_NOTIFY) }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1949,51 +1965,48 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dpToPx(14f))
         })
 
-        // 编辑哪一套：横版 / 竖版（两套槽位分开存）
-        val setRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dpToPx(4f), 0, dpToPx(8f))
-        }
-        for (i in 0..1) {
-            val on = deskSet == i
-            setRow.addView(TextView(this).apply {
-                text = if (i == 0) "横版布局" else "竖版布局"
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setTextColor(if (on) palette.bg else palette.textSecondary)
-                background = if (on) roundedBg(palette.accent, 14f) else roundedBg(palette.card, 14f)
-                setPadding(0, dpToPx(8f), 0, dpToPx(8f))
-                setOnClickListener {
-                    if (deskSet == i) return@setOnClickListener
-                    // 必须先按「旧 deskSet」落盘，再切 —— 旧顺序会按新 deskSet 的 slotKey 写盘，
-                    // 把这套槽位写进另一套（横竖两套变同一套的老 bug）
+        // 编辑哪一套：横版 / 竖版 —— 统一分段控件（原来是一绿一白两颗大胶囊，比主按钮还抢眼）
+        desktopPage.addView(
+            segmentControl(listOf("横版布局", "竖版布局"), deskSet) { which, _ ->
+                if (which != deskSet) afterJelly {
+                    if (which == deskSet) return@afterJelly
+                    // 必须先按「旧 deskSet」落盘，再切 —— 否则会按新 slotKey 写盘，把这套槽位写进另一套
                     saveData()
-                    deskSet = i
+                    deskSet = which
                     loadWidgetSlots()
                     getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
                         .putInt("desk_set", deskSet).apply()
                     buildDesktopPage()
                 }
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                rightMargin = if (i == 0) dpToPx(8f) else 0
-            })
-        }
-        desktopPage.addView(setRow)
+            },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dpToPx(8f) }
+        )
 
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dpToPx(6f), 0, dpToPx(10f))
         }
-        actionRow.addView(TextView(this).apply {
-            text = "从通知栏复制"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(palette.accent)
-            background = roundedBg(palette.accentSoft, 14f)
-            setPadding(dpToPx(12f), dpToPx(7f), dpToPx(12f), dpToPx(7f))
+        // 从通知栏复制：安静白卡条目 + ›（原来是淡绿胶囊，和主按钮抢色）
+        actionRow.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg(palette.card, 12f)
+            setPadding(dpToPx(14f), dpToPx(10f), dpToPx(10f), dpToPx(10f))
             setOnClickListener { confirmCopyFromNotification() }
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dpToPx(8f) })
+            addView(TextView(this@MainActivity).apply {
+                text = "从通知栏复制"
+                textSize = 13f
+                setTextColor(palette.textPrimary)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(TextView(this@MainActivity).apply {
+                text = "›"
+                textSize = 15f
+                setTextColor(palette.textTertiary)
+            })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dpToPx(10f) })
         actionRow.addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2095,96 +2108,118 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(10f) })
 
+        // 工具三行并进一张白卡（原来三排整宽大按钮各占一行，像横幅）
+        val toolsCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(palette.card, 12f)
+            setPadding(dpToPx(14f), dpToPx(1f), dpToPx(12f), dpToPx(1f))
+        }
+        fun quietRow(label: String, hint: String?, onClick: () -> Unit): LinearLayout {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dpToPx(12f), 0, dpToPx(12f))
+                setOnClickListener { onClick() }
+            }
+            row.addView(TextView(this).apply {
+                text = label
+                textSize = 13f
+                setTextColor(palette.textPrimary)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            if (hint != null) row.addView(TextView(this).apply {
+                text = hint
+                textSize = 11f
+                setTextColor(palette.textTertiary)
+            })
+            row.addView(TextView(this).apply {
+                text = "›"
+                textSize = 15f
+                setTextColor(palette.textTertiary)
+                setPadding(dpToPx(6f), 0, 0, 0)
+            })
+            return row
+        }
+        var toolFirst = true
+        fun addToolRow(r: LinearLayout) {
+            if (!toolFirst) toolsCard.addView(View(this).apply { setBackgroundColor(palette.divider) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(1f)))
+            toolFirst = false
+            toolsCard.addView(r, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
         // 有快照才显示还原入口
         if (hasSlotsBackup()) {
-            desktopPage.addView(TextView(this).apply {
-                text = "还原上一次配置"
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setTextColor(palette.accent)
-                background = roundedBg(palette.accentSoft, 12f)
-                setPadding(0, dpToPx(10f), 0, dpToPx(10f))
-                setOnClickListener {
-                    androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
-                        .setTitle("还原上一次配置")
-                        .setMessage("会把槽位换回上一次覆盖之前的样子，当前配置会被替换。")
-                        .setPositiveButton("还原") { _, _ -> restoreSlotsBackup() }
-                        .setNegativeButton("取消", null)
-                        .show()
-                }
-            }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dpToPx(8f) })
+            addToolRow(quietRow("还原上一次配置", null) {
+                androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                    .setTitle("还原上一次配置")
+                    .setMessage("会把槽位换回上一次覆盖之前的样子，当前配置会被替换。")
+                    .setPositiveButton("还原") { _, _ -> restoreSlotsBackup() }
+                    .setNegativeButton("取消", null)
+                    .show()
+            })
         }
-
         // 白块自救：强制重新下发一次 RemoteViews
-        desktopPage.addView(TextView(this).apply {
-            text = "重新加载插件（桌面变白时点这里）"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(palette.textPrimary)
-            background = roundedBg(palette.card, 12f)
-            setPadding(0, dpToPx(12f), 0, dpToPx(12f))
-            setOnClickListener {
-                WidgetUpdater.forceRebuild(this@MainActivity)
-                Toast.makeText(this@MainActivity, "已重新下发，回桌面看看", Toast.LENGTH_SHORT).show()
-            }
-        }, LinearLayout.LayoutParams(
+        addToolRow(quietRow("重新加载插件", "桌面变白时点这里") {
+            WidgetUpdater.forceRebuild(this@MainActivity)
+            Toast.makeText(this@MainActivity, "已重新下发，回桌面看看", Toast.LENGTH_SHORT).show()
+        })
+        addToolRow(quietRow("配置存档", "存几套布局来回切") { showPresetsDialog() })
+        desktopPage.addView(toolsCard, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(10f) })
 
-        // 配置存档
-        desktopPage.addView(TextView(this).apply {
-            text = "配置存档（存几套布局来回切）"
-            textSize = 12f
-            gravity = Gravity.CENTER
-            setTextColor(palette.textPrimary)
-            background = roundedBg(palette.card, 12f)
-            setPadding(0, dpToPx(12f), 0, dpToPx(12f))
-            setOnClickListener { showPresetsDialog() }
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dpToPx(10f) })
-
-        // 外观：背景色 + 透明度（从设置页搬过来的）
+        // 外观：底板只留 白 / 黑 两档（原多色色板删掉）+ 透明度，收进同一张白卡
         desktopPage.addView(TextView(this).apply {
             text = "外观"
             textSize = 12f
             setTextColor(palette.textSecondary)
             setPadding(0, dpToPx(4f), 0, dpToPx(6f))
         })
-        val bgRow = LinearLayout(this).apply {
+        val appearanceCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg(palette.card, 12f)
+            setPadding(dpToPx(14f), dpToPx(1f), dpToPx(12f), dpToPx(6f))
+        }
+        val bgIsBlack = (Color.red(widgetBgColor) * 299 + Color.green(widgetBgColor) * 587 + Color.blue(widgetBgColor) * 114) / 1000 < 128
+        val bgPickRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpToPx(14f), dpToPx(12f), dpToPx(14f), dpToPx(12f))
-            background = roundedBg(palette.card, 12f)
-            setOnClickListener { showWidgetBgDialog() }
+            setPadding(0, dpToPx(9f), 0, dpToPx(9f))
+            addView(TextView(this@MainActivity).apply {
+                text = "底板"
+                textSize = 13f
+                setTextColor(palette.textPrimary)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(segmentControl(listOf("白", "黑"), if (bgIsBlack) 1 else 0) { which, _ ->
+                afterJelly {
+                    widgetBgColor = if (which == 1) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()
+                    widgetBgDark = which == 1
+                    saveData()
+                    widgetPreview?.let { applyWidgetPreviewBg(it) }
+                    WidgetUpdater.refreshAll(this@MainActivity)
+                }
+            }.apply {
+                hPadDp = 16f
+                vPadDp = 6f
+                textSizeSp = 12f
+            })
         }
-        bgRow.addView(TextView(this).apply {
-            text = "底板颜色"
-            textSize = 13f
-            setTextColor(palette.textPrimary)
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        bgRow.addView(TextView(this).apply {
-            text = WidgetUpdater.BG_COLORS.firstOrNull { it.second == widgetBgColor }?.first ?: "自定义"
-            textSize = 12f
-            setTextColor(palette.textSecondary)
-        })
-        desktopPage.addView(bgRow, LinearLayout.LayoutParams(
+        appearanceCard.addView(bgPickRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dpToPx(8f) })
-
+        ))
+        appearanceCard.addView(View(this).apply { setBackgroundColor(palette.divider) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(1f)))
         val alphaLabel = TextView(this).apply {
             text = "底板透明度 $widgetAlpha%"
             textSize = 13f
             setTextColor(palette.textPrimary)
-            setPadding(dpToPx(14f), dpToPx(10f), 0, dpToPx(2f))
+            setPadding(0, dpToPx(10f), 0, dpToPx(2f))
         }
-        desktopPage.addView(alphaLabel)
+        appearanceCard.addView(alphaLabel)
         val alphaSeek = SeekBar(this).apply {
             max = 95
             progress = widgetAlpha
-            setPadding(dpToPx(6f), 0, dpToPx(6f), 0)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (!fromUser) return
@@ -2201,7 +2236,10 @@ class MainActivity : AppCompatActivity() {
             })
         }
         disallowParentIntercept(alphaSeek)
-        desktopPage.addView(alphaSeek, LinearLayout.LayoutParams(
+        appearanceCard.addView(alphaSeek, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dpToPx(2f) })
+        desktopPage.addView(appearanceCard, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) })
 
@@ -2426,9 +2464,10 @@ class MainActivity : AppCompatActivity() {
             } + " ${countInRange(pkg)} 次"
             textSize = 11f
             gravity = Gravity.CENTER
-            setTextColor(palette.textSecondary)
-            background = roundedBg(palette.cardSoft, 9f)
-            setPadding(dpToPx(8f), dpToPx(3f), dpToPx(8f), dpToPx(3f))
+            // 去胶囊：安静的弱化数字（点击仍可切 今日/本周/本月）
+            setTextColor(palette.textTertiary)
+            background = null
+            setPadding(dpToPx(4f), dpToPx(8f), dpToPx(4f), dpToPx(8f))
             setOnClickListener {
                 listCountRange = (listCountRange + 1) % 3
                 Toast.makeText(
@@ -2474,6 +2513,7 @@ class MainActivity : AppCompatActivity() {
             trackRadiusDp = 20f
             thumbColor = palette.card
             thumbRadiusDp = 17f
+            thumbStrokeColor = palette.divider
             textColorOn = palette.textPrimary
             textColorOff = palette.textSecondary
             this.labels = texts
@@ -2494,8 +2534,10 @@ class MainActivity : AppCompatActivity() {
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(if (color == 0) palette.textSecondary else color)
-            background = roundedBg(palette.cardSoft, 10f)
-            setPadding(dpToPx(8f), dpToPx(5f), dpToPx(8f), dpToPx(5f))
+            // 去胶囊：行尾纯文字按钮，热区靠内边距保 36dp
+            background = null
+            minHeight = dpToPx(36f)
+            setPadding(dpToPx(8f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
             setOnClickListener { onClick() }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT

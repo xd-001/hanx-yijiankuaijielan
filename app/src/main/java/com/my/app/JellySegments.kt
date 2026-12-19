@@ -63,6 +63,8 @@ class JellySegments(context: Context) : View(context) {
     var trackRadiusDp = 20f
     var thumbColor = Color.WHITE
     var thumbRadiusDp = 17f
+    /** 滑块发丝描边（0=不画）：白滑块压在浅色弱底上需要一圈 1px 边才不糊 */
+    var thumbStrokeColor = 0
     var textColorOn = 0xFF111111.toInt()
     var textColorOff = 0xFF8A8A8A.toInt()
     /** 选中那格加粗（统计页原来就是加粗的） */
@@ -337,6 +339,16 @@ class JellySegments(context: Context) : View(context) {
         rect.set(left, top, left + span, top + th)
         val rr = min(dp(thumbRadiusDp), th / 2f)
         canvas.drawRoundRect(rect, rr, rr, paint)
+        if (thumbStrokeColor != 0) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1f)
+            paint.color = thumbStrokeColor
+            val inset = paint.strokeWidth / 2f
+            rect.set(left + inset, top + inset, left + span - inset, top + th - inset)
+            val rr2 = (rr - inset).coerceAtLeast(0f)
+            canvas.drawRoundRect(rect, rr2, rr2, paint)
+            paint.style = Paint.Style.FILL
+        }
 
         val base = h / 2f - (fm.ascent + fm.descent) / 2f
         paint.textAlign = Paint.Align.CENTER
