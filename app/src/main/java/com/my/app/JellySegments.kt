@@ -182,7 +182,6 @@ class JellySegments(context: Context) : View(context) {
         if (labels.isEmpty()) return super.onTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_UP) {
             val i = indexAt(event.x, event.y)
-            android.util.Log.i("ThemeReveal", "JellySegments 点击 x=${event.x} y=${event.y} 命中=$i sel=$sel labels=$labels")
             if (i >= 0) {
                 // 已经是这一格就只重绘，别再通知一遍——调用方会白存一次配置
                 if (i != sel) {

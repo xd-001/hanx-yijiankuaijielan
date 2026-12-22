@@ -46,7 +46,6 @@ object NotifyCore {
     // 通知栏只放 20 个：收起态内容区就 64dp 高，塞三排必定被裁，
     // 两排能让行高回到 28dp，图标大一圈（桌面插件仍是 30 个，互不影响）
     private const val MAX_EXPAND = 20
-    private const val ROW_FIRST_COUNT = 10  // 旧混合排序用；新逻辑已无混合档，保留常量避免外部引用报错
 
     private const val PREFS = "QuickPrefs"
     private const val PREFS_LOG = "OpenLog"

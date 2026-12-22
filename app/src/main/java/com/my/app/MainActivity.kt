@@ -41,13 +41,13 @@ class MainActivity : AppCompatActivity() {
     // 【P2】防社死功能已删除：不再读取/展示 icon_type 选择项。
     // 旧备份里的 icon_type 字段会被忽略，不影响加载（NotifyCore 固定用默认图标）。
     private lateinit var allApps: List<ResolveInfo>
-    private lateinit var previewContainer: LinearLayout
     private lateinit var appsPreviewContainer: LinearLayout
     private lateinit var selectedListContainer: LinearLayout
     /** 永远指向「当前页那条」滚动条，外围代码照旧用它 */
     private lateinit var rootScroll: ViewGroup
     /** 统计页分页容器：一屏一事，上下滑动一屏一停 */
-    /** 第一屏主视觉：今日总次数（去卡片化后的唯一焦点） */
+    /** 第一屏主视觉：总次数（去卡片化后的唯一焦点），档位跟随趋势图 */
+    private lateinit var tvHeroLabel: TextView
     private lateinit var tvHeroNumber: TextView
     private lateinit var tvHeroDelta: TextView
     private lateinit var tvHeroMeta: TextView
@@ -103,15 +103,13 @@ class MainActivity : AppCompatActivity() {
     private var tallHdp = 0
     /** 桌面槽位：下标是槽位号，值是包名（null 表示空位） */
     private val widgetSlots = arrayOfNulls<String>(30)
-    /** 统计页四张卡的顺序：0 预览 / 1 占比 / 2 趋势 / 3 排名 */
-    private var cardOrder = intArrayOf(0, 1, 2, 3)
+    /** 统计页三张卡的顺序：1 占比 / 2 趋势 / 3 排名（0/4/5 是已删的预览卡，旧数据里读到就忽略） */
+    private var cardOrder = intArrayOf(1, 2, 3)
     /** 相册选图时记住要改哪个应用的图标 */
     private var pendingIconPkg: String? = null
     private var tvChartTitle: TextView? = null
     /** 拖动中的槽位下标（桌面页预览用） */
     private var dragFromIndex = -1
-    /** 图标页预览拖动起点 */
-    private var dragFromPreview = -1
     private var pendingBorrowDialog: androidx.appcompat.app.AlertDialog? = null
     private var favoritesDialog: androidx.appcompat.app.AlertDialog? = null
     private var bgDialog: androidx.appcompat.app.AlertDialog? = null
@@ -166,27 +164,6 @@ class MainActivity : AppCompatActivity() {
     // 外观令牌：背景档位与强调色各自独立，用户爱怎么搭就怎么搭
     private lateinit var palette: AppTheme
 
-    // 细纸纹颗粒：模拟 feTurbulence 微噪点，去掉纯渐变/纯色的「塑料平滑感」。
-    // 只在 onDraw 里用，alpha 按明暗动态压到 1.8% 量级（0x0A~0x14）。
-    private val grainBitmap: android.graphics.Bitmap by lazy { makeGrainBitmap() }
-    private val grainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        isFilterBitmap = true
-    }
-
-    /** 生成一张 128×128 的灰阶噪点图，平铺到背景上模拟纸张颗粒 */
-    private fun makeGrainBitmap(): android.graphics.Bitmap {
-        val size = 128
-        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-        val px = IntArray(size * size)
-        val rnd = java.util.Random(42)  // 固定种子，避免每次重建闪变
-        for (i in px.indices) {
-            val v = rnd.nextInt(255)
-            px[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
-        }
-        bmp.setPixels(px, 0, size, 0, 0, size, size)
-        return bmp
-    }
-
     private val RANK_COLLAPSED = 6
 
     private val REQ_EXPORT_USAGE = 3001
@@ -218,7 +195,8 @@ class MainActivity : AppCompatActivity() {
     private var statusPosition = STATUS_TOP
     private var statusStyle = STYLE_STRIP
 
-    /** 0 监测 / 1 应用 / 2 设置 / 3 关于 / 4 使用说明 */
+    /** 0 统计 / 1 图标 / 2 设置 / 3 关于 / 4 使用说明 / 5 桌面。
+     *  桌面页必须有自己的号：重建后靠它恢复页面，跟统计页共用 0 就会被弹回统计页。 */
     private var currentPageIndex = 0
 
     // 应用列表偏好：是否隐藏系统应用；已添加应用在多选里的位置（0 保持 / 1 置顶 / 2 置底）
@@ -226,10 +204,6 @@ class MainActivity : AppCompatActivity() {
     /** 桌面页自己的一套选择器参数，和图标页互不影响（B 方案：两套独立系统） */
     private var deskHideSystem = false
     private var deskPickerSort = 0
-    /** 统计页三张预览各自是否显示（默认全关，只看用户主动打开的） */
-    private var showNotiPreview = false
-    private var showWidePreview = false
-    private var showTallPreview = false
     /** 折线图的来源过滤：null 合计 / "n" 通知栏 / "w" 桌面 */
     private var chartSource: String? = null
     private var addedPosition = 0
@@ -287,9 +261,6 @@ class MainActivity : AppCompatActivity() {
         hideSystemApps = uiPrefs.getBoolean("hide_system_apps", false)
         deskHideSystem = uiPrefs.getBoolean("desk_hide_system", false)
         deskPickerSort = uiPrefs.getInt("desk_picker_sort", pickerSort).coerceIn(0, 3)
-        showNotiPreview = uiPrefs.getBoolean("show_noti_preview", false)
-        showWidePreview = uiPrefs.getBoolean("show_wide_preview", false)
-        showTallPreview = uiPrefs.getBoolean("show_tall_preview", false)
         addedPosition = uiPrefs.getInt("added_position", 0)
         startPage = uiPrefs.getInt("start_page", 0)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -329,14 +300,11 @@ class MainActivity : AppCompatActivity() {
             }
             ed.apply()
         }
-        val orderStr = prefs.getString("card_order", "0,1,2,3,4,5") ?: "0,1,2,3,4,5"
-        val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..5 }
-        // 老数据只有 4 张卡，补上新增的两张预览，顺序接在后面
-        cardOrder = if (parsed.size >= 4) {
-            val base = parsed.filter { it <= 3 }.toMutableList()
-            for (extra in 4..5) if (extra !in parsed) base.add(extra)
-            base.toIntArray()
-        } else intArrayOf(0, 1, 2, 3, 4, 5)
+        val orderStr = prefs.getString("card_order", "1,2,3") ?: "1,2,3"
+        // 旧数据里的 0/4/5 是已删的三张预览卡，读到就丢掉；缺的卡补到末尾
+        val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }
+            .filter { it in 1..3 }.distinct()
+        cardOrder = (parsed + (1..3).filter { it !in parsed }).toIntArray()
         loadWidgetSlots()
         val savedApps = prefs.getString("selected_apps", "") ?: ""
         if (savedApps.isNotEmpty()) {
@@ -640,6 +608,7 @@ class MainActivity : AppCompatActivity() {
                 2 -> settingsPage
                 3 -> aboutPage
                 4 -> guidePage
+                5 -> desktopPage
                 else -> homePage
             }
             showPage(target)
@@ -693,6 +662,7 @@ class MainActivity : AppCompatActivity() {
             settingsPage -> 2
             aboutPage -> 3
             guidePage -> 4
+            desktopPage -> 5
             else -> 0
         }
         currentPageView = page
@@ -980,10 +950,9 @@ class MainActivity : AppCompatActivity() {
         dragToContent = null
     }
 
-    /** 触摸点是否落在通知栏预览区域内（统计页 / 图标页各一块） */
+    /** 触摸点是否落在通知栏预览区域内（图标页那块） */
     private fun isOnPreviewArea(rawX: Float, rawY: Float): Boolean {
-        val views = ArrayList<View>(2)
-        if (::previewContainer.isInitialized) views.add(previewContainer)
+        val views = ArrayList<View>(1)
         if (::appsPreviewContainer.isInitialized) views.add(appsPreviewContainer)
 
         for (view in views) {
@@ -1026,6 +995,7 @@ class MainActivity : AppCompatActivity() {
             settingsPage -> 2
             aboutPage -> 3
             guidePage -> 4
+            desktopPage -> 5
             else -> 0
         }
         currentPageView = page
@@ -1294,23 +1264,6 @@ class MainActivity : AppCompatActivity() {
         return bg
     }
 
-    /**
-     * 主卡片投影：给 View 加"往上浮"的线索。
-     * 用 elevation + 带色环境影（API 28+），低版本自动退化为普通灰影。
-     * 浓度压在很低的水位 —— 彩色影调浓会显脏，这里只求"浮"不求"重"。
-     */
-    private fun applyCardShadow(v: View, elevationDp: Float = 6f, tint: Int? = null) {
-        v.elevation = dpToPx(elevationDp).toFloat()
-        if (android.os.Build.VERSION.SDK_INT >= 28) {
-            // 彩色焦散底影（app-craft-pro 的 --glass-caustic-*）：
-            // 阴影核里透出一抹与强调色同色系的淡彩光，替代死灰阴影，卡片像水晶一样浮起来。
-            // 主阴影(ambient)染 accent 色，副阴影(spot)染 accentSoft 同色系，浓度压在很轻的水位。
-            val c = tint ?: palette.accent
-            v.outlineAmbientShadowColor = alphaOf(c, 0x2E)   // 淡彩主影
-            v.outlineSpotShadowColor = alphaOf(c, 0x20)      // 淡彩副影
-        }
-    }
-
     private fun roundedBg(color: Int, radiusDp: Float, strokeColor: Int? = null): android.graphics.drawable.GradientDrawable =
         android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = dpToPx(radiusDp).toFloat()
@@ -1536,9 +1489,13 @@ class MainActivity : AppCompatActivity() {
         // 只给第一行（标题）挂长按：整张卡挂会在横向滑动时误触发
         val head = (card as? android.view.ViewGroup)?.getChildAt(0) ?: card
         head.setOnLongClickListener {
-            val names = arrayOf("通知栏预览", "使用占比", "打开次数", "按应用排名", "桌面预览·横版", "桌面预览·竖版")
+            val name = when (cardId) {
+                1 -> "使用占比"
+                2 -> "打开次数"
+                else -> "按应用排名"
+            }
             androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("调整「${names[cardId]}」的位置")
+                .setTitle("调整「$name」的位置")
                 .setItems(arrayOf("移到最前", "上移一位", "下移一位", "移到最末")) { _, which ->
                     val idx = cardOrder.indexOf(cardId)
                     if (idx < 0) return@setItems
@@ -1996,11 +1953,7 @@ class MainActivity : AppCompatActivity() {
     /** 等果冻滑完（230ms）再干活：重建界面/截屏要是抢在动画中间，动画就被拆了。
      *  Activity 没有 View.postDelayed，这里统一走主线程 Handler。 */
     private fun afterJelly(block: () -> Unit) {
-        android.util.Log.i("ThemeReveal", "afterJelly 排队")
-        uiHandler.postDelayed({
-            android.util.Log.i("ThemeReveal", "afterJelly 到点执行")
-            block()
-        }, 260)
+        uiHandler.postDelayed(block, 260)
     }
 
     /** 分段控件：两个选项就用它，别再做二级菜单（滑块带果冻滑动，见 JellySegments） */
@@ -3022,12 +2975,6 @@ class MainActivity : AppCompatActivity() {
             } else {
                 id != active
             }
-            android.util.Log.i(
-                "ThemeReveal",
-                "背景选择: which=$which id=$id active=$active atNight=$atNight " +
-                    "visible=$visibleChange custom=${hadCustomBg} " +
-                    "mode=${AppTheme.readMode(this)} sysDark=${AppTheme.isSystemDark(this)}"
-            )
             clearCustomBackground()
             if (id != active) {
                 AppTheme.save(this, id, palette.accentId)
@@ -3481,41 +3428,12 @@ class MainActivity : AppCompatActivity() {
         ).show()
     }
 
-    /**
-     * 切「跟随系统夜间」。[origin] 是触发开关的圆心（content 根坐标系），
-     * 传了就先截旧屏，重建后由 ThemeReveal 从这个圆心做圆形扩散换色。
-     */
-    /** content 的中心，弹窗类切换没有具体控件可当圆心时用 */
-
     /** 当前是否真的在夜间外观下（黑夜 = 恒真；跟随 = 看系统） */
     private fun isNightNow(): Boolean = when (AppTheme.readMode(this)) {
         AppTheme.MODE_NIGHT -> true
         AppTheme.MODE_FOLLOW -> AppTheme.isSystemDark(this)
         else -> false
     }
-
-    private fun centerOfContent(): FloatArray? {
-        val content = findViewById<ViewGroup>(android.R.id.content) ?: return null
-        if (content.width <= 0 || content.height <= 0) return null
-        return floatArrayOf(content.width / 2f, content.height / 2f)
-    }
-
-    /** 控件中心换算到 content 根坐标系（沿父链累加，减掉滚动量） */    private fun centerInContent(v: View): FloatArray {
-        val content = findViewById<ViewGroup>(android.R.id.content)
-            ?: return floatArrayOf(-1f, -1f)
-        var x = v.width / 2f
-        var y = v.height / 2f
-        var cur: View = v
-        while (cur !== content && cur.parent is View) {
-            x += cur.left - cur.scrollX
-            y += cur.top - cur.scrollY
-            cur = cur.parent as View
-        }
-        return floatArrayOf(x, y)
-    }
-
-    /** 把当前界面拍成一张图，交给 ThemeReveal 在重建后播放 */
-
 
     /** 夜间模式下弹窗走深色主题，否则白底在暗环境里太刺眼 */
     private fun newDialog(): android.app.AlertDialog.Builder =
@@ -3526,11 +3444,10 @@ class MainActivity : AppCompatActivity() {
         }
 
     /**
-     * 设置页里的插件外观预览：按当前底色 + 透明度画一个迷你版。
+     * 桌面页的插件外观预览：按当前底色 + 透明度画一个迷你版，长按可拖动换位。
      * 摆位规则和上墙一致：连续铺满均分行、手动留过空洞照原位。
      */
-    /** @param forTall 0 = 横版预览，1 = 竖版预览 */
-    private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
+    private fun buildWidgetPreview(): LinearLayout {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(5f), dpToPx(5f), dpToPx(5f), dpToPx(5f))
@@ -3539,18 +3456,12 @@ class MainActivity : AppCompatActivity() {
         // 按实际配置取：槽位映射优先，没配过的位置用通知栏顺序兜底
         val ordered = NotifyCore.orderedForDisplay(this)
         // 预览要跟当前编辑的那一套对齐：横竖都按实际拉伸出的行列（WidgetUpdater 写回）
-        val tallMode = if (forTall >= 0) forTall == 1 else deskSet == 1
+        val tallMode = deskSet == 1
         val pvCols = if (!tallMode) widgetCols else tallCols
         val pvRows = if (!tallMode) widgetRows else tallRows
         val capacity = pvCols * pvRows
-        // 明确指定横/竖的预览（统计页那两张卡）直接读那一套槽位：
-        // widgetSlots 只装着「当前在编辑的那套」，竖版卡拿它画图就是「竖版没变」的病根
-        val slotPrefix = if (forTall == 1) "tall_slot_" else if (forTall == 0) "wide_slot_" else null
-        val slotPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         val merged = (0 until capacity).map { i ->
-            val fromPref = if (slotPrefix != null) slotPrefs.getString(slotPrefix + i, null)
-                else widgetSlots.getOrNull(i)
-            fromPref ?: ordered.getOrNull(i)
+            widgetSlots.getOrNull(i) ?: ordered.getOrNull(i)
         }
         // 摆位和上墙同规则：连续铺满就均分行，手动留过空洞照原位
         val lastIdx = merged.indexOfLast { it != null }
@@ -3605,35 +3516,32 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     cell.visibility = View.INVISIBLE
                 }
-                // 长按拖动 = 和另一格交换（只改插件槽位，不动通知栏顺序）。
-                // 只有桌面页那张能拖：它编辑的就是当前这一套，统计页的横/竖预览卡拖了会改到另一套去
+                // 长按拖动 = 和另一格交换（只改插件槽位，不动通知栏顺序）
                 cell.tag = idx
-                if (forTall < 0) {
-                    cell.setOnLongClickListener {
-                        dragFromIndex = idx
-                        // 关键：先让外层 ScrollView 别再抢触摸。
-                        // 不然手指一动，滚动容器判定"这是滑动"，拖拽直接被取消 ——
-                        // 桌面上看起来就是"按了、但拖不动"。
-                        it.parent?.requestDisallowInterceptTouchEvent(true)
-                        android.view.View.DragShadowBuilder(it).let { shadow ->
-                            it.startDragAndDrop(null, shadow, null, 0)
-                        }
-                        true
+                cell.setOnLongClickListener {
+                    dragFromIndex = idx
+                    // 关键：先让外层 ScrollView 别再抢触摸。
+                    // 不然手指一动，滚动容器判定"这是滑动"，拖拽直接被取消 ——
+                    // 桌面上看起来就是"按了、但拖不动"。
+                    it.parent?.requestDisallowInterceptTouchEvent(true)
+                    android.view.View.DragShadowBuilder(it).let { shadow ->
+                        it.startDragAndDrop(null, shadow, null, 0)
                     }
-                    cell.setOnDragListener { _, event ->
-                        when (event.action) {
-                            android.view.DragEvent.ACTION_DROP -> {
-                                swapWidgetSlots(dragFromIndex, idx)
-                                true
-                            }
-                            android.view.DragEvent.ACTION_DRAG_ENDED -> {
-                                // 拖完/取消都放开拦截，不然列表滚不动了
-                                cell.parent?.requestDisallowInterceptTouchEvent(false)
-                                dragFromIndex = -1
-                                false
-                            }
-                            else -> false
+                    true
+                }
+                cell.setOnDragListener { _, event ->
+                    when (event.action) {
+                        android.view.DragEvent.ACTION_DROP -> {
+                            swapWidgetSlots(dragFromIndex, idx)
+                            true
                         }
+                        android.view.DragEvent.ACTION_DRAG_ENDED -> {
+                            // 拖完/取消都放开拦截，不然列表滚不动了
+                            cell.parent?.requestDisallowInterceptTouchEvent(false)
+                            dragFromIndex = -1
+                            false
+                        }
+                        else -> false
                     }
                 }
                 rowBox.addView(cell, LinearLayout.LayoutParams(0, dpToPx(rowHDp), 1f))
@@ -4366,54 +4274,6 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun showStatusPositionDialog() {
-        val labels = arrayOf("顶部", "底部（导航上方）")
-        val ids = intArrayOf(STATUS_TOP, STATUS_BOTTOM)
-        val current = if (statusPosition == STATUS_BOTTOM) 1 else 0
-        showChoiceDialog("状态卡位置", labels, current) { which ->
-            if (ids[which] != statusPosition) {
-                getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                    .putInt("status_position", ids[which]).apply()
-                recreateKeepingPage()
-            }
-        }
-    }
-
-    /** 预览卡右上角挂一个「关闭」，点了就把这张预览关掉（记忆在开关里） */
-    private fun addPreviewCardWithClose(card: View, idx: Int) {
-        val wrap = FrameLayout(this)
-        wrap.addView(card, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT
-        ))
-        wrap.addView(TextView(this).apply {
-            text = "×"
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setTextColor(palette.textSecondary)
-            background = roundedBg(palette.cardSoft, 11f)
-            setPadding(dpToPx(7f), dpToPx(1f), dpToPx(7f), dpToPx(3f))
-            setOnClickListener {
-                when (idx) {
-                    0 -> showNotiPreview = false
-                    1 -> showWidePreview = false
-                    else -> showTallPreview = false
-                }
-                saveData()
-                buildHomeDashboard()
-            }
-        }, FrameLayout.LayoutParams(dpToPx(26f), dpToPx(26f)).apply {
-            gravity = Gravity.TOP or Gravity.END
-            topMargin = dpToPx(8f)
-            rightMargin = dpToPx(10f)
-        })
-        // 挂进第一屏（夹在「预览」开关行之后）。之前把主视觉从函数里挪走时，
-        // 顺手把这句挂载一起删了 —— 预览卡建出来却没有容器，点开关自然没反应。
-        homeSlotViews[0].addView(wrap, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dpToPx(10f) })
-
-    }
-
     /**
      * 状态卡迷你预览：按当前配色真实搭一个缩小版，
      * 比画死图省事，换主题色也不用重做。
@@ -5036,71 +4896,23 @@ class MainActivity : AppCompatActivity() {
         barCard = barCardLocal
         enableCardReorder(barCardLocal, 3)
 
-        // 预览卡：放最上、默认折叠
-        previewContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(0, dpToPx(8f), 0, dpToPx(6f))
-        }
-        // 自己新建一个容器 —— previewContainer 是全局单例，图标页已经占了它，
-        // 同一个 View 不能有两个父，统计页再 add 会把图标页那份抢走，这边就空了
-        val notiBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fillPreview(notiBox)
-        val previewContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(notiBox)
-            addView(TextView(this@MainActivity).apply {
-                text = "点按进入应用页"
-                textSize = 11f
-                setTextColor(palette.textSecondary)
-            })
-            setOnClickListener { showPage(appsPage) }
-        }
-        // 三张预览各自独立开关，默认都关着（用户开了才显示，关了记住不再弹）
-        val notiCard = collapsibleCard(
-            title = "通知栏预览",
-            key = "preview_noti",   // 换 key：旧版的 fold_preview 记的是折叠，会继承过来
-            defaultCollapsed = false,
-            content = previewContent
-        )
-        enableCardReorder(notiCard, 0)
-
-        val wideCard = collapsibleCard(
-            title = "桌面预览 · 横版",
-            key = "preview_wide",
-            defaultCollapsed = false,
-            content = buildWidgetPreview(0)
-        )
-        enableCardReorder(wideCard, 4)
-
-        val tallCard = collapsibleCard(
-            title = "桌面预览 · 竖版",
-            key = "preview_tall",
-            defaultCollapsed = false,
-            content = buildWidgetPreview(1)
-        )
-        enableCardReorder(tallCard, 5)
-
-        val previewCard = notiCard
-        // 折叠状态下点不到内容，用长按标题补一条「直达应用页」的通道
-        (previewCard.getChildAt(0) as? View)?.setOnLongClickListener {
-            showPage(appsPage)
-            true
-        }
-
-        // 按用户定的顺序把四张卡排进去
-        val cardRefs = arrayOf(previewCard, rankCard, chartCard, barCardLocal, wideCard, tallCard)
+        // 按用户定的顺序把三张数据卡排进去（下标 = cardOrder 里的卡号）
+        val cardRefs = arrayOfNulls<View>(4)
+        cardRefs[1] = rankCard
+        cardRefs[2] = chartCard
+        cardRefs[3] = barCardLocal
 
         // ---- 第一屏主视觉：去卡片化 ----
         // 内容直接浮在柔光底上，靠字号层级与留白组织，不套圆角矩形。
         val hero = homeSlotViews[0]
         hero.setPadding(40, dpToPx(56f), 40, 0)
 
-        hero.addView(TextView(this).apply {
-            text = "今日"
+        tvHeroLabel = TextView(this).apply {
+            text = rangeLabel()
             textSize = 12f
             setTextColor(palette.textTertiary)
-        }, LinearLayout.LayoutParams(
+        }
+        hero.addView(tvHeroLabel, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(6f) })
 
@@ -5140,7 +4952,6 @@ class MainActivity : AppCompatActivity() {
 
         // 占比 / 折线 / 排名 各占一屏；分页后"顺序"由屏序决定，cardOrder 只管显示与否
         for (id in cardOrder) {
-            if (id == 0 || id == 4 || id == 5) continue
             val card = cardRefs.getOrNull(id) ?: continue
             // 占比跟主数字同屏（"多少次"和"是谁"是一个问题），趋势/排名留在详情屏
             val slot = when (id) {
@@ -5153,49 +4964,6 @@ class MainActivity : AppCompatActivity() {
                     .apply { bottomMargin = dpToPx(12f) }
             )
         }
-
-        // 三张预览的开关：放在卡片区最前面一行，随时能开回来
-        // 与主视觉同一条语言：不套卡片框，只用上下两条极细线把它和内容轻轻分开
-        val pvSwitchRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dpToPx(12f), 0, dpToPx(12f))
-        }
-        pvSwitchRow.addView(TextView(this).apply {
-            text = "预览"
-            textSize = 12f
-            setTextColor(palette.textPrimary)
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        listOf(
-            Triple("通知栏", 0, showNotiPreview),
-            Triple("横版", 1, showWidePreview),
-            Triple("竖版", 2, showTallPreview)
-        ).forEach { (label, idx, on) ->
-            pvSwitchRow.addView(TextView(this).apply {
-                text = label
-                textSize = 11f
-                gravity = Gravity.CENTER
-                setTextColor(if (on) palette.bg else palette.textSecondary)
-                background = if (on) roundedBg(palette.accent, 9f) else roundedBg(palette.cardSoft, 9f)
-                setPadding(dpToPx(10f), dpToPx(5f), dpToPx(10f), dpToPx(5f))
-                setOnClickListener {
-                    when (idx) {
-                        0 -> showNotiPreview = !showNotiPreview
-                        1 -> showWidePreview = !showWidePreview
-                        else -> showTallPreview = !showTallPreview
-                    }
-                    saveData()
-                    buildHomeDashboard()
-                }
-            }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = dpToPx(6f) })
-        }
-        // 预览行暂时隐藏（用户要求先不要）。代码保留，需要时去掉 GONE 即可
-        pvSwitchRow.visibility = View.GONE
-        homeSlotViews[0].addView(pvSwitchRow, 0, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dpToPx(8f); bottomMargin = dpToPx(4f) })
 
         // 状态卡最后处理：顶部放进第 0 位；底部回到悬浮层（用户更喜欢钉在导航上方那种）
         val statusParams = LinearLayout.LayoutParams(
@@ -5214,16 +4982,6 @@ class MainActivity : AppCompatActivity() {
                 )
             )
             statusFloat.visibility = View.VISIBLE
-        }
-
-        // 预览卡放最后：主视觉 → 饼图 → 预览行 → 预览卡，眼睛从上到下是"结论→是谁→细节"
-        listOf(
-            Triple(previewCard, showNotiPreview, 0),
-            Triple(wideCard, showWidePreview, 1),
-            Triple(tallCard, showTallPreview, 2)
-        ).forEach { (card, visible, idx) ->
-            // 预览行已隐藏，预览卡暂不挂载
-            if (visible && false) addPreviewCardWithClose(card, idx)
         }
 
         // 两个分页容器组装完了，通知分页器重新绑定
@@ -5344,6 +5102,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun rangeLabel(): String = when (chartRange) {
         0 -> "今日"
+        5 -> "8 小时"
         1 -> "7 天"
         2 -> "30 天"
         else -> "全部"
@@ -5368,6 +5127,7 @@ class MainActivity : AppCompatActivity() {
         tvChartNumber.text = total.toString()
         // 第一屏主视觉同步：同一个 total，两个位置显示
         if (::tvHeroNumber.isInitialized) {
+            tvHeroLabel.text = rangeLabel()
             tvHeroNumber.text = total.toString()
             tvHeroDelta.text = when (chartRange) {
                 0 -> {
@@ -6220,12 +5980,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun dpToPx(dp: Float): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, resources.displayMetrics).toInt()
 
-    /** 把已选队列画成预览（统计页和图标页共用）。按行构建，行高固定，避免第二行被压塌 */
+    /** 把已选队列画成图标页的预览。按行构建，行高固定，避免第二行被压塌 */
     private fun fillPreview(container: LinearLayout) {
         // 每次重建预览都把拖动锁放开：
         // 之前是全局变量，拖动中途换页会卡在 true，导致别的页面既划不动也拖不动
         previewDragLocked = false
         container.removeAllViews()
+        previewCells.clear()
         // 与通知栏共用同一份排序结果（C 方案）：自动排序时按频率，
         // 手动排序时按你拖的顺序，两边永远长得一样
         val ordered = NotifyCore.orderedForDisplay(this)
@@ -6271,25 +6032,6 @@ class MainActivity : AppCompatActivity() {
                     clipToOutline = true
                     setImageDrawable(IconCache.getWithOverride(this@MainActivity, previewApps[idx]))
                     setOnClickListener { onPreviewTap(idx) }
-                    // 长按拖动 = 直接换位（和桌面页预览同一套手感）
-                    setOnLongClickListener {
-                        // 不再拦「先切手动」：拖一下本来就是手动排序的意图，直接帮他切过去
-                        if (NotifyCore.getSortMode(this@MainActivity) != NotifyCore.SORT_MANUAL) {
-                            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-                                .edit().putInt("sort_mode", NotifyCore.SORT_MANUAL).apply()
-                        }
-                        dragFromPreview = idx
-                        android.view.View.DragShadowBuilder(it).let { sh ->
-                            it.startDragAndDrop(null, sh, null, 0)
-                        }
-                        true
-                    }
-                    setOnDragListener { _, ev ->
-                        if (ev.action == android.view.DragEvent.ACTION_DROP) {
-                            swapPreviewItems(dragFromPreview, idx)
-                            true
-                        } else false
-                    }
                 }
 
                 // 长按进入拖拽：拿系统拖拽能力，阴影和跟手它是现成的
@@ -6338,7 +6080,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 cell.addView(iv)
-                if (container === previewContainer) previewCells[idx] = iv
+                previewCells[idx] = iv
             }
             container.addView(
                 row,
@@ -6350,22 +6092,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 图标页预览拖动换位：改的是通知栏顺序（selectedApps） */
-    private fun swapPreviewItems(from: Int, to: Int) {
-        if (from < 0 || to < 0 || from == to) return
-        if (from >= selectedApps.size || to >= selectedApps.size) return
-        val tmp = selectedApps[from]
-        selectedApps[from] = selectedApps[to]
-        selectedApps[to] = tmp
-        dragFromPreview = -1
-        saveData()
-        refreshUI()
-        NotifyCore.refreshNow(this)
-    }
-
-    /** 刷新所有预览（图标页 + 已选列表预览）：换图标、改排序后都得叫一次 */
+    /** 刷新图标页预览：换图标、改排序后都得叫一次 */
     private fun refreshPreviews() {
-        if (::previewContainer.isInitialized) fillPreview(previewContainer)
         if (::appsPreviewContainer.isInitialized) fillPreview(appsPreviewContainer)
     }
 
@@ -6373,15 +6101,13 @@ class MainActivity : AppCompatActivity() {
     private fun onPreviewTap(index: Int) {
         if (swapIndex < 0) {
             swapIndex = index
-            fillPreview(previewContainer)
-            if (::appsPreviewContainer.isInitialized) fillPreview(appsPreviewContainer)
+            refreshPreviews()
             Toast.makeText(this, "再点另一个图标，两者交换位置", Toast.LENGTH_SHORT).show()
             return
         }
         if (swapIndex == index) {
             swapIndex = -1
-            if (::previewContainer.isInitialized) fillPreview(previewContainer)
-            if (::appsPreviewContainer.isInitialized) fillPreview(appsPreviewContainer)
+            refreshPreviews()
             return
         }
         if (swapIndex >= selectedApps.size || index >= selectedApps.size) {
@@ -6448,8 +6174,7 @@ class MainActivity : AppCompatActivity() {
             runCatching { copyFromNotification() }
         }
         val pm = packageManager
-        if (::previewContainer.isInitialized) fillPreview(previewContainer)
-        if (::appsPreviewContainer.isInitialized) fillPreview(appsPreviewContainer)
+        refreshPreviews()
 
         selectedListContainer.removeAllViews()
         val openCounts = NotifyCore.getOpenCounts(this)
@@ -6851,14 +6576,11 @@ class MainActivity : AppCompatActivity() {
             }
             ed.apply()
         }
-        val orderStr = prefs.getString("card_order", "0,1,2,3,4,5") ?: "0,1,2,3,4,5"
-        val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }.filter { it in 0..5 }
-        // 老数据只有 4 张卡，补上新增的两张预览，顺序接在后面
-        cardOrder = if (parsed.size >= 4) {
-            val base = parsed.filter { it <= 3 }.toMutableList()
-            for (extra in 4..5) if (extra !in parsed) base.add(extra)
-            base.toIntArray()
-        } else intArrayOf(0, 1, 2, 3, 4, 5)
+        val orderStr = prefs.getString("card_order", "1,2,3") ?: "1,2,3"
+        // 旧数据里的 0/4/5 是已删的三张预览卡，读到就丢掉；缺的卡补到末尾
+        val parsed = orderStr.split(",").mapNotNull { it.toIntOrNull() }
+            .filter { it in 1..3 }.distinct()
+        cardOrder = (parsed + (1..3).filter { it !in parsed }).toIntArray()
         loadWidgetSlots()
         fun splitPref(key: String) = (prefs.getString(key, "") ?: "")
             .split(",").filter { it.isNotEmpty() }

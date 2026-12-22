@@ -126,10 +126,6 @@ object WidgetUpdater {
         }
         // 装不下就藏：拉小只显示放得下的那部分，拉回去自动补齐（槽位数据不动）
         val filled = apps.count { it != null }
-        android.util.Log.d(
-            "QuickWidget",
-            "build id=$appWidgetId cols=$cols rows=$rows capacity=$capacity filled=$filled"
-        )
         // 一个格子都没内容就不下发：宁可保留上一版图标，
         // 也不能把插件推成空白（服务刚被杀时最容易读成空）
         if (filled == 0) {
