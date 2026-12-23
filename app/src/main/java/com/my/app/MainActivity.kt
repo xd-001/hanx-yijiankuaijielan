@@ -37,7 +37,6 @@ class MainActivity : AppCompatActivity() {
 
     private val selectedApps = mutableListOf<String>()
     private val hiddenApps = mutableSetOf<String>()
-    private var columnsPerRow = 6
     // 【P2】防社死功能已删除：不再读取/展示 icon_type 选择项。
     // 旧备份里的 icon_type 字段会被忽略，不影响加载（NotifyCore 固定用默认图标）。
     private lateinit var allApps: List<ResolveInfo>
@@ -170,7 +169,6 @@ class MainActivity : AppCompatActivity() {
     private var widgetFollowNotify = false
     @Suppress("unused") private var srcChips: List<Pair<TextView, Int>> = emptyList()
     /** 图标页里「常用靠右」行，切换后要就地改值文字 */
-    private var freqReverseRow: View? = null
     private var barBox: LinearLayout? = null
     private var barCard: LinearLayout? = null
     /** 柱状默认显示条数，点「展开全部」后放开 */
@@ -329,7 +327,6 @@ class MainActivity : AppCompatActivity() {
         allApps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER), 0)
         val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         
-        columnsPerRow = prefs.getInt("columns", 6)
         freqReverse = prefs.getBoolean("freq_reverse", false)
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
         widgetBgColor = prefs.getInt("widget_bg_color", Int.MIN_VALUE).let {
@@ -512,7 +509,7 @@ class MainActivity : AppCompatActivity() {
         maybeShowOnboarding()
 
         appsPage.addView(TextView(this).apply {
-            text = "图标与排序"
+            text = "通知与排序"
             textSize = 18f
             setTextColor(palette.textPrimary)
             setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL), android.graphics.Typeface.NORMAL)
@@ -544,33 +541,6 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dpToPx(4f) }
         )
-
-        // 每行显示几个图标：4~10 七档分段（原来一根细滑杆要点准很难、也看不出当前值）
-        appsPage.addView(TextView(this).apply {
-            text = "每行显示几个图标"
-            textSize = 13f
-            setPadding(0, 20, 0, 8)
-            setTextColor(palette.textSecondary)
-        })
-        val colsSeg = segmentControl(
-            listOf("4", "5", "6", "7", "8", "9", "10"),
-            (columnsPerRow - 4).coerceIn(0, 6)
-        ) { which, _ ->
-            afterJelly {
-                columnsPerRow = which + 4
-                saveData()
-                refreshUI()
-                NotifyCore.refreshNow(this@MainActivity)
-            }
-        }.apply {
-            equalWeights = true
-            hPadDp = 4f
-            vPadDp = 8f
-            textSizeSp = 12f
-        }
-        appsPage.addView(colsSeg, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dpToPx(10f) })
 
         val optParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1137,7 +1107,7 @@ class MainActivity : AppCompatActivity() {
     private fun isOnColumnSeekBar(rawX: Float, rawY: Float): Boolean {
         val pad = dpToPx(12f)
         val loc = IntArray(2)
-        // 遍历所有登记过的滑块（图标页的每行个数、桌面页的行数/透明度）
+        // 遍历所有登记过的滑块（桌面页的行数/透明度）
         for (bar in trackedSeekBars) {
             if (!bar.isAttachedToWindow || !bar.isShown) continue
             bar.getLocationOnScreen(loc)
@@ -1766,7 +1736,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildBottomNav(): View {
         val craftClear = isClearFamily
         val nav = JellySegments(this).apply {
-            labels = listOf("统计", "图标", "桌面", "设置")
+            labels = listOf("统计", "通知", "桌面", "设置")
             equalWeights = true
             outerPadDp = 5f
             hPadDp = 4f
@@ -1993,41 +1963,11 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { gravity = Gravity.CENTER_VERTICAL })
         desktopPage.addView(actionRow)
 
-        // 桌面自己的排序，独立于通知栏/图标页：自己排 = 拖动槽位；按频率 = 用得多的排到右下
+        // 桌面排序与通知栏同一套设置方式：点行弹窗选「自己排 / 按频率排」，只影响桌面插件
         val deskSortMode = NotifyCore.getDesktopSortMode(this)
-        val deskSortRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg(palette.card, 12f)
-            setPadding(dpToPx(14f), dpToPx(10f), dpToPx(10f), dpToPx(10f))
+        val deskSortRow = appsOption("桌面排序", sortModeLabel(deskSortMode)) {
+            showDesktopSortDialog()
         }
-        val deskSortLabels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        deskSortLabels.addView(TextView(this).apply {
-            text = "桌面排序"
-            textSize = 13f
-            setTextColor(palette.textPrimary)
-        })
-        deskSortLabels.addView(TextView(this).apply {
-            text = "只影响桌面插件，不改通知栏"
-            textSize = 10.5f
-            setTextColor(palette.textSecondary)
-        })
-        deskSortRow.addView(deskSortLabels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        deskSortRow.addView(segmentControl(
-            listOf("自己排", "按频率排"),
-            if (deskSortMode == NotifyCore.SORT_FREQ_ALL) 1 else 0
-        ) { which, _ ->
-            afterJelly {
-                val mode = if (which == 1) NotifyCore.SORT_FREQ_ALL else NotifyCore.SORT_MANUAL
-                getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                    .putInt("desk_sort_mode", mode).apply()
-                WidgetUpdater.refreshAll(this@MainActivity)
-                buildDesktopPage()
-                Toast.makeText(this@MainActivity,
-                    if (which == 1) "桌面已按频率排，常用在右下角" else "桌面已切回自己排，可长按拖动",
-                    Toast.LENGTH_SHORT).show()
-            }
-        })
         desktopPage.addView(deskSortRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) })
@@ -2583,7 +2523,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dpToPx(22f), dpToPx(10f), dpToPx(22f), 0)
         }
         val steps = listOf(
-            "① 图标页 —— 先选应用" to "这里勾上你常用的 App，它们就会出现在通知栏里。下拉一下就能点，不用回桌面找。",
+            "① 通知页 —— 先选应用" to "这里勾上你常用的 App，它们就会出现在通知栏里。下拉一下就能点，不用回桌面找。",
             "② 统计页 —— 看你都点了什么" to "最常用应用排行、趋势折线，可按时间档和来源筛选。点排行里的一行看详情，再点「看趋势」折线就只看这一个应用。",
             "③ 桌面页 —— 放到桌面" to "桌面小部件的行列靠拖边缘拉伸调整；这里可以排图标、换图标、调底板样式。",
             "④ 设置页 —— 外观与备份" to "主题、夜间模式、备份配置都在这里。掉线自检建议保持开启。"
@@ -2998,7 +2938,7 @@ class MainActivity : AppCompatActivity() {
 
         settingsGroup("启动页")
         settingsRow("打开时进入", when (startPage) {
-            1 -> "图标"
+            1 -> "通知"
             2 -> "桌面 · 横版"
             3 -> "桌面 · 竖版"
             else -> "统计"
@@ -3177,7 +3117,7 @@ class MainActivity : AppCompatActivity() {
     private fun showStartPageDialog() {
         showChoiceDialog(
             "打开时进入",
-            arrayOf("统计（数据面板）", "图标（应用列表）", "桌面 · 横版", "桌面 · 竖版"),
+            arrayOf("统计（数据面板）", "通知（应用列表）", "桌面 · 横版", "桌面 · 竖版"),
             startPage,
             hint = "每次点开 App 先落在哪一页。「桌面 · 横版」和「桌面 · 竖版」会顺手把桌面切到对应那套布局。"
         ) { which ->
@@ -3267,8 +3207,8 @@ class MainActivity : AppCompatActivity() {
         return row
     }
 
-    private fun sortModeLabel(): String = when (NotifyCore.getSortMode(this)) {
-        1 -> "按频率排"
+    private fun sortModeLabel(mode: Int = NotifyCore.getSortMode(this)): String = when (mode) {
+        NotifyCore.SORT_FREQ_ALL -> "按频率排"
         else -> "自己排"
     }
 
@@ -3358,19 +3298,6 @@ class MainActivity : AppCompatActivity() {
         builder.show()
     }
 
-    /** 常用靠右开关：反向后高频应用贴右边 */
-    private fun toggleFreqReverse() {
-        freqReverse = !freqReverse
-        saveData()
-        refreshUI()
-        setOptionValue(freqReverseRow, if (freqReverse) "开" else "关")
-        Toast.makeText(
-            this,
-            if (freqReverse) "最常用的已排到右边" else "最常用的回到左边",
-            Toast.LENGTH_SHORT
-        ).show()
-    }
-
     private fun showSortModeDialog() {
         val opts = arrayOf(
             "自己排（手动队列顺序）",
@@ -3378,12 +3305,30 @@ class MainActivity : AppCompatActivity() {
         )
         showChoiceDialog(
             "排序方式", opts, NotifyCore.getSortMode(this),
-            hint = "决定通知栏与桌面里图标的先后。自己排 = 你拖成什么样就什么样；按频率 = 用得多的排前面。置顶与排序方式独立，无论选哪种，打星标的应用都会排到最前。"
+            hint = "决定通知栏里图标的先后（桌面插件在桌面页单独设置，互不影响）。自己排 = 你拖成什么样就什么样；按频率 = 用得多的优先，靠左/靠右由下面「常用 APP」决定。置顶与排序方式独立，打星标的应用始终排在最前。"
         ) { which ->
             getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
                 .putInt("sort_mode", which).apply()
             NotifyCore.scheduleRefresh(this)
             recreateKeepingPage()
+        }
+    }
+
+    private fun showDesktopSortDialog() {
+        val opts = arrayOf(
+            "自己排（手动槽位顺序）",
+            "按频率排（打开次数优先）"
+        )
+        val cur = if (NotifyCore.getDesktopSortMode(this) == NotifyCore.SORT_FREQ_ALL) 1 else 0
+        showChoiceDialog(
+            "桌面排序", opts, cur,
+            hint = "只影响桌面插件，不改通知栏。自己排 = 按你摆好的槽位；按频率 = 用得多的优先，靠左/靠右由下面「常用 APP」决定。按频率排时不能拖动换位，切回自己排即可拖。"
+        ) { which ->
+            val mode = if (which == 1) NotifyCore.SORT_FREQ_ALL else NotifyCore.SORT_MANUAL
+            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                .putInt("desk_sort_mode", mode).apply()
+            WidgetUpdater.refreshAll(this@MainActivity)
+            buildDesktopPage()
         }
     }
 
@@ -3739,10 +3684,10 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dpToPx(12f), 0, dpToPx(4f))
         })
         guidePage.addView(TextView(this).apply {
-            text = "1. 图标页勾上常用应用 —— 通知栏里就出现对应的图标\n" +
+            text = "1. 通知页勾上常用应用 —— 通知栏里就出现对应的图标\n" +
                    "2. 下拉通知栏，点图标直接打开，不用回桌面找\n" +
                    "3. 想放到桌面：长按桌面空白处添加「快捷通知」小部件，拖边缘拉伸到想要的行列，再到桌面页排好图标\n" +
-                   "4. 想换图标：在图标页「已选队列」点行尾「图标」按钮，可借别的 App 的、从相册选一张，或把现在的样子存进收藏夹\n" +
+                   "4. 想换图标：在通知页「已选队列」点行尾「图标」按钮，可借别的 App 的、从相册选一张，或把现在的样子存进收藏夹\n" +
                    "5. 想看统计：统计页首屏是最常用 Top 5，上滑看趋势与完整排行；点某一行看它的打开详情，再点「看趋势」让折线只看这一个应用"
             textSize = 11.5f
             setLineSpacing(dpToPx(5f).toFloat(), 1f)
@@ -6980,7 +6925,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveData() {
         getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-            .putInt("columns", columnsPerRow)
             // 【P2】icon_type 不再写入新值；旧值原样保留，兼容老备份
             .putString("selected_apps", selectedApps.joinToString(","))
             .putString("hidden_apps", hiddenApps.joinToString(","))
@@ -7212,7 +7156,6 @@ class MainActivity : AppCompatActivity() {
 
         // 同步内存状态，否则界面还显示旧列表
         val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        columnsPerRow = prefs.getInt("columns", 6)
         freqReverse = prefs.getBoolean("freq_reverse", false)
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
         widgetBgColor = prefs.getInt("widget_bg_color", Int.MIN_VALUE).let {
