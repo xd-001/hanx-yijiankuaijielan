@@ -122,7 +122,6 @@ class MainActivity : AppCompatActivity() {
     /** 拖动中的槽位下标（桌面页预览用） */
     private var dragFromIndex = -1
     /** 图标页预览拖动起点 */
-    private var dragFromPreview = -1
     private var pendingBorrowDialog: androidx.appcompat.app.AlertDialog? = null
     private var favoritesDialog: androidx.appcompat.app.AlertDialog? = null
     private var bgDialog: androidx.appcompat.app.AlertDialog? = null
@@ -166,7 +165,8 @@ class MainActivity : AppCompatActivity() {
     /** 统计来源筛选：0 合计 / 1 通知栏 / 2 桌面插件 */
     private var statSource = 0
     /** 桌面插件是否跟随通知栏（开着时槽位自动对齐已选列表） */
-    private var widgetFollowNotify = false
+    private var followWide = false
+    private var followTall = false
     @Suppress("unused") private var srcChips: List<Pair<TextView, Int>> = emptyList()
     /** 图标页里「常用靠右」行，切换后要就地改值文字 */
     private var barBox: LinearLayout? = null
@@ -254,6 +254,7 @@ class MainActivity : AppCompatActivity() {
     /** 折线图的来源过滤：null 合计 / "n" 通知栏 / "w" 桌面 */
     private var chartSource: String? = null
     private var addedPosition = 0
+    private var deskAddedPosition = 0
 
     /** 本次启动新出现的应用（对比 known_apps），多选时标「新」并靠前 */
     private var newApps: Set<String> = emptySet()
@@ -318,6 +319,7 @@ class MainActivity : AppCompatActivity() {
         showWidePreview = uiPrefs.getBoolean("show_wide_preview", false)
         showTallPreview = uiPrefs.getBoolean("show_tall_preview", false)
         addedPosition = uiPrefs.getInt("added_position", 0)
+        deskAddedPosition = uiPrefs.getInt("desk_added_position", addedPosition)
         startPage = uiPrefs.getInt("start_page", 0)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
@@ -336,7 +338,8 @@ class MainActivity : AppCompatActivity() {
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 7).coerceIn(2, 10)
         pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 3)
-        widgetFollowNotify = prefs.getBoolean("widget_follow_notify", false)
+        followWide = prefs.getBoolean("widget_follow_wide", prefs.getBoolean("widget_follow_notify", false))
+        followTall = prefs.getBoolean("widget_follow_tall", false)
         widgetRows = prefs.getInt("widget_rows", 3).coerceIn(1, 10)
         tallCols = prefs.getInt("tall_cols", 3).coerceIn(1, 3)
         tallRows = prefs.getInt("tall_rows", 10).coerceIn(1, 10)
@@ -502,7 +505,6 @@ class MainActivity : AppCompatActivity() {
         applySystemBars()
         importBonusIcons()
 
-
         buildHomeDashboard()
         buildSettingsPage()
         buildDesktopPage()
@@ -546,7 +548,14 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) }
-        appsPage.addView(appsOption("排序方式", sortModeLabel()) { showSortModeDialog() }, optParams)
+        appsPage.addView(
+            buildSortModeRow("排序方式", NotifyCore.getSortMode(this)) { mode ->
+                getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                    .putInt("sort_mode", mode).apply()
+                NotifyCore.scheduleRefresh(this)
+                recreateKeepingPage()
+            }, optParams
+        )
         // 图标包三选一：原生（纯系统）/ 猫猫（仅带图标资源的渠道包）/ 自定义（你逐个挑的图标）。
         // 「自定义」的挑法：已选队列里点行尾「图标」，收藏夹/相册/借用随便选。
         run {
@@ -576,41 +585,17 @@ class MainActivity : AppCompatActivity() {
             appsPage.addView(packRow, optParams)
         }
         // 常用 APP 靠哪边：只在「按频率」排序下才有意义，其它模式直接不显示
-        val curSort = NotifyCore.getSortMode(this)
-        if (curSort == NotifyCore.SORT_FREQ_ALL) {
-            val freqRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = roundedBg(palette.card, 12f)
-                setPadding(dpToPx(14f), dpToPx(8f), dpToPx(14f), dpToPx(8f))
-            }
-            freqRow.addView(TextView(this).apply {
-                text = "常用 APP"
-                textSize = 13f
-                setTextColor(palette.textPrimary)
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            freqRow.addView(
-                segmentControl(
-                    listOf("靠左", "靠右"),
-                    if (freqReverse) 1 else 0
-                ) { which ->
-                    // refreshUI 会重建整页，等滑块滑完再动手
-                    afterJelly {
-                        freqReverse = which == 1
-                        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-                            .edit().putBoolean("freq_reverse", freqReverse).apply()
-                        NotifyCore.scheduleRefresh(this)
-                        refreshUI()
-                        Toast.makeText(
-                            this,
-                            if (freqReverse) "最常用的排到右边" else "最常用的回到左边",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-            )
-            appsPage.addView(freqRow, optParams)
+        if (NotifyCore.getSortMode(this) == NotifyCore.SORT_FREQ_ALL) {
+            appsPage.addView(buildFreqSideRow(freqReverse) { right ->
+                freqReverse = right
+                getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+                    .edit().putBoolean("freq_reverse", freqReverse).apply()
+                NotifyCore.scheduleRefresh(this)
+                refreshUI()
+                Toast.makeText(this, if (freqReverse) "最常用的排到右边" else "最常用的回到左边", Toast.LENGTH_SHORT).show()
+            }, optParams)
         }
+
         // 隐藏不用的应用：安静的白卡条目（原来是一大块灰底，像禁用的按钮）
         val hideAppsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -640,9 +625,9 @@ class MainActivity : AppCompatActivity() {
         // 一周没怎么用的应用：日均 < 1 次（一周总数 < 7）
         idleAppsCard()?.let { appsPage.addView(it) }
 
-        appsPage.addView(TextView(this).apply { text = "已选队列"; textSize = 13f; setPadding(0, 24, 0, 8); setTextColor(palette.textSecondary) })
+        appsPage.addView(TextView(this).apply { text = "已选队列"; textSize = 13f; setPadding(0, dpToPx(12f), 0, dpToPx(8f)); setTextColor(palette.textSecondary) })
 
-        selectedListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 20, 0, 0) }
+        selectedListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         appsPage.addView(selectedListContainer)
 
         updateStatus()
@@ -684,7 +669,6 @@ class MainActivity : AppCompatActivity() {
             firstRunPrefs.edit().putBoolean("guide_shown", true).apply()
             showPage(guidePage)
         }
-
 
     }
 
@@ -1867,7 +1851,6 @@ class MainActivity : AppCompatActivity() {
 
     private var settingsGroupBox: LinearLayout? = null
 
-
     /**
      * 桌面文件夹页。
      *
@@ -1936,25 +1919,25 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(palette.textTertiary)
             })
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dpToPx(10f) })
+        val wideTab = deskSet == 0
+        val followNow = if (wideTab) followWide else followTall
         actionRow.addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(this@MainActivity).apply {
                 text = "跟随通知栏"
                 textSize = 12f
-                setTextColor(if (widgetFollowNotify) palette.accent else palette.textSecondary)
+                setTextColor(if (followNow) palette.accent else palette.textSecondary)
             }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ))
             addView(JellySwitch(this@MainActivity).apply {
-                setCheckedImmediate(widgetFollowNotify)
+                setCheckedImmediate(followNow)
                 onCheckedChange = { on ->
-                    // 状态先落地，界面等果冻滑完再重建，动画才看得见；
-                    // 快速来回拨时以最后一次为准（回调时再读 widgetFollowNotify）
-                    widgetFollowNotify = on
+                    if (wideTab) followWide = on else followTall = on
                     postDelayed({
-                        if (widgetFollowNotify) copyFromNotification() else saveData()
-                        buildDesktopPage()
+                        if (on) copyFromNotificationTo(wideTab, false) else saveData()
+                        if ((deskSet == 0) == wideTab) buildDesktopPage()
                     }, 260)
                 }
             }, LinearLayout.LayoutParams(
@@ -1963,41 +1946,26 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { gravity = Gravity.CENTER_VERTICAL })
         desktopPage.addView(actionRow)
 
-        // 桌面排序与通知栏同一套设置方式：点行弹窗选「自己排 / 按频率排」，只影响桌面插件
-        val deskSortMode = NotifyCore.getDesktopSortMode(this)
-        val deskSortRow = appsOption("桌面排序", sortModeLabel(deskSortMode)) {
-            showDesktopSortDialog()
-        }
-        desktopPage.addView(deskSortRow, LinearLayout.LayoutParams(
+        // 桌面排序：与通知页共用分段行画法，横版与竖版各存各的排序方式/常用方向/星标
+        val wideSortNow = deskSet == 0
+        val deskSortMode = NotifyCore.getDesktopSortMode(this, wideSortNow)
+        desktopPage.addView(buildSortModeRow("桌面排序", deskSortMode) { mode ->
+            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                .putInt(if (wideSortNow) "desk_sort_mode_wide" else "desk_sort_mode_tall", mode).apply()
+            WidgetUpdater.refreshAll(this@MainActivity)
+            buildDesktopPage()
+        }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(8f) })
 
         if (deskSortMode == NotifyCore.SORT_FREQ_ALL) {
-            val prefsDesk = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-            val right = prefsDesk.getBoolean("desk_freq_reverse", true)
-            val deskFreqRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = roundedBg(palette.card, 12f)
-                setPadding(dpToPx(14f), dpToPx(8f), dpToPx(10f), dpToPx(8f))
-            }
-            deskFreqRow.addView(TextView(this).apply {
-                text = "常用 APP"
-                textSize = 13f
-                setTextColor(palette.textPrimary)
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            deskFreqRow.addView(segmentControl(
-                listOf("靠左", "靠右"),
-                if (right) 1 else 0
-            ) { which, _ ->
-                afterJelly {
-                    getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                        .putBoolean("desk_freq_reverse", which == 1).apply()
-                    WidgetUpdater.refreshAll(this@MainActivity)
-                    buildDesktopPage()
-                }
-            })
-            desktopPage.addView(deskFreqRow, LinearLayout.LayoutParams(
+            val right = NotifyCore.getDesktopFreqReverse(this, wideSortNow)
+            desktopPage.addView(buildFreqSideRow(right) { toRight ->
+                getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                    .putBoolean(if (wideSortNow) "desk_freq_reverse_wide" else "desk_freq_reverse_tall", toRight).apply()
+                WidgetUpdater.refreshAll(this@MainActivity)
+                buildDesktopPage()
+            }, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dpToPx(8f) })
         }
@@ -2052,7 +2020,7 @@ class MainActivity : AppCompatActivity() {
             addToolRow(quietRow("还原上一次配置", null) {
                 androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
                     .setTitle("还原上一次配置")
-                    .setMessage("会把槽位换回上一次覆盖之前的样子，当前配置会被替换。")
+                    .setMessage("会把当前这一套（横版或竖版）换回它上一次覆盖之前的样子，另一套不受影响。")
                     .setPositiveButton("还原") { _, _ -> restoreSlotsBackup() }
                     .setNegativeButton("取消", null)
                     .show()
@@ -2154,34 +2122,46 @@ class MainActivity : AppCompatActivity() {
         // 「每行几个」「显示几行」都已删：行列由拉伸插件决定
         // （横版列数两档 7/10、行数 1~10；竖版列数 1~3、行数 1~10，见 WidgetUpdater.measureGrid）
 
-        // 槽位列表
+        // 槽位列表：与通知页共用 queueItemRow 画法；显示顺序→真实槽位下标用 desktopDisplayOrder 映射
         desktopPage.addView(TextView(this).apply {
-            text = "图标（点一下换应用或换图标）"
-            textSize = 12f
+            text = "桌面图标（点一下换应用或换图标，长按置顶）"
+            textSize = 13f
             setTextColor(palette.textSecondary)
-            setPadding(0, dpToPx(6f), 0, dpToPx(6f))
+            setPadding(0, dpToPx(12f), 0, dpToPx(8f))
         })
         val capacity = widgetDisplayCapacity()
-        val listPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        val listedCleared = NotifyCore.isSlotSetExplicitlyEmpty(listPrefs, deskSet == 0)
-        val ordered = NotifyCore.desktopRawSelection(this)
+        val wideNow = deskSet == 0
+        val rawSlots = NotifyCore.rawDesktopSlots(this, wideNow, capacity)
+        val slotOrder = NotifyCore.desktopDisplayOrder(this, wideNow, rawSlots)
+        val deskPinned = NotifyCore.getDesktopPinnedApps(this, wideNow)
         val slotBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (!listedCleared) {
-            val mergedList = (0 until capacity).map { i ->
-                widgetSlots.getOrNull(i) ?: ordered.getOrNull(i)
-            }
-            // 和预览/上墙同一套：按频率排时这里也按频率展示（常用排后）
-            val shownList = NotifyCore.sortDesktopForDisplay(this, mergedList)
-            for (i in 0 until capacity) {
-                val pkg = shownList.getOrNull(i) ?: continue   // 空位不渲染空壳行
-                slotBox.addView(
-                    desktopSlotRow(i, pkg),
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = dpToPx(6f) }
+        var rowNum = 0
+        for (slotIdx in slotOrder) {
+            val pkg = rawSlots.getOrNull(slotIdx) ?: continue   // 空位不渲染空壳行
+            rowNum++
+            val shownNum = rowNum
+            val openMenu = {
+                showItemActionsDialog(
+                    title = appLabelOf(pkg),
+                    removeLabel = "从桌面移除",
+                    onReplace = { showReplaceAppDialog(true) { np -> replaceDesktopSlot(slotIdx, np) } },
+                    onIcon = { showIconSourceDialog(pkg) },
+                    onRemove = { clearDesktopSlot(slotIdx) }
                 )
             }
+            slotBox.addView(
+                queueItemRow(
+                    rowNumber = shownNum, pkg = pkg, pinned = pkg in deskPinned,
+                    onClick = { openMenu() },
+                    onLongPress = { togglePinFor(pkg, wideNow) { buildDesktopPage() } },
+                    onIcon = { showIconSourceDialog(pkg) },
+                    onRemove = { clearDesktopSlot(slotIdx) },
+                    onCountChanged = { buildDesktopPage() }
+                ),
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dpToPx(6f) }
+            )
         }
         desktopPage.addView(slotBox)
     }
@@ -2194,93 +2174,6 @@ class MainActivity : AppCompatActivity() {
      * 留三个按钮把「换谁 / 长什么样 / 不要了」讲清楚。
      * 长按整行 = 置顶（把这一格的应用钉到通知栏最前）。
      */
-    private fun desktopSlotRow(index: Int, pkg: String?): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpToPx(10f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
-            background = roundedBg(palette.card, 12f)
-        }
-
-        // 序号：小一号灰字，光看它在第几格
-        row.addView(TextView(this).apply {
-            text = "${index + 1}"
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setTextColor(palette.textTertiary)
-            minWidth = dpToPx(18f)
-        })
-
-        val icon = ImageView(this)
-        row.addView(icon, LinearLayout.LayoutParams(dpToPx(34f), dpToPx(34f)))
-
-        val nameView = TextView(this).apply {
-            textSize = 12f
-            maxLines = 1
-            setTextColor(palette.textPrimary)
-            setPadding(dpToPx(10f), 0, dpToPx(6f), 0)
-        }
-        row.addView(nameView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-
-        // 和图标页一样带次数胶囊
-        if (pkg != null) {
-            row.addView(countChip(pkg) { buildDesktopPage() }.apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { rightMargin = dpToPx(6f) }
-            })
-        }
-
-        // 图标 / 名字 / 长按
-        if (pkg == null) {
-            icon.visibility = View.INVISIBLE
-            nameView.text = "空位 — 点这里选应用"
-            nameView.setTextColor(palette.textTertiary)
-        } else {
-            icon.visibility = View.VISIBLE
-            if (QuickActions.isAction(pkg)) {
-                icon.setImageDrawable(QuickActions.drawable(this, pkg))
-                nameView.text = QuickActions.label(pkg)
-            } else {
-                runCatching {
-                    icon.setImageDrawable(
-                        IconCache.getWithOverride(this, AppCloner.realPkg(pkg))
-                    )
-                }
-                nameView.text = appLabelOf(pkg)
-            }
-            val pinned = NotifyCore.getPinnedApps(this).contains(AppCloner.realPkg(pkg))
-            if (pinned) {
-                nameView.text = "★ " + nameView.text
-                nameView.setTextColor(palette.accent)
-            }
-        }
-
-        // 点击 = 换应用；长按 800ms = 置顶（滑动取消）
-        attachSlowLongPress(
-            row,
-            onClick = { showSlotDialog(index, pkg) },
-            onLongPress = {
-                if (pkg == null) {
-                    Toast.makeText(this, "空格子，先选个应用", Toast.LENGTH_SHORT).show()
-                } else {
-                    togglePinByPkg(pkg)
-                }
-            }
-        )
-
-        // 行尾三颗按钮：图标 / 删除（换应用就是点整行）
-        if (pkg != null) {
-            row.addView(smallTextButton("图标") { showIconSourceDialog(pkg) })
-            row.addView(smallTextButton("删除", palette.dangerText) {
-                widgetSlots[index] = null
-                saveData()
-                WidgetUpdater.refreshAll(this)
-                buildDesktopPage()
-            })
-        }
-        return row
-    }
 
     /**
      * 慢长按：比系统默认（500ms）更久，且手指一晃就取消。
@@ -2567,24 +2460,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 槽位点击：换应用 / 换图标 / 清空 */
-    private fun showSlotDialog(index: Int, currentPkg: String?) {
-        val items = arrayOf("换成别的应用", "换图标", "清空这个位置")
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("第 ${index + 1} 格")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> showUnifiedPicker(TARGET_WIDGET)
-                    1 -> showIconSourceDialog(currentPkg)
-                    else -> {
-                        widgetSlots[index] = null
-                        saveData()
-                        WidgetUpdater.refreshAll(this)
-                        buildDesktopPage()
-                    }
-                }
-            }
-            .show()
-    }
 
     /** 换图标的三个来源 */
     private fun showIconSourceDialog(pkg: String?) {
@@ -3207,10 +3082,7 @@ class MainActivity : AppCompatActivity() {
         return row
     }
 
-    private fun sortModeLabel(mode: Int = NotifyCore.getSortMode(this)): String = when (mode) {
-        NotifyCore.SORT_FREQ_ALL -> "按频率排"
-        else -> "自己排"
-    }
+
 
     /** 应用页里的配置行：和设置页同一套观感，但挂在应用页下 */
     /** 就地更新选项行右侧的值（不重建整页，避免闪一下） */
@@ -3237,6 +3109,210 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textSecondary)
         })
         return row
+    }
+
+    /** 排序方式分段行：通知页与桌面页共用（两档选项少，直接分段切不弹二级弹窗） */
+    private fun buildSortModeRow(title: String, mode: Int, onMode: (Int) -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(14f), dpToPx(8f), dpToPx(14f), dpToPx(8f))
+            background = roundedBg(palette.card, 12f)
+        }
+        row.addView(TextView(this).apply {
+            text = title
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(segmentControl(listOf("自己排", "按频率排"), if (mode == NotifyCore.SORT_FREQ_ALL) 1 else 0) { which ->
+            afterJelly { onMode(if (which == 1) NotifyCore.SORT_FREQ_ALL else NotifyCore.SORT_MANUAL) }
+        })
+        return row
+    }
+
+    /** 「常用 APP 靠左/靠右」分段行：通知页与桌面页共用同一套外观 */
+    private fun buildFreqSideRow(rightNow: Boolean, onChange: (Boolean) -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(14f), dpToPx(8f), dpToPx(14f), dpToPx(8f))
+            background = roundedBg(palette.card, 12f)
+        }
+        row.addView(TextView(this).apply {
+            text = "常用 APP"
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(segmentControl(listOf("靠左", "靠右"), if (rightNow) 1 else 0) { which ->
+            afterJelly { onChange(which == 1) }
+        })
+        return row
+    }
+
+    private fun iconDrawableFor(pkg: String): android.graphics.drawable.Drawable? =
+        if (QuickActions.isAction(pkg)) QuickActions.drawable(this, pkg)
+        else runCatching { IconCache.getWithOverride(this, AppCloner.realPkg(pkg)) }.getOrNull()
+
+    /** 两页共用的已选行：序号 + 图标 + 名称(星标) + 次数胶囊 + 图标/删除，点击菜单、长按置顶 */
+    private fun queueItemRow(
+        rowNumber: Int, pkg: String, pinned: Boolean,
+        onClick: () -> Unit, onLongPress: () -> Unit,
+        onIcon: () -> Unit, onRemove: () -> Unit, onCountChanged: () -> Unit
+    ): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(10f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
+            background = roundedBg(palette.card, 12f)
+        }
+        row.addView(TextView(this).apply {
+            text = "$rowNumber"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(palette.textTertiary)
+            minWidth = dpToPx(18f)
+        })
+        row.addView(ImageView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dpToPx(36f), dpToPx(36f))
+            setImageDrawable(iconDrawableFor(pkg))
+        })
+        val label = appLabelOf(pkg)
+        row.addView(TextView(this).apply {
+            text = if (pinned) "★ $label" else label
+            textSize = 13f
+            maxLines = 1
+            setTextColor(if (pinned) palette.accent else palette.textPrimary)
+            setPadding(dpToPx(10f), 0, dpToPx(4f), 0)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(countChip(pkg) { onCountChanged() }.apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dpToPx(6f) }
+        })
+        row.addView(smallTextButton("图标") { onIcon() })
+        row.addView(smallTextButton("删除", palette.dangerText) { onRemove() })
+        attachSlowLongPress(row, onClick = onClick, onLongPress = onLongPress)
+        return row
+    }
+
+    /** 两页共用的整行菜单：换应用 / 换图标 / 移除 */
+    private fun showItemActionsDialog(
+        title: String, removeLabel: String,
+        onReplace: () -> Unit, onIcon: () -> Unit, onRemove: () -> Unit
+    ) {
+        newDialog()
+            .setTitle(title)
+            .setItems(arrayOf("换成别的应用", "换图标", removeLabel)) { _, which ->
+                when (which) {
+                    0 -> onReplace()
+                    1 -> onIcon()
+                    else -> onRemove()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    /** 单格「换成别的应用」：只替换目标那一格，不再跳全量多选 */
+    private fun showReplaceAppDialog(forWidget: Boolean, onPick: (String) -> Unit) {
+        val items = visibleApps(forWidget)
+            .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase() }
+        newDialog()
+            .setTitle("换成哪个应用？")
+            .setItems(items.map { it.first }.toTypedArray()) { _, which -> onPick(items[which].second) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun removeNotifyApp(pkg: String) {
+        selectedApps.remove(pkg)
+        val pinned = NotifyCore.getPinnedApps(this).toMutableSet()
+        if (pinned.remove(pkg)) {
+            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                .putString("pinned_apps", pinned.joinToString(",")).apply()
+        }
+        saveData()
+        refreshUI()
+        NotifyCore.refreshNow(this@MainActivity)
+    }
+
+    private fun replaceNotifyApp(oldPkg: String, newPkg: String) {
+        if (oldPkg == newPkg) return
+        if (newPkg in selectedApps) {
+            Toast.makeText(this, "它已经在通知栏队列里了", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val idx = selectedApps.indexOf(oldPkg)
+        if (idx < 0) return
+        selectedApps[idx] = newPkg
+        val pinned = NotifyCore.getPinnedApps(this).toMutableSet()
+        if (pinned.remove(oldPkg)) {
+            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                .putString("pinned_apps", pinned.joinToString(",")).apply()
+        }
+        saveData()
+        refreshUI()
+        NotifyCore.refreshNow(this@MainActivity)
+    }
+
+    /**
+     * 桌面槽位统一写入口：先把当前屏幕看到的槽位（含通知栏兜底派生部分）固化为这套的独立槽位，
+     * 再做本次修改，置「已独立配置」标记后落盘。这样删一格就是真空位、按频率排时删的也不会错位，
+     * 同时保留池子里超出当前显示容量的已存槽位。
+     */
+    /**
+     * 当前这套（横或竖）槽位统一写入口：先把当前显示内容（含未自定义时的通知栏兜底）固化进这套槽位，
+     * 再做本次修改，置这套的「已独立配置」标记并落盘。绝不碰另一套，也不碰通知栏。
+     */
+    private fun editDesktopSlots(mutate: (Array<String?>) -> Unit) {
+        val wideNow = deskSet == 0
+        val cap = widgetDisplayCapacity()
+        loadWidgetSlots()
+        val shown = NotifyCore.rawDesktopSlots(this, wideNow, cap)
+        for (i in shown.indices) widgetSlots[i] = shown[i]
+        mutate(widgetSlots)
+        flushWidgetSlots()
+        saveData()
+    }
+
+    private fun clearDesktopSlot(slotIndex: Int) {
+        editDesktopSlots { it[slotIndex] = null }
+        buildDesktopPage()
+    }
+
+    private fun replaceDesktopSlot(slotIndex: Int, newPkg: String) {
+        val cap = widgetDisplayCapacity()
+        loadWidgetSlots()
+        val shown = NotifyCore.rawDesktopSlots(this, deskSet == 0, cap)
+        val duplicate = (0 until cap).any { it != slotIndex && shown.getOrNull(it) == newPkg }
+        if (duplicate) {
+            Toast.makeText(this, "它已经在桌面槽位里了", Toast.LENGTH_SHORT).show()
+            return
+        }
+        editDesktopSlots { arr -> arr[slotIndex] = newPkg }
+        buildDesktopPage()
+    }
+
+    /** 两个图标先飞到对方位置再落数据（通知页/桌面预览点选交换共用） */
+    private fun animateSwapViews(va: View, vb: View, onEnd: () -> Unit) {
+        val locA = IntArray(2)
+        val locB = IntArray(2)
+        va.getLocationOnScreen(locA)
+        vb.getLocationOnScreen(locB)
+        val dx = (locB[0] - locA[0]).toFloat()
+        val dy = (locB[1] - locA[1]).toFloat()
+        va.animate().translationX(dx).translationY(dy).setDuration(180).start()
+        vb.animate().translationX(-dx).translationY(-dy).setDuration(180)
+            .withEndAction {
+                va.translationX = 0f
+                va.translationY = 0f
+                vb.translationX = 0f
+                vb.translationY = 0f
+                onEnd()
+            }
+            .start()
     }
 
     private fun vibrateLabel(): String = when (NotifyCore.getVibrateMode(this)) {
@@ -3298,39 +3374,9 @@ class MainActivity : AppCompatActivity() {
         builder.show()
     }
 
-    private fun showSortModeDialog() {
-        val opts = arrayOf(
-            "自己排（手动队列顺序）",
-            "按频率排（打开次数优先）"
-        )
-        showChoiceDialog(
-            "排序方式", opts, NotifyCore.getSortMode(this),
-            hint = "决定通知栏里图标的先后（桌面插件在桌面页单独设置，互不影响）。自己排 = 你拖成什么样就什么样；按频率 = 用得多的优先，靠左/靠右由下面「常用 APP」决定。置顶与排序方式独立，打星标的应用始终排在最前。"
-        ) { which ->
-            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                .putInt("sort_mode", which).apply()
-            NotifyCore.scheduleRefresh(this)
-            recreateKeepingPage()
-        }
-    }
 
-    private fun showDesktopSortDialog() {
-        val opts = arrayOf(
-            "自己排（手动槽位顺序）",
-            "按频率排（打开次数优先）"
-        )
-        val cur = if (NotifyCore.getDesktopSortMode(this) == NotifyCore.SORT_FREQ_ALL) 1 else 0
-        showChoiceDialog(
-            "桌面排序", opts, cur,
-            hint = "只影响桌面插件，不改通知栏。自己排 = 按你摆好的槽位；按频率 = 用得多的优先，靠左/靠右由下面「常用 APP」决定。按频率排时不能拖动换位，切回自己排即可拖。"
-        ) { which ->
-            val mode = if (which == 1) NotifyCore.SORT_FREQ_ALL else NotifyCore.SORT_MANUAL
-            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                .putInt("desk_sort_mode", mode).apply()
-            WidgetUpdater.refreshAll(this@MainActivity)
-            buildDesktopPage()
-        }
-    }
+
+
 
     private fun showVibrateDialog() {
         showChoiceDialog("点击震动", arrayOf("关闭", "弱（推荐）", "强"), NotifyCore.getVibrateMode(this)) { which ->
@@ -3887,7 +3933,6 @@ class MainActivity : AppCompatActivity() {
 
     /** 把当前界面拍成一张图，交给 ThemeReveal 在重建后播放 */
 
-
     /** 夜间模式下弹窗走深色主题，否则白底在暗环境里太刺眼 */
     private fun newDialog(): android.app.AlertDialog.Builder =
         if (palette.isDark) {
@@ -3901,45 +3946,26 @@ class MainActivity : AppCompatActivity() {
      * 摆位规则和上墙一致：连续铺满均分行、手动留过空洞照原位。
      */
     /** @param forTall 0 = 横版预览，1 = 竖版预览 */
-    private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
+private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(5f), dpToPx(5f), dpToPx(5f), dpToPx(5f))
             applyWidgetPreviewBg(this)
         }
-        // 预览要跟当前编辑的那一套对齐：横竖都按实际拉伸出的行列（WidgetUpdater 实测写回）。
-        // 直接读 prefs：内存缓存会被 saveData 旧值污染（widget_cols 卡 7 / 行 4 → 预览 4 行、桌面 3 行）
+        // 预览只读「这一套」（横或竖）的真实槽位与排序，另一套互不影响
         val tallMode = if (forTall >= 0) forTall == 1 else deskSet == 1
+        val wideNow = !tallMode
         val slotPrefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         val pvCols = if (tallMode) slotPrefs.getInt("tall_cols", 3).coerceIn(1, 3)
             else slotPrefs.getInt("widget_cols", 7).coerceIn(2, 10)
         val pvRows = if (tallMode) slotPrefs.getInt("tall_rows", 10).coerceIn(1, 10)
             else slotPrefs.getInt("widget_rows", 3).coerceIn(1, 10)
-        // 槽位池上限 30：物理最多 30 格（横版 10×3 / 竖版 3×10），多于 30 行不虚增空位
-        val capacity = minOf(pvCols * pvRows, 30)
-        // 显式清空过的这套：空预览，不再拿通知栏顺序兜底
-        val clearedPreview = NotifyCore.isSlotSetExplicitlyEmpty(slotPrefs, !tallMode)
-        val ordered = NotifyCore.desktopRawSelection(this)
-        // 明确指定横/竖的预览（统计页那两张卡）直接读那一套槽位
-        val slotPrefix = if (forTall == 1) "tall_slot_" else if (forTall == 0) "wide_slot_" else null
-        val mergedRaw = (0 until capacity).map { i ->
-            if (clearedPreview) null
-            else {
-                val fromPref = if (slotPrefix != null) slotPrefs.getString(slotPrefix + i, null)
-                    else widgetSlots.getOrNull(i)
-                fromPref ?: ordered.getOrNull(i)
-            }
-        }
-        // 只对桌面的槽位做独立频率排序；通知栏的排序完全不受影响
-        val merged = NotifyCore.sortDesktopForDisplay(this, mergedRaw)
-        // 拿不到图标的格子（应用卸载/图标失败）等同空位：和上墙同规则不占行
-        val cellDrawable = merged.map { pkg ->
-            if (pkg == null) null
-            else if (QuickActions.isAction(pkg)) QuickActions.drawable(this, pkg)
-            else IconCache.getWithOverride(this, AppCloner.realPkg(pkg))
-        }
+        val capacity = minOf(pvCols * pvRows, NotifyCore.SLOT_POOL_SIZE)
+        val rawSlots = NotifyCore.rawDesktopSlots(this, wideNow, capacity)
+        val slotOrder = NotifyCore.desktopDisplayOrder(this, wideNow, rawSlots)
+        val merged = slotOrder.map { rawSlots[it] }
+        val cellDrawable = merged.map { pkg -> if (pkg == null) null else iconDrawableFor(pkg) }
         val effective = merged.indices.map { if (cellDrawable[it] != null) merged[it] else null }
-        // 摆位和上墙同规则：连续铺满就均分行，手动留过空洞照原位
         val lastIdx = effective.indexOfLast { it != null }
         val hasHoles = lastIdx > 0 && effective.subList(0, lastIdx).any { it == null }
         val rowsData: List<List<Int>> = if (hasHoles) {
@@ -3954,9 +3980,6 @@ class MainActivity : AppCompatActivity() {
                 (from until to).toList()
             }
         }
-        // 横版：撑满卡片宽度，格子矮一点就够。
-        // 竖版：桌面上的格子是把插件区域按「可见行」等分的（藏掉的行不参与权重），
-        //       图标少的时候格子会被撑大 —— 预览按实测宽高比还原，才和上墙的一个样。
         val gapDp = 1f
         var boxWDp = pvCols * 46f
         var rowHDp = if (pvCols >= 8) 30f else 36f
@@ -3964,13 +3987,16 @@ class MainActivity : AppCompatActivity() {
             val ratio = if (tallWdp > 0 && tallHdp > 0) tallHdp.toFloat() / tallWdp.toFloat()
                 else pvRows.toFloat() / pvCols.toFloat()
             var boxHDp = boxWDp * ratio
-            // 十格高的竖条能顶满屏，整体等比缩到 420dp 以内，比例不动
             val shrink = minOf(1f, 420f / (boxHDp + 10f))
             boxWDp *= shrink
             boxHDp *= shrink
             val n = rowsData.size.coerceAtLeast(1)
             rowHDp = ((boxHDp - gapDp * (n - 1)) / n).coerceAtLeast(18f)
         }
+        // 桌面页可交互预览：显示位置 idx 对应的真实槽位下标、选中格与格子引用表
+        val realSlotAt: (Int) -> Int = { pos -> slotOrder.getOrNull(pos) ?: pos }
+        var selectedRealSlot = -1
+        val cellBySlot = HashMap<Int, ImageView>()
         for (rowCells in rowsData) {
             val rowBox = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -3985,15 +4011,32 @@ class MainActivity : AppCompatActivity() {
                 val d = cellDrawable.getOrNull(idx)
                 val emptyCell = pkg == null || d == null || idx >= capacity
                 if (!emptyCell) cell.setImageDrawable(d) else cell.visibility = View.INVISIBLE
-                // 长按拖动 = 和另一格交换（只改插件槽位，不动通知栏顺序）。
-                // 只有桌面页那张能拖：它编辑的就是当前这一套，统计页的横/竖预览卡拖了会改到另一套去
-                cell.tag = idx
                 if (forTall < 0) {
+                    val realSlot = realSlotAt(idx)
+                    if (!emptyCell) cellBySlot[realSlot] = cell
+                    cell.setOnClickListener {
+                        if (selectedRealSlot < 0) {
+                            selectedRealSlot = realSlot
+                            cell.alpha = 0.45f
+                            Toast.makeText(this, "再点另一个图标，两者交换位置", Toast.LENGTH_SHORT).show()
+                        } else if (selectedRealSlot == realSlot) {
+                            selectedRealSlot = -1
+                            cell.alpha = 1f
+                        } else {
+                            val prevSlot = selectedRealSlot
+                            selectedRealSlot = -1
+                            val va = cellBySlot[prevSlot]
+                            if (va != null && prevSlot != realSlot) {
+                                animateSwapViews(va, cell) { swapWidgetSlots(prevSlot, realSlot) }
+                            } else {
+                                swapWidgetSlots(prevSlot, realSlot)
+                            }
+                        }
+                    }
                     cell.setOnLongClickListener {
-                        dragFromIndex = idx
-                        // 关键：先让外层 ScrollView 别再抢触摸。
-                        // 不然手指一动，滚动容器判定"这是滑动"，拖拽直接被取消 ——
-                        // 桌面上看起来就是"按了、但拖不动"。
+                        if (emptyCell) return@setOnLongClickListener false
+                        selectedRealSlot = -1
+                        dragFromIndex = realSlot
                         it.parent?.requestDisallowInterceptTouchEvent(true)
                         android.view.View.DragShadowBuilder(it).let { shadow ->
                             it.startDragAndDrop(null, shadow, null, 0)
@@ -4003,11 +4046,10 @@ class MainActivity : AppCompatActivity() {
                     cell.setOnDragListener { _, event ->
                         when (event.action) {
                             android.view.DragEvent.ACTION_DROP -> {
-                                swapWidgetSlots(dragFromIndex, idx)
+                                if (dragFromIndex >= 0) swapWidgetSlots(dragFromIndex, realSlot)
                                 true
                             }
                             android.view.DragEvent.ACTION_DRAG_ENDED -> {
-                                // 拖完/取消都放开拦截，不然列表滚不动了
                                 cell.parent?.requestDisallowInterceptTouchEvent(false)
                                 dragFromIndex = -1
                                 false
@@ -4016,7 +4058,6 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-                // 空位权重 0 不占宽度，免得把有图标的格子挤偏
                 rowBox.addView(cell, LinearLayout.LayoutParams(0, dpToPx(rowHDp), if (emptyCell) 0f else 1f))
             }
             box.addView(
@@ -4025,7 +4066,6 @@ class MainActivity : AppCompatActivity() {
                     .apply { if (rowCells !== rowsData.last()) bottomMargin = dpToPx(gapDp) }
             )
         }
-        // 空的时候给个提示，别让人对着白板发愣
         if (effective.all { it == null }) {
             box.addView(TextView(this).apply {
                 text = "还没选应用"
@@ -4035,7 +4075,6 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, dpToPx(16f), 0, dpToPx(16f))
             })
         }
-        // 竖版列数少，撑满整行会把图标拉得很散；按上墙的实测比例收窄并居中
         if (tallMode) {
             val warp = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -4050,39 +4089,55 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 把当前槽位存进「上一版」快照（只留一份，覆盖前调用） */
-    private fun backupSlots() {
+    /** 把当前这套（横或竖）正在显示的槽位存进它自己的「上一版」快照，与另一套分开存 */
+    private fun backupSlots(wide: Boolean = deskSet == 0) {
+        val wideNow = wide
         val arr = org.json.JSONArray()
-        for (v in widgetSlots) arr.put(v ?: org.json.JSONObject.NULL)
-        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-            .putString("widget_slots_backup", arr.toString())
-            .putInt("widget_slots_backup_cols", widgetCols)
-            .putInt("widget_slots_backup_rows", widgetRows)
+        val snap = NotifyCore.rawDesktopSlots(this, wideNow, NotifyCore.SLOT_POOL_SIZE)
+        for (v in snap) arr.put(v ?: org.json.JSONObject.NULL)
+        val p = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val cols = p.getInt(if (wideNow) "widget_cols" else "tall_cols", if (wideNow) 7 else 3)
+        val rows = p.getInt(if (wideNow) "widget_rows" else "tall_rows", if (wideNow) 3 else 10)
+        p.edit()
+            .putString(if (wideNow) "slot_backup_wide" else "slot_backup_tall", arr.toString())
+            .putInt(if (wideNow) "slot_backup_cols_wide" else "slot_backup_cols_tall", cols)
+            .putInt(if (wideNow) "slot_backup_rows_wide" else "slot_backup_rows_tall", rows)
             .apply()
     }
 
     /** 有没有可还原的快照 */
+    /** 当前这套（横或竖）有没有可还原的快照 */
     private fun hasSlotsBackup(): Boolean {
         val raw = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-            .getString("widget_slots_backup", null) ?: return false
+            .getString(if (deskSet == 0) "slot_backup_wide" else "slot_backup_tall", null) ?: return false
         return runCatching { org.json.JSONArray(raw).length() > 0 }.getOrDefault(false)
     }
 
     /** 还原到上一次覆盖前 */
+    /** 还原当前这一套到它自己的上一次覆盖前，绝不动另一套 */
     private fun restoreSlotsBackup() {
+        val wideNow = deskSet == 0
         val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        val raw = prefs.getString("widget_slots_backup", null) ?: return
+        val raw = prefs.getString(if (wideNow) "slot_backup_wide" else "slot_backup_tall", null) ?: return
         val arr = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return
         var count = 0
         for (i in widgetSlots.indices) {
             val v = arr.optString(i, "")
             widgetSlots[i] = if (v.isEmpty() || v == "null") null else { count++; v }
         }
-        widgetCols = prefs.getInt("widget_slots_backup_cols", widgetCols).coerceIn(2, 10)
-        widgetRows = prefs.getInt("widget_slots_backup_rows", widgetRows).coerceIn(1, 10)
+        val ed = prefs.edit()
+        if (wideNow) {
+            widgetCols = prefs.getInt("slot_backup_cols_wide", widgetCols).coerceIn(2, 10)
+            widgetRows = prefs.getInt("slot_backup_rows_wide", widgetRows).coerceIn(1, 10)
+            ed.putInt("widget_cols", widgetCols).putInt("widget_rows", widgetRows)
+        } else {
+            tallCols = prefs.getInt("slot_backup_cols_tall", tallCols).coerceIn(1, 3)
+            tallRows = prefs.getInt("slot_backup_rows_tall", tallRows).coerceIn(1, 10)
+            ed.putInt("tall_cols", tallCols).putInt("tall_rows", tallRows)
+        }
+        ed.apply()
+        flushWidgetSlots()
         saveData()
-        // 还原后按快照内容同步标记：还原出内容 → 撤掉清空标记；快照本来就是空 → 明确记为空
-        NotifyCore.syncSlotEmptyFlag(prefs, deskSet == 0)
-        WidgetUpdater.refreshAll(this)
         buildDesktopPage()
         Toast.makeText(this, "已还原（$count 个格子）", Toast.LENGTH_SHORT).show()
     }
@@ -4101,19 +4156,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 把当前布局存成一套；同名则覆盖 */
+    /** 把当前这一套（横或竖）存成一套存档；同名则覆盖，记录它属于横版还是竖版 */
     private fun savePreset(name: String) {
+        val wideNow = deskSet == 0
+        val p = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
         val arr = readPresets()
         val slots = org.json.JSONArray()
-        for (v in widgetSlots) {
-            slots.put(v ?: org.json.JSONObject.NULL)
-        }
+        val snap = NotifyCore.rawDesktopSlots(this, wideNow, NotifyCore.SLOT_POOL_SIZE)
+        for (v in snap) slots.put(v ?: org.json.JSONObject.NULL)
+        val cols = p.getInt(if (wideNow) "widget_cols" else "tall_cols", if (wideNow) 7 else 3)
+        val rows = p.getInt(if (wideNow) "widget_rows" else "tall_rows", if (wideNow) 3 else 10)
         val obj = org.json.JSONObject().apply {
             put("name", name)
-            put("cols", widgetCols)
-            put("rows", widgetRows)
+            put("wide", wideNow)
+            put("cols", cols)
+            put("rows", rows)
             put("slots", slots)
         }
-        // 同名覆盖
         var replaced = false
         for (i in 0 until arr.length()) {
             if (arr.optJSONObject(i)?.optString("name") == name) {
@@ -4122,26 +4181,39 @@ class MainActivity : AppCompatActivity() {
         }
         if (!replaced) arr.put(obj)
         writePresets(arr)
-        Toast.makeText(this, "已保存「$name」", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "已保存「$name」（${if (wideNow) "横版" else "竖版"}）", Toast.LENGTH_SHORT).show()
     }
 
     /** 载入第 index 套 */
+    /** 载入第 index 套：只写进它所属的那一套（横/竖），当前不在那一套时先自动切过去 */
     private fun loadPreset(index: Int) {
-        val arr = readPresets()
-        val obj = arr.optJSONObject(index) ?: return
-        widgetCols = obj.optInt("cols", 8).coerceIn(2, 10)
-        widgetRows = obj.optInt("rows", 2).coerceIn(1, 10)
+        val obj = readPresets().optJSONObject(index) ?: return
+        val targetWide = obj.optBoolean("wide", true)
+        val targetDeskSet = if (targetWide) 0 else 1
+        val switched = targetDeskSet != deskSet
+        deskSet = targetDeskSet
+        val p = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val ed = p.edit().putInt("desk_set", deskSet)
+        if (targetWide) {
+            widgetCols = obj.optInt("cols", 8).coerceIn(2, 10)
+            widgetRows = obj.optInt("rows", 2).coerceIn(1, 10)
+            ed.putInt("widget_cols", widgetCols).putInt("widget_rows", widgetRows)
+        } else {
+            tallCols = obj.optInt("cols", 3).coerceIn(1, 3)
+            tallRows = obj.optInt("rows", 10).coerceIn(1, 10)
+            ed.putInt("tall_cols", tallCols).putInt("tall_rows", tallRows)
+        }
+        ed.apply()
         val slots = obj.optJSONArray("slots")
         for (i in widgetSlots.indices) {
             val v = slots?.optString(i, "") ?: ""
             widgetSlots[i] = if (v.isEmpty() || v == "null") null else v
         }
+        flushWidgetSlots()
         saveData()
-        // 载入存档后同步清空标记：存档有内容 → 撤掉旧标记；空存档 → 记为空
-        NotifyCore.syncSlotEmptyFlag(getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE), deskSet == 0)
-        WidgetUpdater.refreshAll(this)
         buildDesktopPage()
-        Toast.makeText(this, "已切到「${obj.optString("name")}」", Toast.LENGTH_SHORT).show()
+        val suffix = if (switched) "（已切到${if (targetWide) "横版" else "竖版"}）" else ""
+        Toast.makeText(this, "已切到「${obj.optString("name")}」$suffix", Toast.LENGTH_SHORT).show()
     }
 
     /** 存档管理：保存 / 载入 / 删除 */
@@ -4166,7 +4238,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textPrimary)
         })
         archiveHead.addView(TextView(this).apply {
-            text = "一套 = 当前的横竖槽位 + 行列数。切到另一套会立刻替换桌面布局，原布局存在别的套里，不会丢。"
+            text = "一套 = 横版或竖版其中一套的槽位 + 行列数。载入时只替换并切到它所属的那一套，另一套不受影响。"
             textSize = 11.5f
             setTextColor(palette.textSecondary)
             setPadding(0, dpToPx(6f), 0, 0)
@@ -4223,24 +4295,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 把动作放进第一个空格子；满了就提示 */
+    /** 把动作放进当前这套的第一个空格子；满了或已存在就提示 */
     private fun addActionToFirstEmptySlot(actionId: String) {
         val capacity = widgetDisplayCapacity()
-        val empty = (0 until capacity).firstOrNull { widgetSlots.getOrNull(it) == null }
-            ?: (0 until capacity).firstOrNull { widgetSlots.getOrNull(it) != actionId }
-        if (empty == null) {
-            Toast.makeText(this, "格子满了，先腾一个位置", Toast.LENGTH_SHORT).show()
-            return
-        }
-        // 已经在某个格子里就不再重复放
-        if (widgetSlots.contains(actionId)) {
+        val shown = NotifyCore.rawDesktopSlots(this, deskSet == 0, capacity)
+        if (shown.contains(actionId)) {
             Toast.makeText(this, "「${QuickActions.label(actionId)}」已经在桌面上了", Toast.LENGTH_SHORT).show()
             return
         }
-        widgetSlots[empty] = actionId
-        saveData()
-        // 往「已清空」的一套里放进第一个动作 → 不再算空，撤掉清空标记
-        NotifyCore.syncSlotEmptyFlag(getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE), deskSet == 0)
-        WidgetUpdater.refreshAll(this)
+        val empty = shown.indexOfFirst { it == null }
+        if (empty < 0) {
+            Toast.makeText(this, "格子满了，先腾一个位置", Toast.LENGTH_SHORT).show()
+            return
+        }
+        editDesktopSlots { arr -> arr[empty] = actionId }
         buildDesktopPage()
         Toast.makeText(
             this,
@@ -4250,37 +4318,54 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 覆盖前先问一句 —— 这个操作不可撤销，误触代价太大 */
+    /** 覆盖前先问一句 —— 这个操作只覆盖当前这一套（横或竖），另一套不动 */
     private fun confirmCopyFromNotification() {
         val capacity = widgetDisplayCapacity()
-        val filled = (0 until capacity).count { widgetSlots.getOrNull(it) != null }
+        val wideNow = deskSet == 0
+        val filled = NotifyCore.rawDesktopSlots(this, wideNow, capacity).count { it != null }
+        val setName = if (wideNow) "横版" else "竖版"
         val msg = if (filled == 0) {
-            "按通知栏顺序填满 $capacity 个格子。"
+            "按通知栏顺序填满$setName 的 $capacity 个格子，另一套不受影响。"
         } else {
-            "会用通知栏的顺序覆盖当前 $capacity 个格子里的 $filled 个。\n\n覆盖之后没法撤销。"
+            "会用通知栏的顺序覆盖$setName 当前 $capacity 个格子里的 $filled 个（另一套不受影响）。\n\n覆盖之后可点「还原」退回。"
         }
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("从通知栏复制")
+            .setTitle("从通知栏复制到$setName")
             .setMessage(msg)
-            .setPositiveButton("覆盖") { _, _ -> copyFromNotification() }
+            .setPositiveButton("覆盖") { _, _ -> copyFromNotification(manual = true) }
             .setNegativeButton("取消", null)
             .show()
     }
 
     /** 把通知栏的顺序一键灌进桌面槽位 */
-    private fun copyFromNotification() {
-        // 覆盖前先留一份快照，后悔了能退回来
-        backupSlots()
+    /** 把通知栏的顺序灌进当前这一套桌面槽位；manual=false（自动跟随）时静默执行、不覆盖快照、不弹提示 */
+    /** 手动「从通知栏复制」：只覆盖当前正在看的这一套 */
+    private fun copyFromNotification(manual: Boolean = true) {
+        copyFromNotificationTo(deskSet == 0, manual)
+    }
+
+    /** 把通知栏顺序灌进指定的一套（横或竖）：直接写那一套的槽位键，不碰另一套；自动跟随时静默执行 */
+    private fun copyFromNotificationTo(wide: Boolean, manual: Boolean) {
+        if (manual) backupSlots(wide)
+        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        val cols = prefs.getInt(if (wide) "widget_cols" else "tall_cols", if (wide) 7 else 3)
+        val rows = prefs.getInt(if (wide) "widget_rows" else "tall_rows", if (wide) 3 else 10)
+        val capacity = minOf(cols * rows, NotifyCore.SLOT_POOL_SIZE)
         val ordered = NotifyCore.orderedForDisplay(this)
-        val capacity = widgetDisplayCapacity()
-        for (i in widgetSlots.indices) {
-            widgetSlots[i] = if (i < capacity) ordered.getOrNull(i) else null
+        val prefix = if (wide) "wide_slot_" else "tall_slot_"
+        val ed = prefs.edit()
+        for (i in 0 until NotifyCore.SLOT_POOL_SIZE) {
+            val v = if (i < capacity) ordered.getOrNull(i) else null
+            if (v == null) ed.remove(prefix + i) else ed.putString(prefix + i, v)
         }
+        ed.putBoolean(if (wide) "slot_custom_wide" else "slot_custom_tall", true).apply()
+        NotifyCore.syncSlotEmptyFlag(prefs, wide)
+        if ((deskSet == 0) == wide) loadWidgetSlots()
         saveData()
-        // 槽位刚被重新灌满：撤掉这套的「显式清空」标记，否则列表/预览仍显示空
-        NotifyCore.syncSlotEmptyFlag(getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE), deskSet == 0)
-        WidgetUpdater.refreshAll(this)
-        buildDesktopPage()
-        Toast.makeText(this, "已按通知栏顺序填好", Toast.LENGTH_SHORT).show()
+        if (manual) {
+            buildDesktopPage()
+            Toast.makeText(this, "已按通知栏顺序填好（${if (wide) "横版" else "竖版"}）", Toast.LENGTH_SHORT).show()
+        }
     }
 
     /**
@@ -4304,8 +4389,9 @@ class MainActivity : AppCompatActivity() {
         val isTall = toWidget && deskSet == 1
         // 竖版骨架固定 3 列 × 10 行；横版按用户行列（槽位池上限 30）
         // 显示容量按当前拉伸结果（横版两档列 × 行数 / 竖版列数 × 行数），槽位池上限 30
-        val capacity = if (isTall) minOf(tallCols * tallRows, 30) else minOf(widgetCols * widgetRows, 30)
-        val poolCap = 30
+        val capacity = if (toWidget) widgetDisplayCapacity() else NotifyCore.MAX_EXPAND
+        val poolCap = NotifyCore.SLOT_POOL_SIZE
+        var curPosMode = if (toWidget) deskAddedPosition else addedPosition
 
         // 另一处的已选集合，用于交叉提示（桌面 → 通知栏；通知栏 → 横竖两套槽位都算）
         val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
@@ -4320,7 +4406,7 @@ class MainActivity : AppCompatActivity() {
         // 这一处的已选（保持顺序）
         val picked = LinkedHashSet<String>()
         if (toWidget) {
-            for (i in 0 until poolCap) widgetSlots.getOrNull(i)?.let { picked.add(it) }
+            NotifyCore.rawDesktopSlots(this, !isTall, poolCap).forEach { if (it != null) picked.add(it) }
         } else {
             picked.addAll(selectedApps)
         }
@@ -4351,7 +4437,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 else -> list.sortedBy { it.label.lowercase() }
             }
-            return when (addedPosition) {
+            return when (curPosMode) {
                 // 「已添加应用的位置」= 把【另一处已选】的应用排到最前/最后（只影响列表顺序）。
                 // 不是把别处应用搬进本处已选（用户 2026-12-14 明确纠正）
                 1 -> byDim.sortedByDescending { otherSide.contains(it.id) }
@@ -4465,8 +4551,8 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "${if (isTall) "竖版" else "桌面"}最多 $poolCap 个", Toast.LENGTH_SHORT).show()
                     return@setOnItemClickListener
                 }
-                if (!toWidget && picked.size >= 20) {
-                    Toast.makeText(this, "通知栏最多 20 个（两排）", Toast.LENGTH_SHORT).show()
+                if (!toWidget && picked.size >= NotifyCore.MAX_EXPAND) {
+                    Toast.makeText(this, "通知栏最多 ${NotifyCore.MAX_EXPAND} 个（两排）", Toast.LENGTH_SHORT).show()
                     return@setOnItemClickListener
                 }
                 picked.add(row.id)
@@ -4534,9 +4620,10 @@ class MainActivity : AppCompatActivity() {
                     rebuildToolbar()
                 }
             }, lp)
-            toolbar.addView(toolbarChip("位置·${arrayOf("保持", "置顶", "置底")[addedPosition]}", addedPosition != 0) {
-                showChoiceDialog("已添加应用的位置", arrayOf("保持现状", "置顶", "置底"), addedPosition) { which ->
-                    addedPosition = which
+            toolbar.addView(toolbarChip("位置·${arrayOf("保持", "置顶", "置底")[curPosMode]}", curPosMode != 0) {
+                showChoiceDialog("已添加应用的位置", arrayOf("保持现状", "置顶", "置底"), curPosMode) { which ->
+                    curPosMode = which
+                    if (toWidget) deskAddedPosition = which else addedPosition = which
                     saveData()
                     rebuildRows()
                     adapter.notifyDataSetChanged()
@@ -4571,6 +4658,7 @@ class MainActivity : AppCompatActivity() {
                             getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
                                 .putBoolean(if (isTall) "slot_empty_tall" else "slot_empty_wide", true).apply()
                             for (i in widgetSlots.indices) widgetSlots[i] = null
+                            flushWidgetSlots()
                             saveData()
                             WidgetUpdater.refreshAll(this)
                             buildDesktopPage()
@@ -4597,8 +4685,7 @@ class MainActivity : AppCompatActivity() {
                         widgetSlots[i] = list.getOrNull(i)
                     }
                     // 保存成空 = 显式清空；保存了内容就撤掉清空标记
-                    getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                        .putBoolean(if (isTall) "slot_empty_tall" else "slot_empty_wide", list.isEmpty()).apply()
+                    flushWidgetSlots()
                     saveData()
                     WidgetUpdater.refreshAll(this)
                     buildDesktopPage()
@@ -4623,28 +4710,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 交换两个插件槽位（只影响桌面插件，不动通知栏的 selected_apps） */
+    /** 交换当前这套里两个真实槽位（只影响这一套插件，不动通知栏与另一套） */
     private fun swapWidgetSlots(from: Int, to: Int) {
         if (from < 0 || to < 0 || from == to) return
-        if (from >= widgetSlots.size || to >= widgetSlots.size) return
-        if (NotifyCore.getDesktopSortMode(this) == NotifyCore.SORT_FREQ_ALL) {
-            Toast.makeText(this, "当前桌面按频率排序，拖动请先切回「自己排」", Toast.LENGTH_SHORT).show()
+        if (from >= NotifyCore.SLOT_POOL_SIZE || to >= NotifyCore.SLOT_POOL_SIZE) return
+        val wideNow = deskSet == 0
+        if (NotifyCore.getDesktopSortMode(this, wideNow) == NotifyCore.SORT_FREQ_ALL) {
+            Toast.makeText(this, "当前这套桌面按频率排序，请先切回「自己排」再交换位置", Toast.LENGTH_SHORT).show()
             return
         }
-        // 没单独指定过的位置，先按当前显示顺序固化下来，再交换
-        val ordered = NotifyCore.desktopRawSelection(this)
-        val capacity = widgetDisplayCapacity()
-        for (i in 0 until capacity) {
-            if (widgetSlots[i] == null) {
-                widgetSlots[i] = ordered.getOrNull(i)
-            }
+        editDesktopSlots { arr ->
+            val tmp = arr[from]
+            arr[from] = arr[to]
+            arr[to] = tmp
         }
-        val tmp = widgetSlots[from]
-        widgetSlots[from] = widgetSlots[to]
-        widgetSlots[to] = tmp
-        saveData()
-        // 交换前可能把通知栏顺序固化进了空格 → 有内容就撤掉清空标记
-        NotifyCore.syncSlotEmptyFlag(getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE), deskSet == 0)
-        WidgetUpdater.refreshAll(this)
         buildDesktopPage()
     }
 
@@ -6563,16 +6642,14 @@ class MainActivity : AppCompatActivity() {
     private fun dpToPx(dp: Float): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, resources.displayMetrics).toInt()
 
     /** 把已选队列画成预览（统计页和图标页共用）。按行构建，行高固定，避免第二行被压塌 */
+/** 把已选队列画成预览：显示的是排序后的顺序，交换时按包名换算回 selectedApps 真实下标，避免换错人 */
     private fun fillPreview(container: LinearLayout) {
-        // 每次重建预览都把拖动锁放开：
-        // 之前是全局变量，拖动中途换页会卡在 true，导致别的页面既划不动也拖不动
         previewDragLocked = false
         previewCells.clear()
         container.removeAllViews()
-        // 与通知栏共用同一份排序结果（C 方案）：自动排序时按频率，
-        // 手动排序时按你拖的顺序，两边永远长得一样
+        val manualSort = NotifyCore.getSortMode(this) != NotifyCore.SORT_FREQ_ALL
         val ordered = NotifyCore.orderedForDisplay(this)
-        val previewApps = ordered.take(20)
+        val previewApps = ordered.take(NotifyCore.MAX_EXPAND)
         if (previewApps.isEmpty()) return
 
         val rows = when {
@@ -6581,7 +6658,6 @@ class MainActivity : AppCompatActivity() {
             else -> 3
         }
         val perRow = maxOf(1, (previewApps.size + rows - 1) / rows)
-        // 三行时把行高压一点，跟通知栏紧凑版观感一致
         val rowHeight = dpToPx(if (rows >= 3) 32f else 40f)
         val gap = dpToPx(3f)
 
@@ -6593,13 +6669,9 @@ class MainActivity : AppCompatActivity() {
             for (c in 0 until perRow) {
                 val idx = r * perRow + c
                 val cell = FrameLayout(this)
-                row.addView(
-                    cell,
-                    LinearLayout.LayoutParams(0, rowHeight, 1f)
-                )
+                row.addView(cell, LinearLayout.LayoutParams(0, rowHeight, 1f))
                 if (idx >= previewApps.size) continue
 
-                val app = allApps.find { it.activityInfo.packageName == previewApps[idx] }
                 val iv = ImageView(this).apply {
                     layoutParams = FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
@@ -6612,71 +6684,56 @@ class MainActivity : AppCompatActivity() {
                         if (idx == swapIndex) setStroke(dpToPx(2f), palette.accent)
                     }
                     clipToOutline = true
-                    setImageDrawable(IconCache.getWithOverride(this@MainActivity, previewApps[idx]))
+                    setImageDrawable(iconDrawableFor(previewApps[idx]))
                     setOnClickListener { onPreviewTap(idx) }
-                    // 长按拖动 = 直接换位（和桌面页预览同一套手感）
-                    setOnLongClickListener {
-                        // 不再拦「先切手动」：拖一下本来就是手动排序的意图，直接帮他切过去
-                        if (NotifyCore.getSortMode(this@MainActivity) != NotifyCore.SORT_MANUAL) {
-                            getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-                                .edit().putInt("sort_mode", NotifyCore.SORT_MANUAL).apply()
+                    setOnLongClickListener { v ->
+                        if (!manualSort) {
+                            Toast.makeText(this@MainActivity, "当前按频率排序，请先切回「自己排」再交换位置", Toast.LENGTH_SHORT).show()
+                            return@setOnLongClickListener false
                         }
-                        dragFromPreview = idx
-                        android.view.View.DragShadowBuilder(it).let { sh ->
-                            it.startDragAndDrop(null, sh, null, 0)
-                        }
+                        if (selectedApps.indexOf(previewApps[idx]) < 0) return@setOnLongClickListener false
+                        previewDragLocked = true
+                        swapIndex = -1
+                        val data = ClipData.newPlainText("preview_index", idx.toString())
+                        v.startDragAndDrop(data, View.DragShadowBuilder(v), idx, 0)
+                        v.alpha = 0.35f
                         true
                     }
-                    setOnDragListener { _, ev ->
-                        if (ev.action == android.view.DragEvent.ACTION_DROP) {
-                            swapPreviewItems(dragFromPreview, idx)
-                            true
-                        } else false
-                    }
-                }
-
-                // 长按进入拖拽：拿系统拖拽能力，阴影和跟手它是现成的
-                iv.setOnLongClickListener { v ->
-                    if (idx !in selectedApps.indices) return@setOnLongClickListener false
-                    previewDragLocked = true
-                    swapIndex = -1
-                    val data = ClipData.newPlainText("preview_index", idx.toString())
-                    v.startDragAndDrop(data, View.DragShadowBuilder(v), idx, 0)
-                    v.alpha = 0.35f
-                    true
-                }
-
-                // 谁接住就算拖到哪：放大提示，落下后整队重排
-                iv.setOnDragListener { v, event ->
-                    when (event.action) {
-                        DragEvent.ACTION_DRAG_STARTED -> true
-                        DragEvent.ACTION_DRAG_ENTERED -> {
-                            v.scaleX = 1.15f
-                            v.scaleY = 1.15f
-                            true
-                        }
-                        DragEvent.ACTION_DRAG_EXITED -> {
-                            v.scaleX = 1f
-                            v.scaleY = 1f
-                            true
-                        }
-                        DragEvent.ACTION_DROP -> {
-                            v.scaleX = 1f
-                            v.scaleY = 1f
-                            val from = event.localState as? Int
-                            if (from != null && from != idx) moveAppTo(from, idx)
-                            true
-                        }
-                        DragEvent.ACTION_DRAG_ENDED -> {
-                            previewCells.values.forEach {
-                                it.alpha = 1f
-                                it.scaleX = 1f
-                                it.scaleY = 1f
+                    setOnDragListener { v, event ->
+                        when (event.action) {
+                            DragEvent.ACTION_DRAG_STARTED -> true
+                            DragEvent.ACTION_DRAG_ENTERED -> {
+                                v.scaleX = 1.15f
+                                v.scaleY = 1.15f
+                                true
                             }
-                            previewDragLocked = false
-                            true
+                            DragEvent.ACTION_DRAG_EXITED -> {
+                                v.scaleX = 1f
+                                v.scaleY = 1f
+                                true
+                            }
+                            DragEvent.ACTION_DROP -> {
+                                v.scaleX = 1f
+                                v.scaleY = 1f
+                                val fromDisp = event.localState as? Int
+                                val pkgA = fromDisp?.let { previewApps.getOrNull(it) }
+                                val pkgB = previewApps.getOrNull(idx)
+                                val realA = if (pkgA != null) selectedApps.indexOf(pkgA) else -1
+                                val realB = if (pkgB != null) selectedApps.indexOf(pkgB) else -1
+                                if (realA >= 0 && realB >= 0 && realA != realB) commitSwap(realA, realB)
+                                true
+                            }
+                            DragEvent.ACTION_DRAG_ENDED -> {
+                                previewCells.values.forEach {
+                                    it.alpha = 1f
+                                    it.scaleX = 1f
+                                    it.scaleY = 1f
+                                }
+                                previewDragLocked = false
+                                true
+                            }
+                            else -> true
                         }
-                        else -> true
                     }
                 }
 
@@ -6685,26 +6742,13 @@ class MainActivity : AppCompatActivity() {
             }
             container.addView(
                 row,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    rowHeight
-                )
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, rowHeight)
             )
         }
     }
 
     /** 图标页预览拖动换位：改的是通知栏顺序（selectedApps） */
-    private fun swapPreviewItems(from: Int, to: Int) {
-        if (from < 0 || to < 0 || from == to) return
-        if (from >= selectedApps.size || to >= selectedApps.size) return
-        val tmp = selectedApps[from]
-        selectedApps[from] = selectedApps[to]
-        selectedApps[to] = tmp
-        dragFromPreview = -1
-        saveData()
-        refreshUI()
-        NotifyCore.refreshNow(this)
-    }
+
 
     /** 刷新图标页预览：换图标、改排序后都得叫一次 */
     private fun refreshPreviews() {
@@ -6712,7 +6756,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** 点第一下选中，点第二下和它换位置 */
+/** 点第一下选中，点第二下交换（按显示顺序里的包名换算回 selectedApps 真实下标） */
     private fun onPreviewTap(index: Int) {
+        if (NotifyCore.getSortMode(this) == NotifyCore.SORT_FREQ_ALL) {
+            Toast.makeText(this, "当前按频率排序，请先切回「自己排」再交换位置", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (swapIndex < 0) {
             swapIndex = index
             if (::appsPreviewContainer.isInitialized) fillPreview(appsPreviewContainer)
@@ -6724,54 +6773,33 @@ class MainActivity : AppCompatActivity() {
             if (::appsPreviewContainer.isInitialized) fillPreview(appsPreviewContainer)
             return
         }
-        if (swapIndex >= selectedApps.size || index >= selectedApps.size) {
-            swapIndex = -1
-            return
-        }
-
-        val a = swapIndex
-        val b = index
+        val dispA = swapIndex
+        val dispB = index
+        val ordered = NotifyCore.orderedForDisplay(this)
+        val pkgA = ordered.getOrNull(dispA)
+        val pkgB = ordered.getOrNull(dispB)
+        val a = if (pkgA != null) selectedApps.indexOf(pkgA) else -1
+        val b = if (pkgB != null) selectedApps.indexOf(pkgB) else -1
         swapIndex = -1
-
-        val va = previewCells[a]
-        val vb = previewCells[b]
-        if (va == null || vb == null) {
-            commitSwap(a, b)
+        if (a < 0 || b < 0 || a == b) {
+            if (::appsPreviewContainer.isInitialized) fillPreview(appsPreviewContainer)
             return
         }
 
-        // 两个格子先飞到对方的位置，落定后再换数据
-        val locA = IntArray(2)
-        val locB = IntArray(2)
-        va.getLocationOnScreen(locA)
-        vb.getLocationOnScreen(locB)
-        val dx = (locB[0] - locA[0]).toFloat()
-        val dy = (locB[1] - locA[1]).toFloat()
-
-        va.animate().translationX(dx).translationY(dy).setDuration(180).start()
-        vb.animate().translationX(-dx).translationY(-dy).setDuration(180)
-            .withEndAction {
-                va.translationX = 0f
-                va.translationY = 0f
-                vb.translationX = 0f
-                vb.translationY = 0f
-                commitSwap(a, b)
-            }
-            .start()
+        val va = previewCells[dispA]
+        val vb = previewCells[dispB]
+        if (va != null && vb != null) {
+            animateSwapViews(va, vb) { commitSwap(a, b) }
+        } else {
+            commitSwap(a, b)
+        }
     }
 
     /** 桌面式拖动排序：把第 from 个抽出来，插到第 to 个的位置，其余依次后移 */
-    private fun moveAppTo(from: Int, to: Int) {
-        if (from !in selectedApps.indices || to !in selectedApps.indices) return
-        if (from == to) return
-        val item = selectedApps.removeAt(from)
-        selectedApps.add(to, item)
-        saveData()
-        refreshUI()
-        Toast.makeText(this, "已移动到第 ${to + 1} 位", Toast.LENGTH_SHORT).show()
-    }
+
 
     /** 真正交换数据并刷新（动画落定后调用） */
+/** 真正交换 selectedApps 中两个真实下标的数据并刷新 */
     private fun commitSwap(a: Int, b: Int) {
         if (a !in selectedApps.indices || b !in selectedApps.indices) return
         val tmp = selectedApps[a]
@@ -6779,148 +6807,81 @@ class MainActivity : AppCompatActivity() {
         selectedApps[b] = tmp
         saveData()
         refreshUI()
+        NotifyCore.scheduleRefresh(this)
         Toast.makeText(this, "已交换位置", Toast.LENGTH_SHORT).show()
     }
 
     private fun refreshUI() {
         // 跟随通知栏时，每次刷新顺带把槽位对齐一次
-        if (widgetFollowNotify) {
-            runCatching { copyFromNotification() }
-        }
+        if (followWide) runCatching { copyFromNotificationTo(wide = true, manual = false) }
+        if (followTall) runCatching { copyFromNotificationTo(wide = false, manual = false) }
         val pm = packageManager
         if (::appsPreviewContainer.isInitialized) fillPreview(appsPreviewContainer)
 
         selectedListContainer.removeAllViews()
-        val openCounts = NotifyCore.getOpenCounts(this)
         val pinnedSet = NotifyCore.getPinnedApps(this)
-        // 置顶的先显示（排到最上），但序号仍是它在队列里的真实位置
-        val displayOrder = selectedApps.indices.sortedWith(
-            compareBy({ if (selectedApps[it] in pinnedSet) 0 else 1 }, { it })
-        )
-        for (i in displayOrder) {
-            val pkg = selectedApps[i]
-            val app = allApps.find { it.activityInfo.packageName == pkg }
-            val isPinned = pkg in pinnedSet
-
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dpToPx(10f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
-                // 和桌面页同一套：每行一张小卡片，不是一整块灰底
-                background = roundedBg(palette.card, 12f)
+        val shownPkgs = NotifyCore.orderedForDisplay(this)
+        for ((pos, pkg) in shownPkgs.withIndex()) {
+            val openMenu = {
+                showItemActionsDialog(
+                    title = appLabelOf(pkg),
+                    removeLabel = "从队列移除",
+                    onReplace = { showReplaceAppDialog(false) { np -> replaceNotifyApp(pkg, np) } },
+                    onIcon = { showIconSourceDialog(pkg) },
+                    onRemove = { removeNotifyApp(pkg) }
+                )
             }
-            row.layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dpToPx(6f) }
-
-            // 序号（和桌面页保持同一套观感）
-            row.addView(TextView(this).apply {
-                text = "${i + 1}"
-                textSize = 11f
-                gravity = Gravity.CENTER
-                setTextColor(palette.textTertiary)
-                minWidth = dpToPx(18f)
-            })
-
-            row.addView(ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dpToPx(36f), dpToPx(36f))
-                setImageDrawable(IconCache.getWithOverride(this@MainActivity, pkg))
-                // 不单独设点击：统一走整行菜单，避免长按后松手又弹一次
-            })
-
-            row.addView(TextView(this).apply {
-                text = (app?.loadLabel(pm) ?: QuickActions.label(pkg)).let {
-                    if (isPinned) "★ $it" else it
-                }
-                textSize = 13f
-                setPadding(dpToPx(10f), 0, dpToPx(4f), 0)
-                maxLines = 1
-                setTextColor(if (isPinned) palette.accent else palette.textPrimary)
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-
-            // 次数胶囊：点一下在 今日 / 本周 / 本月 之间切（全局一起变）
-            row.addView(countChip(pkg) { refreshUI() }.apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { rightMargin = dpToPx(6f) }
-            })
-
-            // 行尾两颗按钮：图标 / 删除
-            row.addView(smallTextButton("图标") { showIconSourceDialog(pkg) })
-            row.addView(smallTextButton("删除", palette.dangerText) {
-                selectedApps.removeAt(i)
-                val pinned = NotifyCore.getPinnedApps(this@MainActivity).toMutableSet()
-                if (pinned.remove(pkg)) {
-                    getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-                        .putString("pinned_apps", pinned.joinToString(",")).apply()
-                }
-                saveData()
-                refreshUI()
-                NotifyCore.refreshNow(this@MainActivity)
-            })
-
-            val label = app?.loadLabel(pm)?.toString() ?: QuickActions.label(pkg)
-
-            // 整行菜单，和桌面页同构：换应用 / 换图标 / 移除
-            fun openMenu() {
-                newDialog()
-                    .setTitle(label)
-                    .setItems(arrayOf("换成别的应用", "换图标", "从队列移除")) { _, which ->
-                        when (which) {
-                            0 -> showUnifiedPicker(TARGET_NOTIFY)
-                            1 -> showIconSourceDialog(pkg)
-                            else -> {
-                                selectedApps.removeAt(i)
-                                saveData()
-                                refreshUI()
-                                NotifyCore.refreshNow(this@MainActivity)
-                            }
-                        }
-                    }
-                    .show()
-            }
-
-            // 点击 = 菜单；长按 800ms = 直接置顶（滑动会取消，不会误触）
-            attachSlowLongPress(row, onClick = { openMenu() }, onLongPress = { togglePin(i) })
-
-            selectedListContainer.addView(row)
+            selectedListContainer.addView(
+                queueItemRow(
+                    rowNumber = pos + 1, pkg = pkg, pinned = pkg in pinnedSet,
+                    onClick = { openMenu() },
+                    onLongPress = { togglePinFor(pkg, null) { refreshUI() } },
+                    onIcon = { showIconSourceDialog(pkg) },
+                    onRemove = { removeNotifyApp(pkg) },
+                    onCountChanged = { refreshUI() }
+                ),
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dpToPx(6f) }
+            )
         }
         updateStatus()
         updateDashboard()
     }
 
-    private fun swap(i: Int, j: Int) {
-        val temp = selectedApps[i]; selectedApps[i] = selectedApps[j]; selectedApps[j] = temp; saveData(); refreshUI()
-    }
+
 
     /** 按包名置顶（桌面槽位列表长按用，格子里的应用不一定在 selectedApps 里） */
-    private fun togglePinByPkg(pkg: String) {
-        val real = AppCloner.realPkg(pkg)
-        val nowPinned = NotifyCore.togglePinned(this, real)
-        // 置顶与排序方式解耦：不再切到「置顶优先」档，直接在当前排序方式上叠加
-        Toast.makeText(
-            this,
-            if (nowPinned) "已置顶（排到最前）" else "已取消置顶",
-            Toast.LENGTH_SHORT
-        ).show()
-        NotifyCore.refreshNow(this)
-        WidgetUpdater.refreshAll(this)
-        // 必须重绘列表，否则界面上还是旧的置顶状态（用户以为没生效）
-        buildDesktopPage()
+    /** 置顶开关（通知页与桌面共用同一批 pinned_apps）：只动星标集合，与排序方式叠加，绝不改队列/槽位 */
+    /** 切换置顶星标：通知栏与桌面各存各的集合（互不影响），UI 交互与提示一致 */
+    /** 切换星标：deskWide 为 null 表示通知栏星标；true/false 分别表示横版/竖版桌面自己的星标，三家集合互不相通 */
+    private fun togglePinFor(pkg: String, deskWide: Boolean?, refreshView: () -> Unit) {
+        val nowPinned = if (deskWide == null) NotifyCore.togglePinned(this, pkg)
+            else NotifyCore.toggleDesktopPinned(this, pkg, deskWide)
+        Toast.makeText(this, if (nowPinned) "已置顶（排到最前）" else "已取消置顶", Toast.LENGTH_SHORT).show()
+        if (deskWide != null) {
+            WidgetUpdater.refreshAll(this)
+        } else {
+            NotifyCore.scheduleRefresh(this)
+        }
+        refreshView()
     }
 
     /** 置顶开关：只动 pinned_apps，绝不动 selectedApps；与排序方式解耦 */
-    private fun togglePin(i: Int) {
-        val pkg = selectedApps[i]
-        val nowPinned = NotifyCore.togglePinned(this, pkg)
-        Toast.makeText(
-            this,
-            if (nowPinned) "已置顶（排到最前）" else "已取消置顶（回到原顺序）",
-            Toast.LENGTH_SHORT
-        ).show()
-        refreshUI()
-        NotifyCore.scheduleRefresh(this)
+
+
+    /** 只把当前这套（横或竖）的槽位写回它自己的键，并置这套独立配置标记；saveData 不再碰槽位 */
+    private fun flushWidgetSlots() {
+        val wideNow = deskSet == 0
+        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        prefs.edit().apply {
+            for (i in widgetSlots.indices) {
+                val v = widgetSlots[i]
+                if (v == null) remove(slotKey(i)) else putString(slotKey(i), v)
+            }
+            putBoolean(if (wideNow) "slot_custom_wide" else "slot_custom_tall", true)
+        }.apply()
+        NotifyCore.syncSlotEmptyFlag(prefs, wideNow)
     }
 
     private fun saveData() {
@@ -6935,16 +6896,12 @@ class MainActivity : AppCompatActivity() {
             .putInt("widget_bg_alpha", widgetAlpha)
             .putInt("picker_sort", pickerSort)
             .putInt("added_position", addedPosition)
+            .putInt("desk_added_position", deskAddedPosition)
             .putBoolean("hide_system_apps", hideSystemApps)
             .putBoolean("desk_hide_system", deskHideSystem)
             .putInt("desk_picker_sort", deskPickerSort)
-            .putBoolean("widget_follow_notify", widgetFollowNotify)
-            .also { ed ->
-                for (i in widgetSlots.indices) {
-                    val v = widgetSlots[i]
-                    if (v == null) ed.remove(slotKey(i)) else ed.putString(slotKey(i), v)
-                }
-            }
+            .putBoolean("widget_follow_wide", followWide)
+            .putBoolean("widget_follow_tall", followTall)
             .apply()
         // 【P1】保存后自动刷新通知（带 400ms 去抖，SeekBar 拖动不会刷爆）
         NotifyCore.scheduleRefresh(this)
@@ -7165,7 +7122,8 @@ class MainActivity : AppCompatActivity() {
         widgetAlpha = prefs.getInt("widget_bg_alpha", 80)
         widgetCols = prefs.getInt("widget_cols", 7).coerceIn(2, 10)
         pickerSort = prefs.getInt("picker_sort", 0).coerceIn(0, 3)
-        widgetFollowNotify = prefs.getBoolean("widget_follow_notify", false)
+        followWide = prefs.getBoolean("widget_follow_wide", prefs.getBoolean("widget_follow_notify", false))
+        followTall = prefs.getBoolean("widget_follow_tall", false)
         widgetRows = prefs.getInt("widget_rows", 3).coerceIn(1, 10)
         tallCols = prefs.getInt("tall_cols", 3).coerceIn(1, 3)
         tallRows = prefs.getInt("tall_rows", 10).coerceIn(1, 10)

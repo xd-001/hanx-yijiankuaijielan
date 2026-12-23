@@ -46,7 +46,7 @@ object NotifyCore {
 
     // 通知栏只放 20 个：收起态内容区就 64dp 高，塞三排必定被裁，
     // 两排能让行高回到 28dp，图标大一圈（桌面插件仍是 30 个，互不影响）
-    private const val MAX_EXPAND = 20
+    const val MAX_EXPAND = 20
 
     private const val PREFS = "QuickPrefs"
     private const val PREFS_LOG = "OpenLog"
@@ -218,62 +218,58 @@ object NotifyCore {
         }
     }
 
-    /**
-     * 手动置顶的包名集合（逗号分隔存 prefs）。
-     * 只影响「置顶优先」档的显示顺序，绝不写回 selectedApps——取消置顶后原顺序原样回来。
-     */
+    /** 通知栏手动置顶集合（pinned_apps）：只影响显示顺序，绝不写回 selectedApps */
     fun getPinnedApps(context: Context): Set<String> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString("pinned_apps", "") ?: ""
         return raw.split(",").filter { it.isNotEmpty() }.toSet()
     }
 
-    /** 切换某个 App 的置顶状态，返回切换后是否置顶 */
-    fun togglePinned(context: Context, pkg: String): Boolean {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val pinned = getPinnedApps(context).toMutableSet()
-        val nowPinned = if (pkg in pinned) {
-            pinned.remove(pkg)
-            false
-        } else {
-            pinned.add(pkg)
-            true
-        }
-        prefs.edit().putString("pinned_apps", pinned.joinToString(",")).apply()
+    /** 桌面星标按横/竖分开存，且与通知栏 pinned_apps 完全无关 */
+    fun getDesktopPinnedApps(context: Context, wide: Boolean): Set<String> {
+        val key = if (wide) "desk_pinned_wide" else "desk_pinned_tall"
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(key, "") ?: ""
+        return raw.split(",").filter { it.isNotEmpty() }.toSet()
+    }
+
+    private fun toggleInSet(prefs: android.content.SharedPreferences, key: String, pkg: String, current: Set<String>): Boolean {
+        val pinned = current.toMutableSet()
+        val nowPinned = if (pkg in pinned) { pinned.remove(pkg); false } else { pinned.add(pkg); true }
+        prefs.edit().putString(key, pinned.joinToString(",")).apply()
         return nowPinned
     }
 
-    /**
-     * 返回本次通知要显示的完整包名顺序（只影响显示，绝不写回 selectedApps）。
-     *
-     * 排序方式只保留两档：
-     *   - 自己排（SORT_MANUAL）：保持 selected_apps 的手动队列原序
-     *   - 按频率排（SORT_FREQ_ALL）：按打开次数降序
-     * 置顶不再是独立一档，而是叠加在两种排序之上的开关：无论选哪种，
-     * 被置顶（打星标）的应用都排到最前，其余保持基础排序里的相对顺序。
-     */
+    fun togglePinned(context: Context, pkg: String): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return toggleInSet(prefs, "pinned_apps", pkg, getPinnedApps(context))
+    }
+
+    fun toggleDesktopPinned(context: Context, pkg: String, wide: Boolean): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val key = if (wide) "desk_pinned_wide" else "desk_pinned_tall"
+        return toggleInSet(prefs, key, pkg, getDesktopPinnedApps(context, wide))
+    }
+
+    /** 通知栏与桌面共用的包名排序比较器：星标在前，同组内按频率（可指定靠左/靠右）；稳定排序保持同分原顺序 */
+    private fun pkgComparator(counts: Map<String, Int>?, freqToRight: Boolean, pinned: Set<String>): Comparator<String> =
+        Comparator { a, b ->
+            val pa = if (a in pinned) 0 else 1
+            val pb = if (b in pinned) 0 else 1
+            if (pa != pb) return@Comparator pa - pb
+            if (counts == null) return@Comparator 0
+            val ca = counts[a] ?: 0
+            val cb = counts[b] ?: 0
+            if (freqToRight) ca.compareTo(cb) else cb.compareTo(ca)
+        }
+
     private fun orderedPackages(context: Context, prefs: android.content.SharedPreferences): List<String> {
         val savedApps = prefs.getString("selected_apps", "") ?: ""
         val pkgs = if (savedApps.isNotEmpty()) savedApps.split(",") else emptyList()
         if (pkgs.isEmpty()) return pkgs
-
-        // 常用靠右：右手拇指够左边费劲，让高频应用贴着右边（仅按频率排时生效）
+        val freqMode = getSortMode(context) == SORT_FREQ_ALL
         val reverseFreq = prefs.getBoolean("freq_reverse", false)
-
-        // 第一步：基础排序，只认两档（自己排 / 按频率）
-        val base = when (getSortMode(context)) {
-            SORT_FREQ_ALL -> {
-                val counts = getOpenCounts(context)
-                val sorted = pkgs.sortedByDescending { counts[it] ?: 0 }
-                if (reverseFreq) sorted.reversed() else sorted
-            }
-            else -> pkgs   // 自己排：保持手动队列原序
-        }
-
-        // 第二步：置顶叠加（与排序方式解耦）
-        val pinned = getPinnedApps(context)
-        return if (pinned.isEmpty()) base
-        else base.filter { it in pinned } + base.filterNot { it in pinned }
+        val counts = if (freqMode) getOpenCounts(context) else null
+        return pkgs.sortedWith(pkgComparator(counts, reverseFreq, getPinnedApps(context)))
     }
 
     /**
@@ -879,31 +875,59 @@ object NotifyCore {
         return orderedPackages(context, prefs)
     }
 
-    // ── 桌面（主屏插件）自己的排序：与通知栏完全独立 ──
-    fun getDesktopSortMode(context: Context): Int =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getInt("desk_sort_mode", SORT_MANUAL).coerceIn(SORT_MANUAL, SORT_FREQ_ALL)
+    // ── 桌面（主屏插件）的排序与槽位读取：排序比较器与通知栏共用，槽位数据与通知栏独立 ──
+    /** 横版与竖版排序方式各自独立（首次未设过时沿用老的全局 desk_sort_mode 作起点） */
+    fun getDesktopSortMode(context: Context, wide: Boolean): Int {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val legacy = p.getInt("desk_sort_mode", SORT_MANUAL)
+        val v = p.getInt(if (wide) "desk_sort_mode_wide" else "desk_sort_mode_tall", legacy)
+        return v.coerceIn(SORT_MANUAL, SORT_FREQ_ALL)
+    }
 
-    /** 桌面原始槽位数据；不套用通知栏排序。 */
-    fun desktopRawSelection(context: Context): List<String> =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString("selected_apps", "").orEmpty().split(",").filter { it.isNotEmpty() }
+    fun getDesktopFreqReverse(context: Context, wide: Boolean): Boolean {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val def = p.getBoolean("desk_freq_reverse", true)
+        return p.getBoolean(if (wide) "desk_freq_reverse_wide" else "desk_freq_reverse_tall", def)
+    }
+
+    private fun slotCustomKey(wide: Boolean) = if (wide) "slot_custom_wide" else "slot_custom_tall"
+
+    fun isDesktopSlotCustomized(prefs: android.content.SharedPreferences, wide: Boolean): Boolean =
+        prefs.getBoolean(slotCustomKey(wide), false)
 
     /**
-     * 只对「桌面上已经放好的槽位内容」排序，不写回槽位，也不碰通知栏。
-     * 按频率排时默认把最常用的放到最后（填满后就是右下角）。
+     * 某套桌面槽位里「排序前」的真实内容，长度固定为 capacity（不超 SLOT_POOL_SIZE）。
+     * 三个状态统一口径（列表、预览、插件、多选器都必须调它，不再各写各的兜底）：
+     *   - 整组显式清空 → 全 null；
+     *   - 已独立编辑过（customized）→ 只读槽位 key，null 就是真空位，绝不被通知栏对应位置填回；
+     *   - 从未编辑过 → 保留原默认：槽位没配的格子拿通知栏顺序对应项补齐。
      */
-    fun sortDesktopForDisplay(context: Context, items: List<String?>): List<String?> {
-        if (getDesktopSortMode(context) != SORT_FREQ_ALL) return items
-        val alive = items.filterNotNull()
-        if (alive.size < 2) return items
-        val counts = getOpenCounts(context)
-        val reverse = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean("desk_freq_reverse", true)
-        val sorted = if (reverse) alive.sortedBy { counts[it] ?: 0 }
-            else alive.sortedByDescending { counts[it] ?: 0 }
-        return sorted + List(items.size - sorted.size) { null }
+    fun rawDesktopSlots(context: Context, wide: Boolean, capacity: Int): List<String?> {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val n = capacity.coerceIn(0, SLOT_POOL_SIZE)
+        if (isSlotSetExplicitlyEmpty(prefs, wide)) return List(n) { null }
+        val fallback = prefs.getString("selected_apps", "").orEmpty().split(",").filter { it.isNotEmpty() }
+        val prefix = slotPrefix(wide)
+        val customized = isDesktopSlotCustomized(prefs, wide)
+        return List(n) { i ->
+            val configured = prefs.getString(prefix + i, null)
+            if (customized) configured else (configured ?: fallback.getOrNull(i))
+        }
     }
+
+    /** 桌面显示顺序 → 原槽位下标：自己排保持槽位原位；按频率排时非空格按频率/星标排前，空位补在末尾 */
+    fun desktopDisplayOrder(context: Context, wide: Boolean, items: List<String?>): List<Int> {
+        if (getDesktopSortMode(context, wide) != SORT_FREQ_ALL) return items.indices.toList()
+        val reverse = getDesktopFreqReverse(context, wide)
+        val cmp = pkgComparator(getOpenCounts(context), reverse, getDesktopPinnedApps(context, wide))
+        val filledIdx = items.indices.filter { items[it] != null }
+            .sortedWith(Comparator { a, b -> cmp.compare(items[a]!!, items[b]!!) })
+        return filledIdx + items.indices.filter { items[it] == null }
+    }
+
+    /** 只对显示顺序排序，绝不写回槽位：自己排原样返回，按频率排紧凑排前（星标最前）+ 空位补尾 */
+    fun sortDesktopForDisplay(context: Context, wide: Boolean, items: List<String?>): List<String?> =
+        desktopDisplayOrder(context, wide, items).map { items[it] }
 
     fun countsByPackageSince(context: Context, sinceMs: Long): List<Pair<String, Int>> {
         val from = if (sinceMs <= 0L) "" else dayKey(sinceMs)

@@ -151,19 +151,10 @@ object WidgetUpdater {
                     .apply()
             }
         }
-        val slotKeyPrefix = if (wide) "wide_slot" else "tall_slot"
-        // 显式清空：标记为 true 且 30 格全空 → 空就是空，不许拿通知栏顺序兜底。
-        // 标记 true 但槽位有内容（老版本复制/还原后没撤标记的脏状态）以内容为准，不按清空处理
         val explicitlyEmpty = NotifyCore.isSlotSetExplicitlyEmpty(slotPrefs, wide)
-        val fallback = selectedApps(context)
-        val rawSlots = ArrayList<String?>(capacity)
-        for (i in 0 until capacity) {
-            // 横竖各存一套：横版读 wide_slot_*，竖版读 tall_slot_*
-            val configured = slotPrefs.getString("${slotKeyPrefix}_$i", null)
-            rawSlots.add(if (explicitlyEmpty) configured else (configured ?: fallback.getOrNull(i)))
-        }
-        // 桌面自己的排序（与通知栏独立）：按频率排时只影响上墙顺序，不写回槽位
-        val apps = NotifyCore.sortDesktopForDisplay(context, rawSlots)
+        // 横版读 wide 那套槽位/排序/星标，竖版读 tall 那套；与通知栏排序互不影响
+        val rawSlots = NotifyCore.rawDesktopSlots(context, wide, capacity)
+        val apps = NotifyCore.sortDesktopForDisplay(context, wide, rawSlots)
         // 装不下就藏：拉小只显示放得下的那部分，拉回去自动补齐（槽位数据不动）
         val filled = apps.count { it != null }
         // 一个格子都没内容就不下发：宁可保留上一版图标，
