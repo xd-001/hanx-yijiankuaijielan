@@ -37,7 +37,6 @@ class MainActivity : AppCompatActivity() {
 
     private val selectedApps = mutableListOf<String>()
     private val hiddenApps = mutableSetOf<String>()
-    private var columnsPerRow = 6
     // 【P2】防社死功能已删除：不再读取/展示 icon_type 选择项。
     // 旧备份里的 icon_type 字段会被忽略，不影响加载（NotifyCore 固定用默认图标）。
     private lateinit var allApps: List<ResolveInfo>
@@ -78,8 +77,6 @@ class MainActivity : AppCompatActivity() {
     /** 占比环形图与它的图例 */
     private var donutView: DonutChartView? = null
     private var donutLegend: LinearLayout? = null
-    /** 占比图的呈现方式：0 环形、1 柱形 */
-    private var chartMode = 0
     /** 频率排序反向：最常用的排到最右边（右手拇指好够） */
     private var freqReverse = false
     /** 桌面插件底板：深色底 / 白底 + 不透明度 0~95 */
@@ -171,8 +168,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var bottomNav: View
     private lateinit var rootFrame: FrameLayout
-    /** 「每行显示几个图标」滑块：拖它的时候不能被当成翻页手势 */
-    private var columnSeekBar: SeekBar? = null
     private lateinit var statusFloat: FrameLayout
     private var navHidden = false
 
@@ -270,9 +265,7 @@ class MainActivity : AppCompatActivity() {
         val pm = packageManager
         allApps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER), 0)
         val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        
-        columnsPerRow = prefs.getInt("columns", 6)
-        chartMode = prefs.getInt("chart_mode", 0)
+
         freqReverse = prefs.getBoolean("freq_reverse", false)
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
         widgetBgColor = prefs.getInt("widget_bg_color", Int.MIN_VALUE).let {
@@ -483,27 +476,6 @@ class MainActivity : AppCompatActivity() {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { topMargin = dpToPx(4f) }
         )
-
-        appsPage.addView(TextView(this).apply { text = "每行显示几个图标（4 ~ 10 个）"; textSize = 14f; setPadding(0, 24, 0, 10); setTextColor(palette.textSecondary) })
-        val seekBar = SeekBar(this).apply {
-            max = 6 
-            progress = columnsPerRow - 4
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    columnsPerRow = progress + 4
-                    saveData()
-                    refreshUI()
-                }
-                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                    // 松手这一刻立刻推一次，别等防抖，否则通知栏看着像没反应
-                    NotifyCore.refreshNow(this@MainActivity)
-                }
-            })
-        }
-        columnSeekBar = seekBar
-        disallowParentIntercept(seekBar)
-        appsPage.addView(seekBar)
 
         val optParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -966,11 +938,11 @@ class MainActivity : AppCompatActivity() {
         return false
     }
 
-    /** 触摸点是否落在「每行显示几个图标」滑块上（含周围一点余量） */
+    /** 触摸点是否落在任一登记过的滑块上（含周围一点余量）：拖滑块不能触发翻页 */
     private fun isOnColumnSeekBar(rawX: Float, rawY: Float): Boolean {
         val pad = dpToPx(12f)
         val loc = IntArray(2)
-        // 遍历所有登记过的滑块（图标页的每行个数、桌面页的行数/透明度）
+        // 遍历所有登记过的滑块（桌面页的行列数、透明度等）
         for (bar in trackedSeekBars) {
             if (!bar.isAttachedToWindow || !bar.isShown) continue
             bar.getLocationOnScreen(loc)
@@ -2090,7 +2062,7 @@ class MainActivity : AppCompatActivity() {
         val steps = listOf(
             "① 图标页 —— 先选应用" to "这里勾上你常用的 App，它们就会出现在通知栏里。下拉一下就能点，不用回桌面找。",
             "② 统计页 —— 看你都点了什么" to "打开次数、使用占比、按应用排名。点扇区或柱状能只看某一个应用。",
-            "③ 桌面页 —— 放到桌面" to "同一个应用可以做成桌面文件夹：定好每行几个、几行，就能当图标墙用。",
+            "③ 桌面页 —— 放到桌面" to "排好横版或竖版图标墙：选应用、定行列、调底板颜色与透明度，再到桌面添加小部件。",
             "④ 设置页 —— 外观与备份" to "主题、夜间模式、备份配置都在这里。掉线自检建议保持开启。"
         )
         for ((title, desc) in steps) {
@@ -2109,7 +2081,7 @@ class MainActivity : AppCompatActivity() {
             })
         }
         box.addView(TextView(this).apply {
-            text = "右下角那排是导航，四个页各管一件事。"
+            text = "底部中间那排是导航，四个页各管一件事。"
             textSize = 11f
             setTextColor(palette.textTertiary)
             setPadding(0, dpToPx(14f), 0, 0)
@@ -3262,8 +3234,8 @@ class MainActivity : AppCompatActivity() {
         guidePage.addView(TextView(this).apply {
             text = "1. 图标页勾上常用应用 —— 通知栏里就出现对应的图标\n" +
                    "2. 下拉通知栏，点图标直接打开，不用回桌面找\n" +
-                   "3. 想放到桌面：桌面页定好每行几个，长按桌面空白处加小部件\n" +
-                   "4. 想换图标：图标页点那个图标，可以借用别的 App 的，也能从相册选\n" +
+                   "3. 想放到桌面：桌面页排好横版或竖版图标墙，再长按桌面空白处加「快捷通知」小部件\n" +
+                   "4. 想换图标：在图标页「已选队列」点行尾「图标」按钮，可借别的 App 的、从相册选一张，或把现在的样子存进收藏夹\n" +
                    "5. 想看统计：统计页有占比和排名，点扇区或某一行能只看一个应用"
             textSize = 11.5f
             setLineSpacing(dpToPx(5f).toFloat(), 1f)
@@ -3314,7 +3286,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         guidePage.addView(TextView(this).apply {
-            text = "掉线了怎么办：回到「监测」点一下右上角按钮，会重新挂上并排好自检。"
+            text = "掉线了怎么办：回「统计」页的状态卡点一下 ▶ 按钮会重新启动服务。老掉线就到「设置 → 掉线自检」把自检间隔调短一点。"
             textSize = 11f
             setLineSpacing(dpToPx(3f).toFloat(), 1f)
             setTextColor(palette.successText)
@@ -4465,21 +4437,35 @@ class MainActivity : AppCompatActivity() {
         return "${cal.get(java.util.Calendar.MONTH) + 1}月"
     }
 
-    /** 最近 days 天的刻度：首尾 + 三个等分点 */
+    /** 最近 days 天的刻度：首尾 + 三个等分点（曲线是左旧右新，所以左边是最旧那天、「今天」在最右） */
     private fun axisLabelsForDays(days: Int): List<String> {
         val last = (days - 1).coerceAtLeast(1)
-        // 早 → 晚，与 X 轴方向一致（原来是从晚到早，整条轴是反的）
         return listOf(
-            dayLabel(0),
-            dayLabel(last / 4),
-            dayLabel(last / 2),
+            dayLabel(last),
             dayLabel(last * 3 / 4),
-            dayLabel(last)
+            dayLabel(last / 2),
+            dayLabel(last / 4),
+            dayLabel(0)
         )
     }
 
+    /**
+     * 全量月度序列的刻度：数据点下标 i 对应「monthsAgo = (pointCount - 1) - i」个月前，
+     * 标签按轴宽等距摆放，所以按刻度位置反推点下标再取月份。
+     */
+    private fun axisLabelsForMonths(pointCount: Int): List<String> {
+        val last = (pointCount - 1).coerceAtLeast(1)
+        if (pointCount <= 1) return listOf("本月", "本月")
+        if (pointCount == 2) return listOf(monthLabel(1), "本月")
+        return listOf(0, 1, 2, 3, 4).map { i ->
+            val idx = if (i == 4) last else last * i / 4
+            val monthsAgo = (pointCount - 1) - idx
+            if (monthsAgo <= 0) "本月" else monthLabel(monthsAgo)
+        }
+    }
+
     /** 按时间档给刻度：今日按小时、7/30 天按日期、全部按月 */
-    private fun axisLabelsFor(range: Int): List<String> = when (range) {
+    private fun axisLabelsFor(range: Int, pointCount: Int = 0): List<String> = when (range) {
         0 -> {
             // 今日是「0 点到现在」，横轴跟着当前小时走。
             // 凌晨只有几小时，硬凑五个刻度会全变成同一个时刻（都显示"现在"），
@@ -4506,8 +4492,8 @@ class MainActivity : AppCompatActivity() {
         5 -> listOf(hourLabel(7), hourLabel(5), hourLabel(3), hourLabel(1), "现在")
         1 -> axisLabelsForDays(7)
         2 -> axisLabelsForDays(30)
-        // 同样从早到晚：最早月 → 最近月
-        else -> listOf(monthLabel(11), monthLabel(8), monthLabel(5), monthLabel(2), "现在")
+        // 同样从早到晚：最早月 → 本月；长度随全量序列变化
+        else -> axisLabelsForMonths(pointCount)
     }
 
     /** 状态卡三种形态：完整卡片 / 细条 / 仅圆形按钮；位置由调用方决定 */
@@ -5120,7 +5106,7 @@ class MainActivity : AppCompatActivity() {
             5 -> values = NotifyCore.seriesHourly(this, 8, focus, chartSource)
             1 -> values = NotifyCore.seriesDaily(this, 7, focus, chartSource)
             2 -> values = NotifyCore.seriesDaily(this, 30, focus, chartSource)
-            else -> values = NotifyCore.seriesMonthly(this, 12, focus, chartSource)
+            else -> values = NotifyCore.seriesMonthlyAll(this, focus, chartSource)
         }
         // 聚焦某个应用时，总数就是这条曲线的总和，跟图对得上
         val total = values.sum()
@@ -5136,7 +5122,16 @@ class MainActivity : AppCompatActivity() {
                 }
                 else -> ""
             }
-            tvHeroMeta.text = "${NotifyCore.countsByPackageSince(this, now - 86_400_000L).size} 个应用 · 最近一天"
+            val appCount = if (chartRange == 5) NotifyCore.appCountInHours(this, 8)
+                else NotifyCore.countsByPackageSince(this, rangeStart()).size
+            val scope = when (chartRange) {
+                0 -> "今日"
+                5 -> "近 8 小时"
+                1 -> "近 7 天"
+                2 -> "近 30 天"
+                else -> "累计"
+            }
+            tvHeroMeta.text = "$appCount 个应用 · $scope"
         }
         tvChartDelta.text = when (chartRange) {
             0 -> {
@@ -5149,7 +5144,7 @@ class MainActivity : AppCompatActivity() {
             else -> "累计"
         }
         if (::tvRankTitle.isInitialized) tvRankTitle.text = "使用占比 · ${rangeLabel()}"
-        chartView.setData(values, axisLabelsFor(chartRange))
+        chartView.setData(values, axisLabelsFor(chartRange, values.size))
         updateRank()
     }
 
@@ -6311,12 +6306,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveData() {
         getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
-            .putInt("columns", columnsPerRow)
             // 【P2】icon_type 不再写入新值；旧值原样保留，兼容老备份
             .putString("selected_apps", selectedApps.joinToString(","))
             .putString("hidden_apps", hiddenApps.joinToString(","))
             .putInt("desk_set", deskSet)
-            .putInt("chart_mode", chartMode)
             .putBoolean("freq_reverse", freqReverse)
             .putBoolean("widget_bg_dark", widgetBgDark)
             .putInt("widget_bg_color", widgetBgColor)
@@ -6547,8 +6540,6 @@ class MainActivity : AppCompatActivity() {
 
         // 同步内存状态，否则界面还显示旧列表
         val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-        columnsPerRow = prefs.getInt("columns", 6)
-        chartMode = prefs.getInt("chart_mode", 0)
         freqReverse = prefs.getBoolean("freq_reverse", false)
         widgetBgDark = prefs.getBoolean("widget_bg_dark", false)
         widgetBgColor = prefs.getInt("widget_bg_color", Int.MIN_VALUE).let {

@@ -829,6 +829,21 @@ object NotifyCore {
             .map { it.key to it.value }
     }
 
+    /** 最近 hours 小时内有记录的应用数：按小时桶统计，跟同一窗口的折线口径一致 */
+    fun appCountInHours(context: Context, hours: Int): Int {
+        val map = loadHourly(context)
+        val now = System.currentTimeMillis()
+        val keys = HashSet<String>()
+        for (h in 0 until hours) keys.add(hourKey(now - h * 3_600_000L))
+        val pkgs = HashSet<String>()
+        for ((k, v) in map) {
+            if (v <= 0) continue
+            val parts = k.split("|")
+            if (parts.getOrNull(1) in keys) pkgs.add(parts[0])
+        }
+        return pkgs.size
+    }
+
     /** 最近 days 天的每日次数（含今天） */
     fun seriesDaily(context: Context, days: Int, pkg: String? = null, src: String? = null): List<Int> {
         val map = loadDaily(context)
@@ -915,6 +930,33 @@ object NotifyCore {
                 if (bucket.startsWith(prefix) && okPkg && okSrc) v else 0
             }
         }
+    }
+
+    /**
+     * 全部时间的月度序列：从最早有记录的那个月排到本月。
+     * 「全部」档用它 —— 只画近 12 个月却标「累计/全部」，大数字与占比、排名就对不上。
+     */
+    fun seriesMonthlyAll(context: Context, pkg: String? = null, src: String? = null): List<Int> {
+        val map = loadDaily(context)
+        val months = sortedSetOf<String>()
+        for ((k, v) in map) {
+            if (v <= 0) continue
+            val parts = k.split("|")
+            if (pkg != null && parts.getOrNull(0) != pkg) continue
+            if (src != null && parts.getOrNull(2) != src) continue
+            val bucket = parts.getOrNull(1).orEmpty()
+            if (bucket.length >= 6) months.add(bucket.substring(0, 6))
+        }
+        val today = java.time.Instant.ofEpochMilli(System.currentTimeMillis())
+            .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val curYm = "%04d%02d".format(today.year, today.monthValue)
+        val firstYm = months.firstOrNull() ?: curYm
+        val first = java.time.LocalDate.of(
+            firstYm.substring(0, 4).toInt(), firstYm.substring(4, 6).toInt(), 1
+        )
+        val nowMonth = java.time.LocalDate.of(today.year, today.monthValue, 1)
+        val n = (java.time.temporal.ChronoUnit.MONTHS.between(first, nowMonth).toInt() + 1).coerceAtLeast(1)
+        return seriesMonthly(context, n, pkg, src)
     }
 
     fun clearOpenRecords(context: Context) {
