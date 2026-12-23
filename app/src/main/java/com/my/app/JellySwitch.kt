@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 
@@ -41,6 +42,7 @@ class JellySwitch(context: Context) : View(context) {
 
     init {
         isClickable = true
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
     /** 初始化摆位，不放动画 */
@@ -68,7 +70,10 @@ class JellySwitch(context: Context) : View(context) {
     private var running: ValueAnimator? = null
 
     private fun animateTo(target: Float) {
-        running?.cancel()
+        // 先把 running 断开再 cancel：被取消的旧动画 end 时不能再把 pos 写回旧目标
+        val old = running
+        running = null
+        old?.cancel()
         val start = pos
         val overshoot = OvershootInterpolator(1.2f)
         val anim = ValueAnimator.ofFloat(0f, 1f)
@@ -76,6 +81,7 @@ class JellySwitch(context: Context) : View(context) {
         // 底层必须匀速：默认插值是加减速，再套一层过冲就成了「先顿一下再冲」
         anim.interpolator = LinearInterpolator()
         anim.addUpdateListener { a ->
+            if (running !== anim) return@addUpdateListener
             val t = a.animatedValue as Float
             // 位置：过冲弹簧 —— 会滑过终点一点，撞上轨道壁再被顶回来
             pos = start + (target - start) * overshoot.getInterpolation(t)
@@ -85,9 +91,12 @@ class JellySwitch(context: Context) : View(context) {
         }
         anim.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
-                pos = target
-                stretch = 0f
-                invalidate()
+                if (running === anim) {
+                    running = null
+                    pos = target
+                    stretch = 0f
+                    invalidate()
+                }
             }
         })
         running = anim
@@ -98,6 +107,14 @@ class JellySwitch(context: Context) : View(context) {
         running?.cancel()
         running = null
         super.onDetachedFromWindow()
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = "android.widget.Switch"
+        info.isCheckable = true
+        info.isChecked = checked
+        info.isClickable = true
     }
 
     override fun onDraw(canvas: Canvas) {

@@ -13,7 +13,9 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.MotionEvent
+import android.view.SoundEffectConstants
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import kotlin.math.abs
@@ -32,13 +34,15 @@ class JellySegments(context: Context) : View(context) {
 
     var labels: List<String> = emptyList()
         set(value) {
+            // 换选项集时旧动画的目标/位置都失效了，先停掉再落位
+            cancelRunning()
             field = value
             sel = if (value.isEmpty()) 0 else sel.coerceIn(0, value.size - 1)
             pos = sel.toFloat()
+            stretch = 0f
             // 自绘控件默认对无障碍是"空视图"，读屏软件念不出来，自动化也定位不到。
             // 至少把选项和当前选中项报出来。
-            contentDescription = if (value.isEmpty()) null
-                else "选项：" + value.joinToString("、") + "；当前：" + value.getOrNull(sel)
+            updateContentDescription()
             requestLayout()
             invalidate()
         }
@@ -59,6 +63,8 @@ class JellySegments(context: Context) : View(context) {
     var trackRadiusDp = 20f
     var thumbColor = Color.WHITE
     var thumbRadiusDp = 17f
+    /** 滑块发丝描边（0=不画）：白滑块压在浅色弱底上需要一圈 1px 边才不糊 */
+    var thumbStrokeColor = 0
     var textColorOn = 0xFF111111.toInt()
     var textColorOff = 0xFF8A8A8A.toInt()
     /** 选中那格加粗（统计页原来就是加粗的） */
@@ -72,6 +78,8 @@ class JellySegments(context: Context) : View(context) {
     /** 拉长程度 0..1 */
     private var stretch = 0f
     private var running: ValueAnimator? = null
+    /** 本次 ACTION_UP 命中的格子，交给 performClick() 统一完成选择与点击反馈 */
+    private var pendingPickIndex = -1
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -92,10 +100,12 @@ class JellySegments(context: Context) : View(context) {
     /** 不滑动，直接落到第 index 格 */
     fun setSelectionImmediate(index: Int) {
         if (labels.isEmpty()) return
+        // 即使目标是"直接落位"，也要先取消旧动画，否则旧 animator 还会继续写 pos
+        cancelRunning()
         sel = index.coerceIn(0, labels.size - 1)
         pos = sel.toFloat()
         stretch = 0f
-        contentDescription = "选项：" + labels.joinToString("、") + "；当前：" + labels[sel]
+        updateContentDescription()
         invalidate()
     }
 
@@ -103,19 +113,25 @@ class JellySegments(context: Context) : View(context) {
     fun setSelection(index: Int) {
         if (labels.isEmpty()) return
         val target = index.coerceIn(0, labels.size - 1)
+        // 任何新目标（包括 start==target）都先取消旧动画：旧动画的 onAnimationEnd
+        // 晚一步执行时会把 pos 拉回它自己的旧目标，表现就是"点了又弹回去"。
+        cancelRunning()
         sel = target
+        updateContentDescription()
         val start = pos
         if (start == target.toFloat()) {
+            pos = target.toFloat()
+            stretch = 0f
             invalidate()
             return
         }
-        running?.cancel()
         val overshoot = OvershootInterpolator(1.1f)
         val anim = ValueAnimator.ofFloat(0f, 1f)
         anim.duration = 230L
         // 底层必须是匀速：再叠一层加减速，中段就变成「顿一下再冲」
         anim.interpolator = LinearInterpolator()
         anim.addUpdateListener { a ->
+            if (running !== anim) return@addUpdateListener
             val t = a.animatedValue as Float
             pos = start + (target - start) * overshoot.getInterpolation(t)
             stretch = Math.sin(Math.PI * t).toFloat()
@@ -123,13 +139,30 @@ class JellySegments(context: Context) : View(context) {
         }
         anim.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
-                pos = target.toFloat()
-                stretch = 0f
-                invalidate()
+                // 已经被取消/替换的旧动画不能覆盖新目标；只有仍是当前动画才落位
+                if (running === anim) {
+                    running = null
+                    pos = target.toFloat()
+                    stretch = 0f
+                    invalidate()
+                }
             }
         })
         running = anim
         anim.start()
+    }
+
+    /** 停掉当前动画。先把 running 置空，旧动画 end 回调里的守卫就不会再落位旧目标。 */
+    private fun cancelRunning() {
+        val anim = running
+        running = null
+        anim?.cancel()
+    }
+
+    /** 选项文案 / 动画位置变化时同步读屏描述，保证读到的"当前"永远是最新选中项 */
+    private fun updateContentDescription() {
+        contentDescription = if (labels.isEmpty()) null
+            else "选项：" + labels.joinToString("、") + "；当前：" + labels.getOrNull(sel).orEmpty()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -180,21 +213,56 @@ class JellySegments(context: Context) : View(context) {
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (labels.isEmpty()) return super.onTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_UP) {
-            val i = indexAt(event.x, event.y)
-            if (i >= 0) {
-                // 已经是这一格就只重绘，别再通知一遍——调用方会白存一次配置
-                if (i != sel) {
-                    setSelection(i)
-                    onPickChanged?.invoke(i)
-                } else {
-                    invalidate()
-                }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                isPressed = true
+                pendingPickIndex = -1
                 return true
             }
-            return false
+            MotionEvent.ACTION_MOVE -> return true
+            MotionEvent.ACTION_CANCEL -> {
+                isPressed = false
+                pendingPickIndex = -1
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                isPressed = false
+                val i = indexAt(event.x, event.y)
+                if (i >= 0) {
+                    // 选择与 onPickChanged 都放到 performClick() 里走统一入口：
+                    // 系统点击音、无障碍 CLICKED 事件、读屏 ACTION_CLICK 一个都不少
+                    pendingPickIndex = i
+                    val handled = performClick()
+                    pendingPickIndex = -1
+                    return handled
+                }
+                return false
+            }
         }
         return super.onTouchEvent(event)
+    }
+
+    override fun performClick(): Boolean {
+        val superHandled = super.performClick()
+        val pending = pendingPickIndex
+        pendingPickIndex = -1
+        val picked = when {
+            pending in labels.indices -> pending
+            // 无障碍 ACTION_CLICK 没有触摸坐标：切到下一个选项，读屏用户也能操作
+            labels.size > 1 -> (sel + 1) % labels.size
+            else -> -1
+        }
+        if (picked < 0) return superHandled
+        // super 只在挂了 OnClickListener 时才播点击音；这里补上无监听器时的系统点击反馈
+        if (!superHandled) playSoundEffect(SoundEffectConstants.CLICK)
+        if (picked != sel) {
+            // 已经是这一格就只重绘，别再通知一遍——调用方会白存一次配置
+            setSelection(picked)
+            onPickChanged?.invoke(picked)
+        } else {
+            invalidate()
+        }
+        return true
     }
 
     private fun indexAt(x: Float, y: Float): Int {
@@ -270,6 +338,16 @@ class JellySegments(context: Context) : View(context) {
         rect.set(left, top, left + span, top + th)
         val rr = min(dp(thumbRadiusDp), th / 2f)
         canvas.drawRoundRect(rect, rr, rr, paint)
+        if (thumbStrokeColor != 0) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1f)
+            paint.color = thumbStrokeColor
+            val inset = paint.strokeWidth / 2f
+            rect.set(left + inset, top + inset, left + span - inset, top + th - inset)
+            val rr2 = (rr - inset).coerceAtLeast(0f)
+            canvas.drawRoundRect(rect, rr2, rr2, paint)
+            paint.style = Paint.Style.FILL
+        }
 
         val base = h / 2f - (fm.ascent + fm.descent) / 2f
         paint.textAlign = Paint.Align.CENTER
@@ -283,9 +361,21 @@ class JellySegments(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
-        running?.cancel()
-        running = null
+        cancelRunning()
+        // 动画被打断时滑块直接落到当前选中格，别停在半路
+        pos = sel.toFloat()
+        stretch = 0f
         super.onDetachedFromWindow()
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.className = JellySegments::class.java.name
+        info.isClickable = true
+        val current = labels.getOrNull(sel)
+        info.text = current
+        info.contentDescription = if (labels.isEmpty()) null
+            else "选项：" + labels.joinToString("、") + "；当前：" + current.orEmpty()
     }
 
     private fun lerpColor(a: Int, b: Int, t: Float): Int {

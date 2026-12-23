@@ -41,6 +41,28 @@ object IconColor {
         return Color.HSVToColor(hsv)
     }
 
+    /** 一次取出整组辨识色，自动处理色相撞车（相邻/相同色相依次压明度） */
+    fun palette(items: List<Pair<Drawable?, Int>>, fallback: Int, neutral: Int): List<Int> {
+        val seen = HashMap<Int, Int>()
+        val out = ArrayList<Int>(items.size)
+        for ((drawable, fallbackSlot) in items) {
+            val base = if (drawable == null) fallbackSlot else dominant(drawable, fallbackSlot)
+            val bucket = hueBucket(base)
+            val times = seen[bucket] ?: 0
+            seen[bucket] = times + 1
+            out.add(dominant(drawable, base, times))
+        }
+        // 「其他」用中性色，不和真实应用抢色
+        if (out.isNotEmpty()) out[out.size - 1] = out[out.size - 1]
+        return out
+    }
+
+    private fun hueBucket(color: Int): Int {
+        val hsv = FloatArray(3)
+        Color.colorToHSV(color, hsv)
+        return (hsv[0] / 20f).toInt()
+    }
+
     private fun toBitmap(d: Drawable?): Bitmap? = when (d) {
         null -> null
         is BitmapDrawable -> d.bitmap

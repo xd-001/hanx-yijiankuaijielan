@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Build
@@ -85,6 +86,54 @@ object NotifyCore {
     private val BOOL_CONFIG_KEYS = setOf("paging_enabled", "user_stopped")
     private val STR_CONFIG_KEYS = setOf("selected_apps", "hidden_apps", "pinned_apps")
     private val CONFIG_KEYS = INT_CONFIG_KEYS + BOOL_CONFIG_KEYS + STR_CONFIG_KEYS
+
+    // ---------- 桌面槽位「显式清空」标记（slot_empty_wide / slot_empty_tall） ----------
+    // 标记只表示「这套槽位被用户显式清空过」，用来禁止拿通知栏顺序兜底。
+    // 坑：后来「从通知栏复制 / 还原上一次配置 / 载入配置存档 / 往空格放动作」会把槽位重新填上，
+    // 但旧代码没把标记撤掉 → 标记说空、槽位是满的：App 内列表/预览显示空，桌面控件却还在画旧图标。
+    // 统一口径：以槽位真实内容为准 —— 「标记为 true 且 30 格全空」才算显式清空。
+    const val SLOT_POOL_SIZE = 30
+
+    private fun slotPrefix(wide: Boolean) = if (wide) "wide_slot_" else "tall_slot_"
+    private fun slotEmptyKey(wide: Boolean) = if (wide) "slot_empty_wide" else "slot_empty_tall"
+
+    /** 某套桌面槽位是否真正「显式清空」：标记为 true 且 30 格全空。所有读标记的地方都走这里 */
+    fun isSlotSetExplicitlyEmpty(prefs: SharedPreferences, wide: Boolean): Boolean {
+        if (!prefs.getBoolean(slotEmptyKey(wide), false)) return false
+        val prefix = slotPrefix(wide)
+        for (i in 0 until SLOT_POOL_SIZE) {
+            if (!prefs.getString(prefix + i, null).isNullOrEmpty()) return false
+        }
+        return true
+    }
+
+    /** 槽位写完（复制 / 还原 / 存档 / 放动作 / 交换）后同步标记：有内容 → false，全空 → true */
+    fun syncSlotEmptyFlag(prefs: SharedPreferences, wide: Boolean) {
+        val prefix = slotPrefix(wide)
+        val hasContent = (0 until SLOT_POOL_SIZE).any { !prefs.getString(prefix + it, null).isNullOrEmpty() }
+        val key = slotEmptyKey(wide)
+        if (prefs.getBoolean(key, false) != !hasContent) {
+            prefs.edit().putBoolean(key, !hasContent).apply()
+        }
+    }
+
+    /**
+     * 升级自愈：老版本留下的「标记 true 但槽位有内容」→ 以槽位内容为准把标记纠回 false。
+     * 两套（横/竖）都扫一遍，不依赖当前 deskSet；返回是否做了纠正。
+     */
+    fun healSlotEmptyFlags(prefs: SharedPreferences): Boolean {
+        var healed = false
+        for (wide in booleanArrayOf(true, false)) {
+            if (!prefs.getBoolean(slotEmptyKey(wide), false)) continue
+            val prefix = slotPrefix(wide)
+            val hasContent = (0 until SLOT_POOL_SIZE).any { !prefs.getString(prefix + it, null).isNullOrEmpty() }
+            if (hasContent) {
+                prefs.edit().putBoolean(slotEmptyKey(wide), false).apply()
+                healed = true
+            }
+        }
+        return healed
+    }
 
     private val refreshHandler = Handler(Looper.getMainLooper())
     private var refreshPending = false
@@ -618,6 +667,8 @@ object NotifyCore {
 
     @Volatile
     private var lastLogState: LogState? = null
+    /** 所有会改写日志快照的操作（flush/清空/导入/迁移）都走同一把锁。 */
+    private val logLock = Any()
 
     /** 读快照：优先内存，首次从 prefs 解析一次（通常已被后台 flush 预热过） */
     private fun loadLogState(context: Context): LogState {
@@ -640,46 +691,54 @@ object NotifyCore {
 
     /** 后台批量落盘：把队列里攒的点击一次性并进快照，再写回 prefs */
     private fun flushLogs(context: Context) {
-        val batch: List<Triple<String, Long, String>> = synchronized(pendingLogs) {
-            logFlushScheduled = false
-            val b = pendingLogs.toList()
-            pendingLogs.clear()
-            b
-        }
-        if (batch.isEmpty()) return
-        val limit = getRecordLimit(context)
-        if (limit == RECORD_OFF) return
+        synchronized(logLock) {
+            val batch: List<Triple<String, Long, String>> = synchronized(pendingLogs) {
+                logFlushScheduled = false
+                val b = pendingLogs.toList()
+                pendingLogs.clear()
+                b
+            }
+            if (batch.isEmpty()) return
 
-        val state = loadLogState(context)
-        val records = state.records.toMutableList()
-        val counts = state.counts.toMutableMap()
-        val daily = state.daily.toMutableMap()
-        val cutoffHour = hourKey(System.currentTimeMillis() - HOURLY_KEEP_HOURS * 3_600_000L)
-        val hourly = state.hourly
-            .filterKeys { it.split("|").getOrNull(1).orEmpty() >= cutoffHour }
-            .toMutableMap()
+            // 旧版本升级后，第一笔新点击不能绕过迁移直接写出「只含新点击」的聚合表。
+            // 先让三份聚合从现有明细分补全（缺哪份补哪份），再做本次累加。
+            val before = loadLogState(context)
+            if (before.records.isNotEmpty()) {
+                loadDaily(context)
+                loadHourly(context)
+                getOpenCounts(context)
+            }
+            val state = loadLogState(context)
+            val records = state.records.toMutableList()
+            val counts = state.counts.toMutableMap()
+            val daily = state.daily.toMutableMap()
+            val cutoffHour = hourKey(System.currentTimeMillis() - HOURLY_KEEP_HOURS * 3_600_000L)
+            val hourly = state.hourly
+                .filterKeys { it.split("|").getOrNull(1).orEmpty() >= cutoffHour }
+                .toMutableMap()
 
-        for ((pkg, ts, src) in batch) {
-            records.add("$pkg|$ts|$src")
-            counts[pkg] = (counts[pkg] ?: 0) + 1
-            val dk = "$pkg|${dayKey(ts)}|$src"
-            daily[dk] = (daily[dk] ?: 0) + 1
-            val hk = "$pkg|${hourKey(ts)}|$src"
-            hourly[hk] = (hourly[hk] ?: 0) + 1
-        }
-        if (limit > 0) {
-            while (records.size > limit) records.removeAt(0)   // 只裁剪明细，不动累计次数
-        }
-        // limit == 0（无限制）：不裁剪
+            for ((pkg, ts, src) in batch) {
+                records.add("$pkg|$ts|$src")
+                counts[pkg] = (counts[pkg] ?: 0) + 1
+                val dk = "$pkg|${dayKey(ts)}|$src"
+                daily[dk] = (daily[dk] ?: 0) + 1
+                val hk = "$pkg|${hourKey(ts)}|$src"
+                hourly[hk] = (hourly[hk] ?: 0) + 1
+            }
+            val limit = getRecordLimit(context)
+            if (limit > 0) {
+                while (records.size > limit) records.removeAt(0)   // 只裁剪明细，不动累计次数
+            }
 
-        val newState = LogState(records, counts, daily, hourly)
-        lastLogState = newState
-        context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE).edit()
-            .putString(KEY_RECORDS, records.joinToString(";"))
-            .putString(KEY_OPEN_COUNTS, serializeOpenCounts(counts))
-            .putString(KEY_DAILY_COUNTS, serializeBuckets(daily))
-            .putString(KEY_HOURLY_COUNTS, serializeBuckets(hourly))
-            .apply()
+            val newState = LogState(records, counts, daily, hourly)
+            lastLogState = newState
+            context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE).edit()
+                .putString(KEY_RECORDS, records.joinToString(";"))
+                .putString(KEY_OPEN_COUNTS, serializeOpenCounts(counts))
+                .putString(KEY_DAILY_COUNTS, serializeBuckets(daily))
+                .putString(KEY_HOURLY_COUNTS, serializeBuckets(hourly))
+                .apply()
+        }
     }
 
     /** 带来源的打开记录 */
@@ -701,7 +760,7 @@ object NotifyCore {
     }
 
     /** 累计打开次数：pkg -> 次数。老版本没有计数时，用现有明细做一次迁移。 */
-    fun getOpenCounts(context: Context): Map<String, Int> {
+    fun getOpenCounts(context: Context): Map<String, Int> = synchronized(logLock) {
         val state = loadLogState(context)
         if (state.counts.isNotEmpty()) return state.counts
 
@@ -715,7 +774,7 @@ object NotifyCore {
                 .putString(KEY_OPEN_COUNTS, serializeOpenCounts(derived))
                 .apply()
         }
-        return derived
+        derived
     }
 
     // ---------- 按天 / 按小时聚合（长周期统计，不受明细上限影响） ----------
@@ -763,7 +822,7 @@ object NotifyCore {
         m.entries.filter { it.value > 0 }.joinToString(";") { "${it.key}|${it.value}" }
 
     /** 读按天聚合；老版本没有这份数据时，用现有明细尽力迁移一次 */
-    private fun loadDaily(context: Context): Map<String, Int> {
+    private fun loadDaily(context: Context): Map<String, Int> = synchronized(logLock) {
         val state = loadLogState(context)
         if (state.daily.isNotEmpty()) return state.daily
         val migrated = mutableMapOf<String, Int>()
@@ -778,10 +837,10 @@ object NotifyCore {
             context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE).edit()
                 .putString(KEY_DAILY_COUNTS, serializeBuckets(migrated)).apply()
         }
-        return migrated
+        migrated
     }
 
-    private fun loadHourly(context: Context): Map<String, Int> {
+    private fun loadHourly(context: Context): Map<String, Int> = synchronized(logLock) {
         val state = loadLogState(context)
         if (state.hourly.isNotEmpty()) return state.hourly
         val migrated = mutableMapOf<String, Int>()
@@ -796,8 +855,13 @@ object NotifyCore {
             context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE).edit()
                 .putString(KEY_HOURLY_COUNTS, serializeBuckets(migrated)).apply()
         }
-        return migrated
+        migrated
     }
+
+    /** 主页统一统计查询用的只读聚合快照。返回副本，调用方可在主线程安全遍历。 */
+    fun dailySnapshot(context: Context): Map<String, Int> = loadDaily(context).toMap()
+
+    fun hourlySnapshot(context: Context): Map<String, Int> = loadHourly(context).toMap()
 
     /** 总打开次数。sinceMs <= 0 表示全部时间；pkg == null 表示所有应用 */
     fun countSince(context: Context, sinceMs: Long, pkg: String? = null): Int {
@@ -815,6 +879,32 @@ object NotifyCore {
         return orderedPackages(context, prefs)
     }
 
+    // ── 桌面（主屏插件）自己的排序：与通知栏完全独立 ──
+    fun getDesktopSortMode(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getInt("desk_sort_mode", SORT_MANUAL).coerceIn(SORT_MANUAL, SORT_FREQ_ALL)
+
+    /** 桌面原始槽位数据；不套用通知栏排序。 */
+    fun desktopRawSelection(context: Context): List<String> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("selected_apps", "").orEmpty().split(",").filter { it.isNotEmpty() }
+
+    /**
+     * 只对「桌面上已经放好的槽位内容」排序，不写回槽位，也不碰通知栏。
+     * 按频率排时默认把最常用的放到最后（填满后就是右下角）。
+     */
+    fun sortDesktopForDisplay(context: Context, items: List<String?>): List<String?> {
+        if (getDesktopSortMode(context) != SORT_FREQ_ALL) return items
+        val alive = items.filterNotNull()
+        if (alive.size < 2) return items
+        val counts = getOpenCounts(context)
+        val reverse = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean("desk_freq_reverse", true)
+        val sorted = if (reverse) alive.sortedBy { counts[it] ?: 0 }
+            else alive.sortedByDescending { counts[it] ?: 0 }
+        return sorted + List(items.size - sorted.size) { null }
+    }
+
     fun countsByPackageSince(context: Context, sinceMs: Long): List<Pair<String, Int>> {
         val from = if (sinceMs <= 0L) "" else dayKey(sinceMs)
         val acc = mutableMapOf<String, Int>()
@@ -827,21 +917,6 @@ object NotifyCore {
         return acc.entries.filter { it.value > 0 }
             .sortedByDescending { it.value }
             .map { it.key to it.value }
-    }
-
-    /** 最近 hours 小时内有记录的应用数：按小时桶统计，跟同一窗口的折线口径一致 */
-    fun appCountInHours(context: Context, hours: Int): Int {
-        val map = loadHourly(context)
-        val now = System.currentTimeMillis()
-        val keys = HashSet<String>()
-        for (h in 0 until hours) keys.add(hourKey(now - h * 3_600_000L))
-        val pkgs = HashSet<String>()
-        for ((k, v) in map) {
-            if (v <= 0) continue
-            val parts = k.split("|")
-            if (parts.getOrNull(1) in keys) pkgs.add(parts[0])
-        }
-        return pkgs.size
     }
 
     /** 最近 days 天的每日次数（含今天） */
@@ -932,42 +1007,17 @@ object NotifyCore {
         }
     }
 
-    /**
-     * 全部时间的月度序列：从最早有记录的那个月排到本月。
-     * 「全部」档用它 —— 只画近 12 个月却标「累计/全部」，大数字与占比、排名就对不上。
-     */
-    fun seriesMonthlyAll(context: Context, pkg: String? = null, src: String? = null): List<Int> {
-        val map = loadDaily(context)
-        val months = sortedSetOf<String>()
-        for ((k, v) in map) {
-            if (v <= 0) continue
-            val parts = k.split("|")
-            if (pkg != null && parts.getOrNull(0) != pkg) continue
-            if (src != null && parts.getOrNull(2) != src) continue
-            val bucket = parts.getOrNull(1).orEmpty()
-            if (bucket.length >= 6) months.add(bucket.substring(0, 6))
-        }
-        val today = java.time.Instant.ofEpochMilli(System.currentTimeMillis())
-            .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-        val curYm = "%04d%02d".format(today.year, today.monthValue)
-        val firstYm = months.firstOrNull() ?: curYm
-        val first = java.time.LocalDate.of(
-            firstYm.substring(0, 4).toInt(), firstYm.substring(4, 6).toInt(), 1
-        )
-        val nowMonth = java.time.LocalDate.of(today.year, today.monthValue, 1)
-        val n = (java.time.temporal.ChronoUnit.MONTHS.between(first, nowMonth).toInt() + 1).coerceAtLeast(1)
-        return seriesMonthly(context, n, pkg, src)
-    }
-
     fun clearOpenRecords(context: Context) {
-        synchronized(pendingLogs) { pendingLogs.clear() }
-        lastLogState = LogState(emptyList(), emptyMap(), emptyMap(), emptyMap())
-        context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE).edit()
-            .remove(KEY_RECORDS)
-            .remove(KEY_OPEN_COUNTS)
-            .remove(KEY_DAILY_COUNTS)
-            .remove(KEY_HOURLY_COUNTS)
-            .apply()
+        synchronized(logLock) {
+            synchronized(pendingLogs) { pendingLogs.clear() }
+            lastLogState = LogState(emptyList(), emptyMap(), emptyMap(), emptyMap())
+            context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE).edit()
+                .remove(KEY_RECORDS)
+                .remove(KEY_OPEN_COUNTS)
+                .remove(KEY_DAILY_COUNTS)
+                .remove(KEY_HOURLY_COUNTS)
+                .apply()
+        }
     }
 
     // ---------- 使用记录导出 / 导入（纯本地，走系统文件选择器，零权限） ----------
@@ -977,15 +1027,27 @@ object NotifyCore {
     private const val USAGE_MAX_RECORDS = 200_000
 
     /** 导出使用记录：days > 0 只导最近 N 天；days <= 0 导出全部 */
-    fun exportUsageText(context: Context, days: Int): String {
+    fun exportUsageText(context: Context, days: Int): String = synchronized(logLock) {
+        // 先把已接收但还在队列里的点击落盘，导出的就是当前看到的全部数据
+        flushLogs(context)
         val state = loadLogState(context)
         val daily = state.daily
         val hourly = state.hourly
-        val counts = state.counts
 
         val now = System.currentTimeMillis()
         val cutoffMs = if (days > 0) dayStart(now) - (days - 1) * 86_400_000L else 0L
         val cutoffDay = if (days > 0) dayKey(cutoffMs) else ""
+
+        val countsForExport: Map<String, Int> = if (cutoffDay.isEmpty()) {
+            state.counts
+        } else {
+            val acc = mutableMapOf<String, Int>()
+            daily.forEach { (k, v) ->
+                val p = k.split("|")
+                if (p.size >= 2 && p[1] >= cutoffDay) acc[p[0]] = (acc[p[0]] ?: 0) + v
+            }
+            acc
+        }
 
         val sb = StringBuilder()
         sb.append(USAGE_HEADER).append('\n')
@@ -993,29 +1055,33 @@ object NotifyCore {
         sb.append("# range=").append(if (days > 0) "${days}d" else "all").append('\n')
 
         sb.append("COUNT\n")
-        counts.forEach { (pkg, n) -> if (n > 0) sb.append(pkg).append('|').append(n).append('\n') }
+        countsForExport.forEach { (pkg, n) -> if (n > 0) sb.append(pkg).append('|').append(n).append('\n') }
 
         sb.append("DAILY\n")
         daily.forEach { (k, v) ->
             val p = k.split("|")
             if (p.size >= 2 && (cutoffDay.isEmpty() || p[1] >= cutoffDay)) {
-                sb.append(p[0]).append('|').append(p[1]).append('|').append(v).append('\n')
+                // 原样保留来源：旧格式三段、新格式四段
+                sb.append(p.joinToString("|")).append('|').append(v).append('\n')
             }
         }
 
         sb.append("HOURLY\n")
         hourly.forEach { (k, v) ->
             val p = k.split("|")
-            if (p.size == 2) sb.append(p[0]).append('|').append(p[1]).append('|').append(v).append('\n')
+            if (p.size >= 2) sb.append(p.joinToString("|")).append('|').append(v).append('\n')
         }
 
         sb.append("RECORD\n")
         state.records.asReversed().forEach { entry ->
             val parts = entry.split("|")
             val ts = parts.getOrNull(1)?.toLongOrNull() ?: return@forEach
-            if (cutoffMs <= 0L || ts >= cutoffMs) sb.append(parts[0]).append('|').append(ts).append('\n')
+            if (cutoffMs <= 0L || ts >= cutoffMs) {
+                val src = parts.getOrNull(2) ?: SRC_UNKNOWN
+                sb.append(parts[0]).append('|').append(ts).append('|').append(src).append('\n')
+            }
         }
-        return sb.toString()
+        sb.toString()
     }
 
     /**
@@ -1033,8 +1099,24 @@ object NotifyCore {
         val inCounts = mutableMapOf<String, Int>()
         val inRecords = mutableListOf<String>()
         val pkgRe = Regex("^[A-Za-z0-9_.]+$")
+        val srcRe = Regex("^[A-Za-z0-9_?]+$")
+        val maxCount = 1_000_000_000
         val now = System.currentTimeMillis()
         var section = ""
+
+        fun validDay(s: String): Boolean =
+            s.length == 8 && s.all { it.isDigit() } &&
+                runCatching { java.time.LocalDate.parse(s, java.time.format.DateTimeFormatter.BASIC_ISO_DATE) }.isSuccess
+
+        fun validHour(s: String): Boolean =
+            s.length == 10 && s.all { it.isDigit() } &&
+                runCatching {
+                    java.time.LocalDateTime.parse(s, java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHH"))
+                }.isSuccess
+
+        fun putMax(map: MutableMap<String, Int>, key: String, n: Int) {
+            if (n in 1..maxCount) map[key] = maxOf(map[key] ?: 0, n)
+        }
 
         for (raw in text.lineSequence()) {
             val line = raw.trim()
@@ -1047,71 +1129,112 @@ object NotifyCore {
             when (section) {
                 "COUNT" -> if (p.size == 2 && pkgRe.matches(p[0])) {
                     val n = p[1].toIntOrNull()
-                    if (n != null && n > 0) inCounts[p[0]] = maxOf(inCounts[p[0]] ?: 0, n)
+                    if (n != null) putMax(inCounts, p[0], n)
                 }
-                "DAILY" -> if (p.size == 3 && pkgRe.matches(p[0]) && p[1].length == 8 && p[1].all { it.isDigit() }) {
-                    val n = p[2].toIntOrNull()
-                    if (n != null && n > 0) {
-                        val k = "${p[0]}|${p[1]}"
-                        inDaily[k] = maxOf(inDaily[k] ?: 0, n)
+                "DAILY" -> {
+                    // 旧版三段 → 无来源键；新版四段 → 保留来源的键，两套都能读
+                    val n: Int?
+                    val k: String?
+                    when {
+                        p.size == 3 && pkgRe.matches(p[0]) && validDay(p[1]) -> {
+                            n = p[2].toIntOrNull()
+                            k = "${p[0]}|${p[1]}"
+                        }
+                        p.size == 4 && pkgRe.matches(p[0]) && validDay(p[1]) && srcRe.matches(p[2]) -> {
+                            n = p[3].toIntOrNull()
+                            k = "${p[0]}|${p[1]}|${p[2]}"
+                        }
+                        else -> { n = null; k = null }
                     }
+                    if (n != null && k != null) putMax(inDaily, k, n)
                 }
-                "HOURLY" -> if (p.size == 3 && pkgRe.matches(p[0]) && p[1].length == 10 && p[1].all { it.isDigit() }) {
-                    val n = p[2].toIntOrNull()
-                    if (n != null && n > 0) {
-                        val k = "${p[0]}|${p[1]}"
-                        inHourly[k] = maxOf(inHourly[k] ?: 0, n)
+                "HOURLY" -> {
+                    val n: Int?
+                    val k: String?
+                    when {
+                        p.size == 3 && pkgRe.matches(p[0]) && validHour(p[1]) -> {
+                            n = p[2].toIntOrNull()
+                            k = "${p[0]}|${p[1]}"
+                        }
+                        p.size == 4 && pkgRe.matches(p[0]) && validHour(p[1]) && srcRe.matches(p[2]) -> {
+                            n = p[3].toIntOrNull()
+                            k = "${p[0]}|${p[1]}|${p[2]}"
+                        }
+                        else -> { n = null; k = null }
                     }
+                    if (n != null && k != null) putMax(inHourly, k, n)
                 }
-                "RECORD" -> if (p.size == 2 && pkgRe.matches(p[0])) {
+                "RECORD" -> if (p.size in 2..3 && pkgRe.matches(p[0])) {
                     val ts = p[1].toLongOrNull()
-                    if (ts != null && ts > 0L && ts <= now + 86_400_000L) inRecords.add("${p[0]}|$ts")
+                    if (ts != null && ts > 0L && ts <= now + 86_400_000L) {
+                        val src = p.getOrNull(2)?.takeIf { srcRe.matches(it) } ?: SRC_UNKNOWN
+                        inRecords.add("${p[0]}|$ts|$src")
+                    }
                 }
             }
         }
 
-        if (inDaily.isEmpty() && inCounts.isEmpty() && inRecords.isEmpty()) {
+        if (inDaily.isEmpty() && inHourly.isEmpty() && inCounts.isEmpty() && inRecords.isEmpty()) {
             return ImportResult(false, "文件里没有可用的记录")
         }
         if (inRecords.size > USAGE_MAX_RECORDS) return ImportResult(false, "明细超过 20 万条，已拒绝")
 
-        val state = loadLogState(context)
-        val daily = if (merge) state.daily.toMutableMap() else mutableMapOf<String, Int>()
-        inDaily.forEach { (k, v) -> daily[k] = maxOf(daily[k] ?: 0, v) }
+        return synchronized(logLock) {
+            // 与后台 flush / 清空串行；先把已接收的点击落盘，避免导入完又被旧批次覆盖
+            flushLogs(context)
+            val state = loadLogState(context)
+            val daily = if (merge) state.daily.toMutableMap() else mutableMapOf()
+            inDaily.forEach { (k, v) -> daily[k] = maxOf(daily[k] ?: 0, v) }
 
-        val hourly = if (merge) state.hourly.toMutableMap() else mutableMapOf<String, Int>()
-        inHourly.forEach { (k, v) -> hourly[k] = maxOf(hourly[k] ?: 0, v) }
+            val hourly = if (merge) state.hourly.toMutableMap() else mutableMapOf()
+            inHourly.forEach { (k, v) -> hourly[k] = maxOf(hourly[k] ?: 0, v) }
 
-        val mergedRecords = LinkedHashSet<String>()
-        if (merge) state.records.forEach {
-            val parts = it.split("|")
-            if (parts.size >= 2) mergedRecords.add("${parts[0]}|${parts[1]}")
+            // 明细统一成 pkg|ts|src，按时间升序存放；同一 src 才算同一条
+            val byKey = LinkedHashMap<String, String>()
+            fun addRecord(entry: String) {
+                val parts = entry.split("|")
+                val ts = parts.getOrNull(1)?.toLongOrNull() ?: return
+                val src = parts.getOrNull(2)?.takeIf { it.isNotEmpty() } ?: SRC_UNKNOWN
+                byKey["${parts[0]}|$ts|$src"] = "${parts[0]}|$ts|$src"
+            }
+            if (merge) state.records.forEach(::addRecord)
+            inRecords.forEach(::addRecord)
+            val sortedRecords = byKey.values.sortedBy { it.split("|")[1].toLongOrNull() ?: Long.MAX_VALUE }
+            val limit = getRecordLimit(context)
+            val kept = if (limit > 0) sortedRecords.takeLast(limit) else sortedRecords
+
+            // 累计次数以按天数据为准重算；只有 COUNT 的旧文件才用文件里的值
+            val recomputed = mutableMapOf<String, Int>()
+            if (daily.isNotEmpty()) {
+                val acc = mutableMapOf<String, Long>()
+                daily.forEach { (k, v) ->
+                    val pkg = k.substringBefore('|')
+                    acc[pkg] = (acc[pkg] ?: 0L) + v
+                }
+                acc.forEach { (pkg, n) -> recomputed[pkg] = n.coerceAtMost(Int.MAX_VALUE.toLong()).toInt() }
+            }
+            val finalCounts: Map<String, Int> = if (recomputed.isNotEmpty()) {
+                recomputed
+            } else {
+                val base = if (merge) state.counts.toMutableMap() else mutableMapOf()
+                inCounts.forEach { (k, v) -> base[k] = maxOf(base[k] ?: 0, v) }
+                base
+            }
+
+            val logPrefs = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
+            val editor = logPrefs.edit()
+            if (!merge) editor.clear()
+            lastLogState = LogState(kept, finalCounts, daily, hourly)
+            editor
+                .putString(KEY_DAILY_COUNTS, serializeBuckets(daily))
+                .putString(KEY_HOURLY_COUNTS, serializeBuckets(hourly))
+                .putString(KEY_OPEN_COUNTS, serializeOpenCounts(finalCounts))
+                .putString(KEY_RECORDS, kept.joinToString(";"))
+                .apply()
+
+            val dayCount = daily.keys.mapNotNull { it.split("|").getOrNull(1) }.toSet().size
+            ImportResult(true, "已导入 $dayCount 天记录、${inRecords.size} 条明细")
         }
-        mergedRecords.addAll(inRecords)
-        val limit = getRecordLimit(context)
-        val all = mergedRecords.toList()
-        val kept = if (limit > 0) all.takeLast(limit) else all
-
-        // 累计次数以按天数据为准重算；只导了 COUNT 的文件才退回文件里的值
-        val recomputed = mutableMapOf<String, Int>()
-        daily.forEach { (k, v) ->
-            val pkg = k.substringBefore('|')
-            recomputed[pkg] = (recomputed[pkg] ?: 0) + v
-        }
-        val finalCounts = if (recomputed.isNotEmpty()) recomputed else inCounts
-
-        val logPrefs = context.getSharedPreferences(PREFS_LOG, Context.MODE_PRIVATE)
-        if (!merge) logPrefs.edit().clear().apply()
-        lastLogState = LogState(kept, finalCounts, daily, hourly)
-        logPrefs.edit()
-            .putString(KEY_DAILY_COUNTS, serializeBuckets(daily))
-            .putString(KEY_HOURLY_COUNTS, serializeBuckets(hourly))
-            .putString(KEY_OPEN_COUNTS, serializeOpenCounts(finalCounts))
-            .putString(KEY_RECORDS, kept.joinToString(";"))
-            .apply()
-
-        val dayCount = daily.keys.map { it.substringAfter('|') }.toSet().size
-        return ImportResult(true, "已导入 $dayCount 天记录、${inRecords.size} 条明细")
     }
 
     // ---------- 卸载清理 ----------

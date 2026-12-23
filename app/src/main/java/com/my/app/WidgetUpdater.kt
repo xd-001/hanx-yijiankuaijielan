@@ -3,9 +3,11 @@ package com.my.app
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.os.Build
 import android.util.LruCache
 import android.view.View
 import android.widget.RemoteViews
@@ -25,6 +27,12 @@ object WidgetUpdater {
     /** 单个格子一格的理想尺寸（dp），用来把插件实际宽高换算成行列数 */
     private const val CELL_DP = 46
 
+    /**
+     * 每个插件实例上一次成功下发的视图。forceRebuild 中途失败时拿来兜底，
+     * 避免透明占位（widget_stub）留在桌面上变成永久白板。
+     */
+    private val lastGoodViews = java.util.concurrent.ConcurrentHashMap<Int, RemoteViews>()
+
     /** 主应用里改了列表 / 颜色后调用，刷新所有已放置的插件 */
     fun refreshAll(context: Context) {
         val mgr = AppWidgetManager.getInstance(context)
@@ -38,6 +46,7 @@ object WidgetUpdater {
                 // 每个实例尺寸可能不同，必须按 id 分别构建
                 val rv = runCatching { build(context, id, wide) }.getOrNull() ?: continue
                 runCatching { mgr.updateAppWidget(id, rv) }
+                    .onSuccess { lastGoodViews[id] = rv }
             }
         }
     }
@@ -58,13 +67,34 @@ object WidgetUpdater {
             val ids = runCatching {
                 mgr.getAppWidgetIds(ComponentName(context, cls))
             }.getOrDefault(IntArray(0))
+            val wide = cls == QuickWidgetWideProvider::class.java
             for (id in ids) {
+                // 先构建：构建失败（例如 filled==0 抛异常）时直接放弃本次重建，
+                // 桌面上的旧图标原封不动；绝不能先把透明占位推上去把内容抹掉。
+                val fallback = lastGoodViews[id]
+                val target = runCatching { build(context, id, wide) }
+                    .onFailure {
+                        CrashLog.log(context, "强制重建失败", "widgetId=$id", it)
+                    }
+                    .getOrNull() ?: continue
                 runCatching {
                     mgr.updateAppWidget(id, RemoteViews(context.packageName, R.layout.widget_stub))
-                    val wide = cls == QuickWidgetWideProvider::class.java
-                    mgr.updateAppWidget(id, build(context, id, wide))
-                }.onFailure {
-                    CrashLog.log(context, "强制重建失败", "widgetId=$id", it)
+                    mgr.updateAppWidget(id, target)
+                }.onSuccess {
+                    lastGoodViews[id] = target
+                }.onFailure { e ->
+                    // 占位可能已经下发、正式视图却没跟上：先重试正式视图，
+                    // 再不行就退回上一次成功的视图，别让桌面停在透明占位上。
+                    val retried = runCatching { mgr.updateAppWidget(id, target) }.isSuccess
+                    val fallbackApplied = !retried && fallback != null &&
+                        runCatching { mgr.updateAppWidget(id, fallback) }.isSuccess
+                    val restored = retried || fallbackApplied
+                    if (!restored) {
+                        CrashLog.log(context, "强制重建失败且无法恢复", "widgetId=$id", e)
+                    } else if (fallbackApplied && fallback != null) {
+                        // 退回到旧视图了，下一次兜底也应该用它，而不是那份没发出去的 target
+                        lastGoodViews[id] = fallback
+                    }
                 }
             }
         }
@@ -98,6 +128,11 @@ object WidgetUpdater {
             if (rows != slotPrefs.getInt("widget_rows", 3)) {
                 slotPrefs.edit().putInt("widget_rows", rows).apply()
             }
+            // 列数也要写回！之前只写行数，widget_cols 一直停在默认 7，
+            // 插件实际 10 列 → App 预览按 7 列排出 4 行、桌面是 10 列 3 行
+            if (cols != slotPrefs.getInt("widget_cols", 10)) {
+                slotPrefs.edit().putInt("widget_cols", cols).apply()
+            }
         } else {
             if (rows != slotPrefs.getInt("tall_rows", MAX_ROWS)) {
                 slotPrefs.edit().putInt("tall_rows", rows).apply()
@@ -117,18 +152,23 @@ object WidgetUpdater {
             }
         }
         val slotKeyPrefix = if (wide) "wide_slot" else "tall_slot"
+        // 显式清空：标记为 true 且 30 格全空 → 空就是空，不许拿通知栏顺序兜底。
+        // 标记 true 但槽位有内容（老版本复制/还原后没撤标记的脏状态）以内容为准，不按清空处理
+        val explicitlyEmpty = NotifyCore.isSlotSetExplicitlyEmpty(slotPrefs, wide)
         val fallback = selectedApps(context)
-        val apps = ArrayList<String?>(capacity)
+        val rawSlots = ArrayList<String?>(capacity)
         for (i in 0 until capacity) {
             // 横竖各存一套：横版读 wide_slot_*，竖版读 tall_slot_*
             val configured = slotPrefs.getString("${slotKeyPrefix}_$i", null)
-            apps.add(configured ?: fallback.getOrNull(i))
+            rawSlots.add(if (explicitlyEmpty) configured else (configured ?: fallback.getOrNull(i)))
         }
+        // 桌面自己的排序（与通知栏独立）：按频率排时只影响上墙顺序，不写回槽位
+        val apps = NotifyCore.sortDesktopForDisplay(context, rawSlots)
         // 装不下就藏：拉小只显示放得下的那部分，拉回去自动补齐（槽位数据不动）
         val filled = apps.count { it != null }
         // 一个格子都没内容就不下发：宁可保留上一版图标，
         // 也不能把插件推成空白（服务刚被杀时最容易读成空）
-        if (filled == 0) {
+        if (filled == 0 && !explicitlyEmpty) {
             throw IllegalStateException("no filled slots, keep last known good view")
         }
 
@@ -213,8 +253,38 @@ object WidgetUpdater {
             Color.green(widgetBgColorOf(prefs)),
             Color.blue(widgetBgColorOf(prefs))
         )
-        rv.setInt(R.id.widget_root, "setBackgroundColor", argb)
+        // 不能再用 setBackgroundColor：它会把带圆角的 shape 背景整个换成纯色 ColorDrawable，
+        // 圆角就没了。Android 12+ 的 RemoteViews 支持 setColorStateList，可直接给
+        // 「背景 drawable」上 tint（SRC_IN），shape 和圆角原样保留。
+        // 注意 SRC_IN 会把 tint 的 alpha 和底图自身的 alpha 相乘：底图默认
+        // widget_bg_white_80 只有 80% 不透明，直接 tint 会让用户选的透明度被额外打八折。
+        // 所以先换成同圆角、alpha 更高的 widget_bg_white_95（0xF2），并按底图 alpha
+        // 反算 tint alpha，让 widget_bg_alpha 的 0~95 仍对应真实的 0~95%；
+        // 100% 时最高只能到 95%（底图 alpha 上限，现有 drawable 里没有 100% 的圆角底板）。
+        // Android 11 及以下没有 setColorStateList，保留原来的整块填色（这条老路会丢圆角）。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val baseAlpha = 0xF2
+            val desiredAlpha = alpha * 255 / 100
+            val tintAlpha = ((desiredAlpha * 255 + baseAlpha / 2) / baseAlpha).coerceIn(0, 255)
+            rv.setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_bg_white_95)
+            rv.setColorStateList(
+                R.id.widget_root,
+                "setBackgroundTintList",
+                ColorStateList.valueOf(
+                    Color.argb(
+                        tintAlpha,
+                        Color.red(widgetBgColorOf(prefs)),
+                        Color.green(widgetBgColorOf(prefs)),
+                        Color.blue(widgetBgColorOf(prefs))
+                    )
+                )
+            )
+        } else {
+            rv.setInt(R.id.widget_root, "setBackgroundColor", argb)
+        }
 
+        // 记下最近一次构建成功的视图，供 forceRebuild 中途失败时回退
+        lastGoodViews[appWidgetId] = rv
         return rv
     }
 
@@ -333,4 +403,3 @@ object WidgetUpdater {
         null
     }
 }
-
