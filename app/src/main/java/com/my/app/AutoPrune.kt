@@ -140,19 +140,33 @@ object AutoPrune {
 
         val removedSet = removed.map { it.pkg }.toSet()
         val kept = sel.filter { it !in removedSet }
+
+        // 槽位同步（必须在改 selected_apps 之前做，rawDesktopSlots 的兜底还依赖旧列表）：
+        //  - 某套槽位里挂着被清包 → 先把这套「当前显示」固化成独立槽位（含未自定义时按通知栏同下标
+        //    兜底补进来的格子），再剔除被清包。只 remove 槽位 key 不够：非独立套的 rawDesktopSlots
+        //    会用 selected_apps 同下标把空位补回，而 selected_apps 前移后同下标已经是另一个应用，
+        //    桌面上就会凭空多出重复图标（飞书 / Edge 事件就是这么来的）。
+        //  - 某套槽位里没有被清包（纯跟随通知栏）→ 不动它，跟随 selected_apps 自动变短。
+        for (wide in booleanArrayOf(true, false)) {
+            val prefix = if (wide) "wide_slot_" else "tall_slot_"
+            val touched = (0 until NotifyCore.SLOT_POOL_SIZE).any {
+                prefs.getString(prefix + it, null) in removedSet
+            }
+            if (!touched) continue
+            val shown = NotifyCore.rawDesktopSlots(context, wide, NotifyCore.SLOT_POOL_SIZE)
+            val sed = prefs.edit()
+            for (i in 0 until NotifyCore.SLOT_POOL_SIZE) {
+                val v = shown.getOrNull(i)?.takeIf { it !in removedSet }
+                if (v == null) sed.remove(prefix + i) else sed.putString(prefix + i, v)
+            }
+            sed.putBoolean(if (wide) "slot_custom_wide" else "slot_custom_tall", true).apply()
+        }
+
         val ed = prefs.edit()
         ed.putString("selected_apps", kept.joinToString(","))
         val keptPin = pinned.filter { it in kept }
         if (keptPin.size != pinned.size) ed.putString("pinned_apps", keptPin.joinToString(","))
         for (r in removed) ed.remove(KEY_ADDED_PREFIX + r.pkg)
-        // 桌面两套槽位里如果还挂着被清理的图标，一并清掉（独立配置的槽位不会跟已选列表自动同步）
-        for (wide in booleanArrayOf(true, false)) {
-            val prefix = if (wide) "wide_slot_" else "tall_slot_"
-            for (i in 0 until NotifyCore.SLOT_POOL_SIZE) {
-                val v = prefs.getString(prefix + i, null)
-                if (v != null && v in removedSet) ed.remove(prefix + i)
-            }
-        }
         ed.apply()
         for (wide in booleanArrayOf(true, false)) NotifyCore.syncSlotEmptyFlag(prefs, wide)
 
