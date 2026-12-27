@@ -212,6 +212,38 @@ object UiTweaks {
 
     fun nightKey(k: String) = "tn_$k"
 
+    /** 视觉类参数：夜间套可单独覆盖（与 saveNightCopy 的写入范围保持一致） */
+    val NIGHT_VISUAL_KEYS = listOf(
+        K_CARD_RADIUS, K_CARD_SHADOW, K_CARD_STROKE, K_BG_GLOW, K_BG_DECOR,
+        K_CAPSULE_BLUR, K_CAPSULE_RADIUS, K_CAPSULE_ALPHA, K_CARD_LENS, K_CARD_3D,
+        K_CARD_GLOSS, K_BG_LIVE, K_GLOW_COUNT, K_GLOW_LAYOUT, K_GLOW_SIZE, K_GLOW_SPEED,
+        K_DECOR_TYPE, K_DECOR_STRENGTH, K_VIGNETTE, K_CARD_ALPHA, K_CARD_TINT,
+        K_CARD_GLOSS_PCT, K_STROKE_SRC, K_TRACK_ALPHA
+    )
+
+    /** 夜间模式下视觉类键读写都落到 tn_*，避免在夜间改了滑杆却写进白天套不生效 */
+    fun effKey(k: String): String = if (nightOn && k in NIGHT_VISUAL_KEYS) nightKey(k) else k
+
+    fun getInt(ctx: Context, k: String, d: Int): Int {
+        val p = prefs(ctx)
+        val ek = effKey(k)
+        return if (ek != k) p.getInt(ek, p.getInt(k, d)) else p.getInt(k, d)
+    }
+
+    fun getBool(ctx: Context, k: String, d: Boolean): Boolean {
+        val p = prefs(ctx)
+        val ek = effKey(k)
+        return if (ek != k) p.getBoolean(ek, p.getBoolean(k, d)) else p.getBoolean(k, d)
+    }
+
+    fun putInt(ctx: Context, k: String, v: Int) {
+        prefs(ctx).edit().putInt(effKey(k), v).apply()
+    }
+
+    fun putBool(ctx: Context, k: String, v: Boolean) {
+        prefs(ctx).edit().putBoolean(effKey(k), v).apply()
+    }
+
     /** 当前是否深色（和 AppTheme.current 同口径） */
     fun isNightTheme(ctx: Context): Boolean {
         val p = prefs(ctx)
@@ -220,7 +252,12 @@ object UiTweaks {
             1 -> true
             2 -> AppTheme.isSystemDark(ctx)
             0 -> false
-            else -> p.getBoolean("follow_system_night", false) && AppTheme.isSystemDark(ctx)
+            // 与 AppTheme.readMode 的老配置迁移同口径：先看旧的“跟随系统夜间”，再看背景档是否深色
+            else -> if (p.getBoolean("follow_system_night", false)) AppTheme.isSystemDark(ctx)
+            else {
+                val a = AppTheme.readAppearance(ctx)
+                a == AppTheme.APPEARANCE_DIM || a == AppTheme.APPEARANCE_DARK
+            }
         }
     }
 
@@ -330,13 +367,14 @@ object UiTweaks {
             K_CARD_RADIUS, K_CARD_SHADOW, K_CARD_STROKE, K_BG_GLOW, K_BG_DECOR,
             K_CAPSULE_BLUR, K_CAPSULE_RADIUS, K_CAPSULE_ALPHA, K_DIGITS_MONO, K_REDUCE_MOTION,
             K_MOTION_LEVEL, K_CARD_LENS, K_CARD_3D, K_CARD_GLOSS, K_BG_LIVE,
-            K_ACCENT_CUSTOM, K_ACCENT2, K_GLOW_COUNT, K_GLOW_LAYOUT, K_GLOW_SIZE, K_GLOW_SPEED,
-            K_DECOR_TYPE, K_DECOR_STRENGTH, K_VIGNETTE, K_BG_CUSTOM, K_BG_GRAD_ON, K_IMG_BLUR,
-            K_IMG_BRIGHT, K_IMG_DARKEN, K_IMG_SAT, K_IMG_SCALE, K_CARD_ALPHA, K_CARD_TINT,
-            K_CARD_GLOSS_PCT, K_STROKE_SRC, K_TRACK_ALPHA, K_FONT_SCALE, K_DIGITS_WEIGHT,
-            K_DENSITY, K_NAV_STYLE, K_ICON_RADIUS, K_ICON_GAP, K_STATUS_LINK, K_NIGHT
+            K_ACCENT_CUSTOM, K_ACCENT2, K_GLOW_FOLLOW, K_GLOW_COUNT, K_GLOW_LAYOUT, K_GLOW_SIZE,
+            K_GLOW_SPEED, K_DECOR_TYPE, K_DECOR_STRENGTH, K_VIGNETTE, K_BG_CUSTOM, K_BG_GRAD_ON,
+            K_IMG_BLUR, K_IMG_BRIGHT, K_IMG_DARKEN, K_IMG_SAT, K_IMG_SCALE, K_CARD_ALPHA,
+            K_CARD_TINT, K_CARD_GLOSS_PCT, K_STROKE_SRC, K_TRACK_ALPHA, K_FONT_SCALE,
+            K_DIGITS_WEIGHT, K_DENSITY, K_NAV_STYLE, K_ICON_RADIUS, K_ICON_GAP, K_STATUS_LINK,
+            K_NIGHT
         )
-        return keys.none { p.contains(it) }
+        return keys.none { p.contains(it) || (it in NIGHT_VISUAL_KEYS && p.contains(nightKey(it))) }
     }
 
     /** 卡片圆角：对原本 >=8dp 的卡片按同一增量平移，小圆角（进度条等）不动 */
@@ -369,7 +407,9 @@ object UiTweaks {
 
     fun mixColor(c1: Int, c2: Int, t: Float): Int {
         val k = t.coerceIn(0f, 1f)
-        return Color.rgb(
+        // 保留 c1 的透明度：卡片底色倾向与预览卡不能把半透明卡片混成不透明
+        return Color.argb(
+            Color.alpha(c1),
             (Color.red(c1) + (Color.red(c2) - Color.red(c1)) * k).toInt(),
             (Color.green(c1) + (Color.green(c2) - Color.green(c1)) * k).toInt(),
             (Color.blue(c1) + (Color.blue(c2) - Color.blue(c1)) * k).toInt()
@@ -455,7 +495,7 @@ object UiTweaks {
     val GLOW_RY = floatArrayOf(0.46f, 0.42f, 0.46f, 0.40f, 0.40f, 0.42f)
 
     /** 光晕是否流动：动态背景开 或 流速 > 0 */
-    fun glowAnimating(): Boolean = bgLive || glowSpeed > 0
+    fun glowAnimating(): Boolean = (bgLive || glowSpeed > 0) && !reduceMotion
     /** 流动速度倍率（12fps 基准下每帧推进的相位） */
     fun glowStep(): Float {
         val base = if (glowSpeed == 0) 0.012f else 0.006f + glowSpeed / 100f * 0.030f
@@ -498,18 +538,16 @@ object UiTweaks {
     /** 把当前这套微调快照成一个 JSON（给配方用） */
     fun snapshot(ctx: Context): org.json.JSONObject {
         val p = prefs(ctx)
+        val all = p.all
         val o = org.json.JSONObject()
         for (k in RECIPE_KEYS) {
-            when {
-                p.contains(k) -> {
-                    val all = p.all
-                    val v = all[k]
-                    when (v) {
-                        is Boolean -> o.put(k, v)
-                        is Int -> o.put(k, v)
-                        is String -> o.put(k, v)
-                    }
-                }
+            // 夜间模式下保存配方，取当前“看到的那一套”（夜间值优先，缺省回落白天）
+            val ek = effKey(k)
+            val v = all[ek] ?: all[k]
+            when (v) {
+                is Boolean -> o.put(k, v)
+                is Int -> o.put(k, v)
+                is String -> o.put(k, v)
             }
         }
         return o
@@ -527,12 +565,18 @@ object UiTweaks {
             K_BG_GRAD1, K_BG_GRAD2, K_BG_GRAD_ANGLE, K_CARD_ALPHA, K_CARD_TINT, K_CARD_GLOSS_PCT,
             K_STROKE_SRC, K_TRACK_ALPHA, K_ICON_RADIUS, K_ICON_GAP
         )
-        for (k in base) ed.remove(k)
+        for (k in base) {
+            ed.remove(k)
+            // 配方应用到白天套，同时清掉夜间覆盖，否则夜里看不到配方效果
+            if (k in NIGHT_VISUAL_KEYS) ed.remove(nightKey(k))
+        }
         for (k in o.keys()) {
             val v = o.opt(k) ?: continue
             when (v) {
                 is Boolean -> ed.putBoolean(k, v)
                 is Int -> ed.putInt(k, v)
+                is Long -> ed.putInt(k, v.toInt())
+                is Double -> ed.putInt(k, v.toInt())
                 is String -> ed.putString(k, v)
             }
         }
@@ -544,14 +588,7 @@ object UiTweaks {
     fun saveNightCopy(ctx: Context) {
         val p = prefs(ctx)
         val ed = p.edit()
-        val keys = listOf(
-            K_CARD_RADIUS, K_CARD_SHADOW, K_CARD_STROKE, K_BG_GLOW, K_BG_DECOR,
-            K_CAPSULE_BLUR, K_CAPSULE_RADIUS, K_CAPSULE_ALPHA, K_CARD_LENS, K_CARD_3D,
-            K_CARD_GLOSS, K_BG_LIVE, K_GLOW_COUNT, K_GLOW_LAYOUT, K_GLOW_SIZE, K_GLOW_SPEED,
-            K_DECOR_TYPE, K_DECOR_STRENGTH, K_VIGNETTE, K_CARD_ALPHA, K_CARD_TINT,
-            K_CARD_GLOSS_PCT, K_STROKE_SRC, K_TRACK_ALPHA
-        )
-        for (k in keys) {
+        for (k in NIGHT_VISUAL_KEYS) {
             val nk = nightKey(k)
             when (val v = p.all[k]) {
                 is Boolean -> ed.putBoolean(nk, v)
@@ -578,7 +615,8 @@ class TweakPreviewView(context: Context, private val theme: AppTheme) : View(con
     private val scaled = resources.displayMetrics.scaledDensity
 
     private fun dp(v: Float): Float = v * density
-    private fun sp(v: Float): Float = v * scaled * UiTweaks.fontScale
+    // scaledDensity 已包含 attachBaseContext 设置的全局字号，不能再乘一次 fontScale（否则双重缩放）
+    private fun sp(v: Float): Float = v * scaled
 
     /** 线性渐变角度（0° = 从左到右，顺时针）→ 起止点 */
     private fun gradPoints(l: Float, t: Float, r: Float, b: Float, deg: Int): FloatArray {
@@ -604,8 +642,8 @@ class TweakPreviewView(context: Context, private val theme: AppTheme) : View(con
         canvas.clipPath(path)
 
         // ---- 背景：底色 / 渐变 / 自定义 ----
-        val baseColor = if (ThemeColors.customBg != 0) ThemeColors.customBg
-        else if (dark) Color.parseColor("#0C1016") else theme.bg
+        // theme.bg 已由 AppTheme.applyTweaks 叠好自定义底色 / 渐变中间色，深色也做过 bgForDark
+        val baseColor = theme.bg
         if (UiTweaks.bgGradOn) {
             val c1 = UiTweaks.parseHex(UiTweaks.bgGrad1, baseColor)
             val c2 = UiTweaks.parseHex(UiTweaks.bgGrad2, baseColor)

@@ -298,7 +298,19 @@ data class AppTheme(
                 1 -> card = UiTweaks.mixColor(card, bg, 0.35f)
                 2 -> card = UiTweaks.mixColor(card, accent, 0.12f)
             }
-            return t.copy(accent = accent, accentSoft = accentSoft, bg = bg, card = card)
+            // 2.0「轨道 / 淡底透明度」要真的作用于界面：轨道、分割线、浅色强调底一起按比例缩放
+            val ta = UiTweaks.trackAlphaPct
+            var track = t.track
+            var divider = t.divider
+            if (ta < 0.999f) {
+                accentSoft = UiTweaks.scaleAlpha(accentSoft, ta)
+                track = UiTweaks.scaleAlpha(track, ta)
+                divider = UiTweaks.scaleAlpha(divider, ta)
+            }
+            return t.copy(
+                accent = accent, accentSoft = accentSoft, bg = bg, card = card,
+                track = track, divider = divider
+            )
         }
 
         private fun currentBase(context: Context): AppTheme {

@@ -1535,11 +1535,13 @@ class MainActivity : AppCompatActivity() {
                     val ph = UiTweaks.bgPhase * Math.PI.toFloat() * 2f
                     val dx = kotlin.math.sin(ph) * w * 0.05f
                     val dy = kotlin.math.cos(ph) * h * 0.04f
-                    fun field(cx0: Float, cy0: Float, rx: Float, ry: Float, color: Int, peak0: Int) {
+                    fun field(cx0: Float, cy0: Float, rx0: Float, ry0: Float, color: Int, peak0: Int) {
                         val peak = (peak0 * UiTweaks.bgGlowScale).toInt().coerceIn(0, 255)
                         if (peak <= 0) return
                         val cx = cx0 + dx
                         val cy = cy0 + dy
+                        val rx = rx0 * UiTweaks.glowSizeK
+                        val ry = ry0 * UiTweaks.glowSizeK
                         canvas.save()
                         canvas.scale(1f, ry / rx, cx, cy)
                         paint.shader = RadialGradient(
@@ -1634,16 +1636,7 @@ class MainActivity : AppCompatActivity() {
         // Android 没有 CSS 的 backdrop-filter，但可以用「多层 RadialGradient 叠加」
         // 模拟高斯柔光：每团光画 3 层，半径递减、alpha 递减，叠加出「中心亮、边缘极缓衰减」的柔雾，
         // 而不是单层 RadialGradient 那种线性衰减的「硬色块」。
-        // 光团色相跟随主题强调色 accent：换主题 = 换光团颜色。
-        val accentR = Color.red(palette.accent)
-        val accentG = Color.green(palette.accent)
-        val accentB = Color.blue(palette.accent)
-        val glowWarm = Color.rgb(
-            (accentR + 40).coerceAtMost(255), (accentG + 20).coerceAtMost(255), (accentB - 10).coerceAtLeast(0)
-        )
-        val glowCool = Color.rgb(
-            (accentR - 10).coerceAtLeast(0), (accentG + 15).coerceAtMost(255), (accentB + 45).coerceAtMost(255)
-        )
+        // 2.0 起光团色相/数量/布局统一走 UiTweaks.glowPalette / glowPositions（默认跟随主题色 accent）
         val bg = object : View(this) {
             // 三层叠加画一团柔光：cx,cy 中心；r 最大半径；color 光色；peak 中心峰值 alpha
             fun glow(canvas: Canvas, paint: Paint, cx: Float, cy: Float, r: Float, color: Int, peak0: Int) {
@@ -1673,14 +1666,14 @@ class MainActivity : AppCompatActivity() {
                     canvas.drawRect(0f, 0f, w, h, paint)
                 }
                 val diag = maxOf(w, h)
-                val peak = if (dark) 0x40 else 0x66
                 val gs = UiTweaks.glowSizeK
-                // 左上 · 主色光团
-                glow(canvas, paint, w * 0.02f, h * 0.00f, diag * 0.85f * gs, palette.accent, peak)
-                // 右上 · 暖偏光团
-                glow(canvas, paint, w * 1.00f, h * 0.02f, diag * 0.72f * gs, glowWarm, if (dark) 0x30 else 0x4E)
-                // 下中 · 冷偏光团
-                glow(canvas, paint, w * 0.50f, h * 1.00f, diag * 0.78f * gs, glowCool, if (dark) 0x30 else 0x46)
+                // 2.0 光晕：数量 / 布局 / 大小 / 跟随主题色（与天光预览同一套参数）
+                val colors = UiTweaks.glowPalette(palette.accent, dark)
+                val peaks = UiTweaks.glowPeaks(dark)
+                val pos = UiTweaks.glowPositions(UiTweaks.glowLayout)
+                for (i in 0 until UiTweaks.glowCount) {
+                    glow(canvas, paint, w * pos[i][0], h * pos[i][1], diag * 0.80f * gs, colors[i], peaks[i])
+                }
                 drawDecorOverlay(canvas, w, h, paint)
                 drawVignetteOverlay(canvas, w, h, paint)
             }
@@ -3078,7 +3071,8 @@ class MainActivity : AppCompatActivity() {
             thumbTintList = android.content.res.ColorStateList.valueOf(palette.accent)
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(palette.track)
             splitTrack = false
-            setPadding(0, dpToPx(2f), 0, 0)
+            // 左右各留 10dp 给圆形滑块：原来横向 padding=0，拖到最左/最右时小圆点会被 View 边界裁掉一半
+            setPadding(dpToPx(10f), dpToPx(2f), dpToPx(10f), 0)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     val v = progress + min
@@ -3124,13 +3118,14 @@ class MainActivity : AppCompatActivity() {
         val sw = JellySwitch(this).apply {
             trackOffColor = alphaOf(palette.textPrimary, 0x33)
             trackOnColor = palette.accent
-            setCheckedImmediate(UiTweaks.prefs(this@MainActivity).getBoolean(key, default))
+            setCheckedImmediate(UiTweaks.getBool(this@MainActivity, key, default))
             onCheckedChange = { on ->
-                UiTweaks.prefs(this@MainActivity).edit().putBoolean(key, on).apply()
+                UiTweaks.putBool(this@MainActivity, key, on)
                 UiTweaks.reload(this@MainActivity)
                 tweaksDirty = true
-                // 减少动画 / 动态背景会影响本页后续交互与预览，重建一下本页即可
                 preview.invalidate()
+                // 夜间单独微调开关会改变“当前编辑哪一套”及说明文字，重建本页刷新
+                if (key == UiTweaks.K_NIGHT) tweaksPage.post { rebuildTweaksKeepScroll() }
             }
         }
         row.addView(sw)
@@ -3261,25 +3256,26 @@ class MainActivity : AppCompatActivity() {
         val bgHue = if (rnd.nextBoolean()) hue else hue + 180f
         val prefs = UiTweaks.prefs(this)
         val ed = prefs.edit()
-        ed.putString(UiTweaks.K_ACCENT_CUSTOM, hsl(hue, 0.72f, 0.48f))
-        if (rnd.nextFloat() < 0.45f) ed.putString(UiTweaks.K_ACCENT2, hsl(hue + 32f, 0.68f, 0.55f))
+        ed.putString(UiTweaks.K_ACCENT_CUSTOM, hsl(hue, 0.55f + rnd.nextFloat() * 0.15f, 0.44f + rnd.nextFloat() * 0.10f))
+        if (rnd.nextFloat() < 0.45f) ed.putString(UiTweaks.K_ACCENT2, hsl(hue + 32f, 0.50f + rnd.nextFloat() * 0.15f, 0.52f + rnd.nextFloat() * 0.08f))
         else ed.remove(UiTweaks.K_ACCENT2)
-        ed.putString(UiTweaks.K_BG_CUSTOM, hsl(bgHue, 0.32f, 0.955f))
+        // 底色压成低饱和浅色（HSV s 0.10~0.18, v 0.94），上次 0.32 饱和度满屏偏浓
+        ed.putString(UiTweaks.K_BG_CUSTOM, hsl(bgHue, 0.10f + rnd.nextFloat() * 0.08f, 0.94f))
         ed.remove(UiTweaks.K_BG_GRAD_ON)
         ed.putBoolean(UiTweaks.K_GLOW_FOLLOW, true)
-        ed.putInt(UiTweaks.K_BG_GLOW, 80 + rnd.nextInt(71))
-        ed.putInt(UiTweaks.K_CARD_RADIUS, listOf(10, 14, 18, 22, 26)[rnd.nextInt(5)])
-        ed.putInt(UiTweaks.K_CARD_SHADOW, 60 + rnd.nextInt(81))
-        ed.putInt(UiTweaks.K_CARD_STROKE, listOf(0, 6, 10, 14)[rnd.nextInt(4)])
-        ed.putInt(UiTweaks.K_CARD_TINT, rnd.nextInt(3))
-        ed.putInt(UiTweaks.K_CARD_GLOSS_PCT, listOf(60, 100, 130)[rnd.nextInt(3)])
-        ed.putInt(UiTweaks.K_CAPSULE_BLUR, 20 + rnd.nextInt(66))
-        ed.putInt(UiTweaks.K_CAPSULE_RADIUS, listOf(14, 20, 24, 28)[rnd.nextInt(4)])
-        ed.putInt(UiTweaks.K_CAPSULE_ALPHA, 85 + rnd.nextInt(16))
-        ed.putInt(UiTweaks.K_DECOR_TYPE, rnd.nextInt(5))
-        ed.putInt(UiTweaks.K_DECOR_STRENGTH, 40 + rnd.nextInt(61))
-        ed.putInt(UiTweaks.K_VIGNETTE, listOf(0, 12, 22, 34)[rnd.nextInt(4)])
-        ed.putInt(UiTweaks.K_CARD_LENS, if (rnd.nextFloat() < 0.4f) 1 else 0)
+        UiTweaks.putInt(this, UiTweaks.K_BG_GLOW, 80 + rnd.nextInt(71))
+        UiTweaks.putInt(this, UiTweaks.K_CARD_RADIUS, listOf(10, 14, 18, 22, 26)[rnd.nextInt(5)])
+        UiTweaks.putInt(this, UiTweaks.K_CARD_SHADOW, 60 + rnd.nextInt(81))
+        UiTweaks.putInt(this, UiTweaks.K_CARD_STROKE, listOf(0, 6, 10, 14)[rnd.nextInt(4)])
+        UiTweaks.putInt(this, UiTweaks.K_CARD_TINT, rnd.nextInt(3))
+        UiTweaks.putInt(this, UiTweaks.K_CARD_GLOSS_PCT, listOf(60, 100, 130)[rnd.nextInt(3)])
+        UiTweaks.putInt(this, UiTweaks.K_CAPSULE_BLUR, 20 + rnd.nextInt(66))
+        UiTweaks.putInt(this, UiTweaks.K_CAPSULE_RADIUS, listOf(14, 20, 24, 28)[rnd.nextInt(4)])
+        UiTweaks.putInt(this, UiTweaks.K_CAPSULE_ALPHA, 85 + rnd.nextInt(16))
+        UiTweaks.putInt(this, UiTweaks.K_DECOR_TYPE, rnd.nextInt(5))
+        UiTweaks.putInt(this, UiTweaks.K_DECOR_STRENGTH, 40 + rnd.nextInt(61))
+        UiTweaks.putInt(this, UiTweaks.K_VIGNETTE, listOf(0, 12, 22, 34)[rnd.nextInt(4)])
+        UiTweaks.putInt(this, UiTweaks.K_CARD_LENS, if (rnd.nextFloat() < 0.4f) 1 else 0)
         ed.apply()
         UiTweaks.reload(this)
         Toast.makeText(this, "换了一套配色，再点骰子继续", Toast.LENGTH_SHORT).show()
@@ -3535,6 +3531,7 @@ class MainActivity : AppCompatActivity() {
                 thumbTintList = android.content.res.ColorStateList.valueOf(palette.accent)
                 progressBackgroundTintList = android.content.res.ColorStateList.valueOf(palette.track)
                 splitTrack = false
+                setPadding(dpToPx(10f), dpToPx(2f), dpToPx(10f), 0)
             }
             sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) {
@@ -3564,7 +3561,8 @@ class MainActivity : AppCompatActivity() {
             setTextColor(palette.textPrimary)
         })
         tweaksPage.addView(TextView(this).apply {
-            text = "拖一下就能在下面的卡片上看到效果；离开本页时全局生效。2.0：配方 · 颜色 · 背景 · 卡片 · 排版 · 形态 · 昼夜。"
+            text = "拖一下就能在下面的卡片上看到效果；离开本页时全局生效。" +
+                (if (UiTweaks.nightOn) "当前夜间：视觉项改的是夜间套。" else "2.0：配方 · 颜色 · 背景 · 卡片 · 排版 · 形态 · 昼夜。")
             textSize = 11f
             setTextColor(palette.textSecondary)
             setPadding(0, dpToPx(4f), 0, 0)
@@ -3605,6 +3603,23 @@ class MainActivity : AppCompatActivity() {
         hs.addView(rcRow)
         recBox.addView(hs)
         tweakButton(recBox, "🎲 配色骰子 · 随机一套和谐配色") { rollDice() }
+        // 恢复默认：放在配色骰子正下方（原来沉在整页最底），点完立即重建回本页并保留滚动位置
+        val resetBtn = TextView(this).apply {
+            text = "恢复默认外观"
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            setTextColor(palette.dangerText)
+            background = roundedGlass(palette.dangerBg, 12f)
+            setPadding(dpToPx(12f), dpToPx(9f), dpToPx(12f), dpToPx(9f))
+            setOnClickListener {
+                UiTweaks.reset(this@MainActivity)
+                Toast.makeText(this@MainActivity, "已恢复默认外观", Toast.LENGTH_SHORT).show()
+                applyTweaksRecreate()
+            }
+        }
+        recBox.addView(resetBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dpToPx(8f); bottomMargin = dpToPx(4f) })
         tweakButton(recBox, "＋ 把当前外观存为我的配方（长按可删除）") { saveCurrentRecipe() }
         tweakHint(recBox, "配方 = 主题色 + 副色 + 背景 + 光晕 + 卡片 + 纹理 + 胶囊等全部微调参数打包；点一套整套换，之后还能继续微调。")
 
@@ -3685,133 +3700,137 @@ class MainActivity : AppCompatActivity() {
             val ed = prefs.edit()
             if (on) ed.putString(UiTweaks.K_BG_CUSTOM, "#F3F5F8") else ed.remove(UiTweaks.K_BG_CUSTOM)
             ed.apply()
+            // 底色走 AppTheme.current 的 palette，必须重建一次才会真正换底（预览卡也才跟着变）
+            tweaksPage.post { applyTweaksRecreate() }
         }
         tweakColorRow(bgBox, "底色", UiTweaks.K_BG_CUSTOM, "#F3F5F8", recreate = true)
         tweakSwitch(bgBox, preview, "渐变背景", UiTweaks.K_BG_GRAD_ON, false)
         tweakColorRow(bgBox, "渐变起色", UiTweaks.K_BG_GRAD1, "#F3F5F8", recreate = true)
         tweakColorRow(bgBox, "渐变止色", UiTweaks.K_BG_GRAD2, "#E2EAF5", recreate = true)
-        tweakSlider(bgBox, preview, "渐变角度", 0, 360, prefs.getInt(UiTweaks.K_BG_GRAD_ANGLE, 135), { "$it°" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_BG_GRAD_ANGLE, v).apply()
+        tweakSlider(bgBox, preview, "渐变角度", 0, 360, UiTweaks.getInt(this@MainActivity, UiTweaks.K_BG_GRAD_ANGLE, 135), { "$it°" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_BG_GRAD_ANGLE, v)
         }
         tweakHint(bgBox, "背景图片增强（先在 设置 → 背景 → 自定义图片… 选图；松开滑杆即重建预览）")
-        tweakSlider(bgBox, preview, "图片模糊", 0, 40, prefs.getInt(UiTweaks.K_IMG_BLUR, 0), { if (it == 0) "关" else "$it px" },
-            onValue = { v -> prefs.edit().putInt(UiTweaks.K_IMG_BLUR, v).apply() }, onRelease = { applyTweaksRecreate() })
-        tweakSlider(bgBox, preview, "图片亮度", 60, 140, prefs.getInt(UiTweaks.K_IMG_BRIGHT, 100), { "$it%" },
-            onValue = { v -> prefs.edit().putInt(UiTweaks.K_IMG_BRIGHT, v).apply() }, onRelease = { applyTweaksRecreate() })
-        tweakSlider(bgBox, preview, "图片压暗", 0, 70, prefs.getInt(UiTweaks.K_IMG_DARKEN, 0), { "$it%" },
-            onValue = { v -> prefs.edit().putInt(UiTweaks.K_IMG_DARKEN, v).apply() }, onRelease = { applyTweaksRecreate() })
-        tweakSlider(bgBox, preview, "图片饱和度", 0, 160, prefs.getInt(UiTweaks.K_IMG_SAT, 100), { "$it%" },
-            onValue = { v -> prefs.edit().putInt(UiTweaks.K_IMG_SAT, v).apply() }, onRelease = { applyTweaksRecreate() })
-        tweakSlider(bgBox, preview, "图片缩放", 100, 160, prefs.getInt(UiTweaks.K_IMG_SCALE, 100), { "$it%" },
-            onValue = { v -> prefs.edit().putInt(UiTweaks.K_IMG_SCALE, v).apply() }, onRelease = { applyTweaksRecreate() })
-        tweakSlider(bgBox, preview, "光晕强度（渗色）", 0, 160, prefs.getInt(UiTweaks.K_BG_GLOW, UiTweaks.DEF_BG_GLOW), { if (it == 0) "关闭" else "$it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_BG_GLOW, v).apply()
+        tweakSlider(bgBox, preview, "图片模糊", 0, 40, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_BLUR, 0), { if (it == 0) "关" else "$it px" },
+            onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_BLUR, v) }, onRelease = { applyTweaksRecreate() })
+        tweakSlider(bgBox, preview, "图片亮度", 60, 140, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_BRIGHT, 100), { "$it%" },
+            onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_BRIGHT, v) }, onRelease = { applyTweaksRecreate() })
+        tweakSlider(bgBox, preview, "图片压暗", 0, 70, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_DARKEN, 0), { "$it%" },
+            onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_DARKEN, v) }, onRelease = { applyTweaksRecreate() })
+        tweakSlider(bgBox, preview, "图片饱和度", 0, 160, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_SAT, 100), { "$it%" },
+            onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_SAT, v) }, onRelease = { applyTweaksRecreate() })
+        tweakSlider(bgBox, preview, "图片缩放", 100, 160, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_SCALE, 100), { "$it%" },
+            onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_SCALE, v) }, onRelease = { applyTweaksRecreate() })
+        tweakSlider(bgBox, preview, "光晕强度（渗色）", 0, 160, UiTweaks.getInt(this@MainActivity, UiTweaks.K_BG_GLOW, UiTweaks.DEF_BG_GLOW), { if (it == 0) "关闭" else "$it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_BG_GLOW, v)
         }
-        tweakSlider(bgBox, preview, "光晕数量", 2, 6, prefs.getInt(UiTweaks.K_GLOW_COUNT, 4), { "$it 团" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_GLOW_COUNT, v).apply()
+        tweakSlider(bgBox, preview, "光晕数量", 2, 6, UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_COUNT, 4), { "$it 团" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_COUNT, v)
         }
-        tweakSegmentWide(bgBox, preview, "光晕布局", listOf("默认", "四角", "顶部", "底部", "环绕"), prefs.getInt(UiTweaks.K_GLOW_LAYOUT, 0)) { which ->
-            prefs.edit().putInt(UiTweaks.K_GLOW_LAYOUT, which).apply()
+        tweakSegmentWide(bgBox, preview, "光晕布局", listOf("默认", "四角", "顶部", "底部", "环绕"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_LAYOUT, 0)) { which ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_LAYOUT, which)
         }
-        tweakSlider(bgBox, preview, "光晕大小", 50, 150, prefs.getInt(UiTweaks.K_GLOW_SIZE, 100), { "$it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_GLOW_SIZE, v).apply()
+        tweakSlider(bgBox, preview, "光晕大小", 50, 150, UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_SIZE, 100), { "$it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_SIZE, v)
         }
-        tweakSlider(bgBox, preview, "流动速度", 0, 100, prefs.getInt(UiTweaks.K_GLOW_SPEED, 0), { if (it == 0) "静止" else "$it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_GLOW_SPEED, v).apply()
+        tweakSlider(bgBox, preview, "流动速度", 0, 100, UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_SPEED, 0), { if (it == 0) "静止" else "$it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_SPEED, v)
         }
         tweakSwitch(bgBox, preview, "背景装饰", UiTweaks.K_BG_DECOR, true)
-        tweakSegmentWide(bgBox, preview, "装饰纹理", listOf("噪点", "网格", "点阵", "布纹", "纸纹"), prefs.getInt(UiTweaks.K_DECOR_TYPE, 0)) { which ->
-            prefs.edit().putInt(UiTweaks.K_DECOR_TYPE, which).apply()
+        tweakSegmentWide(bgBox, preview, "装饰纹理", listOf("噪点", "网格", "点阵", "布纹", "纸纹"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_DECOR_TYPE, 0)) { which ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_DECOR_TYPE, which)
         }
-        tweakSlider(bgBox, preview, "纹理强度", 0, 100, prefs.getInt(UiTweaks.K_DECOR_STRENGTH, 100), { "$it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_DECOR_STRENGTH, v).apply()
+        tweakSlider(bgBox, preview, "纹理强度", 0, 100, UiTweaks.getInt(this@MainActivity, UiTweaks.K_DECOR_STRENGTH, 100), { "$it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_DECOR_STRENGTH, v)
         }
-        tweakSlider(bgBox, preview, "暗角", 0, 80, prefs.getInt(UiTweaks.K_VIGNETTE, 0), { if (it == 0) "无" else "$it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_VIGNETTE, v).apply()
+        tweakSlider(bgBox, preview, "暗角", 0, 80, UiTweaks.getInt(this@MainActivity, UiTweaks.K_VIGNETTE, 0), { if (it == 0) "无" else "$it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_VIGNETTE, v)
         }
 
         // ============ C · 卡片与胶囊 ============
         val cardBox = tweakGroupBox("卡片与胶囊")
         tweakSlider(cardBox, preview, "卡片圆角", 6, 32,
-            prefs.getInt(UiTweaks.K_CARD_RADIUS, UiTweaks.DEF_CARD_RADIUS.toInt()), { "$it dp" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_CARD_RADIUS, v).apply()
+            UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_RADIUS, UiTweaks.DEF_CARD_RADIUS.toInt()), { "$it dp" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_RADIUS, v)
         }
         tweakSlider(cardBox, preview, "卡片阴影", 0, 180,
-            prefs.getInt(UiTweaks.K_CARD_SHADOW, UiTweaks.DEF_CARD_SHADOW), { if (it == 0) "无" else "$it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_CARD_SHADOW, v).apply()
+            UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_SHADOW, UiTweaks.DEF_CARD_SHADOW), { if (it == 0) "无" else "$it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_SHADOW, v)
         }
         tweakSlider(cardBox, preview, "卡片描边", 0, 30,
-            prefs.getInt(UiTweaks.K_CARD_STROKE, UiTweaks.DEF_CARD_STROKE),
+            UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_STROKE, UiTweaks.DEF_CARD_STROKE),
             { if (it == 0) "无" else String.format(java.util.Locale.US, "%.1f px", it / 10f) }) { v ->
-            prefs.edit().putInt(UiTweaks.K_CARD_STROKE, v).apply()
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_STROKE, v)
         }
-        tweakSlider(cardBox, preview, "卡片透明度", 50, 100, prefs.getInt(UiTweaks.K_CARD_ALPHA, 100), { "$it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_CARD_ALPHA, v).apply()
+        tweakSlider(cardBox, preview, "卡片透明度", 50, 100, UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_ALPHA, 100), { "$it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_ALPHA, v)
         }
-        tweakSegmentWide(cardBox, preview, "卡片底色倾向", listOf("纯白", "跟背景", "沾主题"), prefs.getInt(UiTweaks.K_CARD_TINT, 0)) { which ->
-            prefs.edit().putInt(UiTweaks.K_CARD_TINT, which).apply()
+        tweakSegmentWide(cardBox, preview, "卡片底色倾向", listOf("纯白", "跟背景", "沾主题"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_TINT, 0)) { which ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_TINT, which)
         }
-        tweakSlider(cardBox, preview, "内光强度", 0, 150, prefs.getInt(UiTweaks.K_CARD_GLOSS_PCT, 100), { if (it == 0) "无" else "$it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_CARD_GLOSS_PCT, v).apply()
+        tweakSlider(cardBox, preview, "内光强度", 0, 150, UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_GLOSS_PCT, 100), { if (it == 0) "无" else "$it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_GLOSS_PCT, v)
         }
-        tweakSegment(cardBox, preview, "描边颜色来源", listOf("中性", "主题色"), prefs.getInt(UiTweaks.K_STROKE_SRC, 0).coerceIn(0, 1)) { which ->
-            prefs.edit().putInt(UiTweaks.K_STROKE_SRC, which).apply()
+        tweakSegment(cardBox, preview, "描边颜色来源", listOf("中性", "主题色"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_STROKE_SRC, 0).coerceIn(0, 1)) { which ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_STROKE_SRC, which)
         }
-        tweakSlider(cardBox, preview, "轨道 / 淡底透明度", 20, 100, prefs.getInt(UiTweaks.K_TRACK_ALPHA, 100), { "$it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_TRACK_ALPHA, v).apply()
+        tweakSlider(cardBox, preview, "轨道 / 淡底透明度", 20, 100, UiTweaks.getInt(this@MainActivity, UiTweaks.K_TRACK_ALPHA, 100), { "$it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_TRACK_ALPHA, v)
         }
         tweakSlider(cardBox, preview, "胶囊模糊", 0, 100,
-            prefs.getInt(UiTweaks.K_CAPSULE_BLUR, UiTweaks.DEF_CAPSULE_BLUR), { if (it == 0) "通透" else "磨砂 $it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_CAPSULE_BLUR, v).apply()
+            UiTweaks.getInt(this@MainActivity, UiTweaks.K_CAPSULE_BLUR, UiTweaks.DEF_CAPSULE_BLUR), { if (it == 0) "通透" else "磨砂 $it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CAPSULE_BLUR, v)
         }
         tweakSlider(cardBox, preview, "胶囊圆角", 6, 34,
-            prefs.getInt(UiTweaks.K_CAPSULE_RADIUS, UiTweaks.DEF_CAPSULE_RADIUS.toInt()), { "$it dp" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_CAPSULE_RADIUS, v).apply()
+            UiTweaks.getInt(this@MainActivity, UiTweaks.K_CAPSULE_RADIUS, UiTweaks.DEF_CAPSULE_RADIUS.toInt()), { "$it dp" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CAPSULE_RADIUS, v)
         }
         tweakSlider(cardBox, preview, "胶囊透明度", 40, 100,
-            prefs.getInt(UiTweaks.K_CAPSULE_ALPHA, UiTweaks.DEF_CAPSULE_ALPHA), { "$it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_CAPSULE_ALPHA, v).apply()
+            UiTweaks.getInt(this@MainActivity, UiTweaks.K_CAPSULE_ALPHA, UiTweaks.DEF_CAPSULE_ALPHA), { "$it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CAPSULE_ALPHA, v)
         }
 
         // ============ D · 排版与密度 ============
         val typeBox = tweakGroupBox("排版与密度")
         tweakSegmentWide(typeBox, preview, "全局字号", listOf("0.9×", "1.0×", "1.1×", "1.15×"),
-            listOf(90, 100, 110, 115).indexOf(prefs.getInt(UiTweaks.K_FONT_SCALE, 100)).coerceAtLeast(0)) { which ->
-            prefs.edit().putInt(UiTweaks.K_FONT_SCALE, listOf(90, 100, 110, 115)[which]).apply()
+            listOf(90, 100, 110, 115).indexOf(UiTweaks.getInt(this@MainActivity, UiTweaks.K_FONT_SCALE, 100)).coerceAtLeast(0)) { which ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_FONT_SCALE, listOf(90, 100, 110, 115)[which])
+            // 字号通过 attachBaseContext 生效，必须重建 Activity；重建后停在微调页原滚动位置
+            tweaksPage.post { applyTweaksRecreate() }
         }
         tweakSegment(typeBox, preview, "数字字重", listOf("细", "中", "粗"),
-            when (prefs.getInt(UiTweaks.K_DIGITS_WEIGHT, 300)) { 400 -> 1; 700 -> 2; else -> 0 }) { which ->
-            prefs.edit().putInt(UiTweaks.K_DIGITS_WEIGHT, listOf(300, 400, 700)[which]).apply()
+            when (UiTweaks.getInt(this@MainActivity, UiTweaks.K_DIGITS_WEIGHT, 300)) { 400 -> 1; 700 -> 2; else -> 0 }) { which ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_DIGITS_WEIGHT, listOf(300, 400, 700)[which])
         }
         tweakSwitch(typeBox, preview, "数字等宽", UiTweaks.K_DIGITS_MONO, false)
-        tweakSegmentWide(typeBox, preview, "列表密度", listOf("紧凑", "标准", "舒适"), prefs.getInt(UiTweaks.K_DENSITY, 1).coerceIn(0, 2)) { which ->
-            prefs.edit().putInt(UiTweaks.K_DENSITY, which).apply()
+        tweakSegmentWide(typeBox, preview, "列表密度", listOf("紧凑", "标准", "舒适"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_DENSITY, 1).coerceIn(0, 2)) { which ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_DENSITY, which)
         }
-        tweakHint(typeBox, "字号 + 密度在离开本页重建界面后对全 App 生效（预览卡即时可见）；数字字重作用于首页大数字。")
+        tweakHint(typeBox, "字号选完立即重建生效并停在原位置；横向调整会在离开本页重建后对全 App 生效；数字字重/等宽对首页大数字与预览卡即时生效。")
 
         // ============ E · 形态 ============
         val formBox = tweakGroupBox("形态")
         tweakSwitch(formBox, preview, "状态卡跟随胶囊", UiTweaks.K_STATUS_LINK, false)
-        tweakSegmentWide(formBox, preview, "底部导航", listOf("完整文字", "仅选中项"), prefs.getInt(UiTweaks.K_NAV_STYLE, 0).coerceIn(0, 1)) { which ->
-            prefs.edit().putInt(UiTweaks.K_NAV_STYLE, which).apply()
+        tweakSegmentWide(formBox, preview, "底部导航", listOf("完整文字", "仅选中项"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_NAV_STYLE, 0).coerceIn(0, 1)) { which ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_NAV_STYLE, which)
         }
-        tweakSlider(formBox, preview, "图标圆角", 0, 50, prefs.getInt(UiTweaks.K_ICON_RADIUS, 0), { if (it == 0) "直角" else "$it%" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_ICON_RADIUS, v).apply()
+        tweakSlider(formBox, preview, "图标圆角", 0, 50, UiTweaks.getInt(this@MainActivity, UiTweaks.K_ICON_RADIUS, 0), { if (it == 0) "直角" else "$it%" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_ICON_RADIUS, v)
         }
-        tweakSlider(formBox, preview, "图标间距", 0, 12, prefs.getInt(UiTweaks.K_ICON_GAP, 0), { "$it dp" }) { v ->
-            prefs.edit().putInt(UiTweaks.K_ICON_GAP, v).apply()
+        tweakSlider(formBox, preview, "图标间距", 0, 12, UiTweaks.getInt(this@MainActivity, UiTweaks.K_ICON_GAP, 0), { "$it dp" }) { v ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_ICON_GAP, v)
         }
         tweakHint(formBox, "状态卡 = 通知栏/桌面的状态小卡；导航「仅选中项」未选中的只剩小圆点（看预览卡底栏）；图标圆角/间距作用于 App 内应用图标（退出本页后生效）。")
 
         // ============ 动效与触感 ============
         val motion = tweakGroupBox("动效与触感")
         tweakSegment(motion, preview, "卡面纹理", listOf("无", "光束"),
-            prefs.getInt(UiTweaks.K_CARD_LENS, 0).coerceIn(0, 1)) { which ->
-            prefs.edit().putInt(UiTweaks.K_CARD_LENS, which).apply()
+            UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_LENS, 0).coerceIn(0, 1)) { which ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_LENS, which)
         }
         tweakSegment(motion, preview, "动效强度", listOf("跟随系统", "精简", "标准", "丰富"),
-            prefs.getInt(UiTweaks.K_MOTION_LEVEL, UiTweaks.DEF_MOTION_LEVEL).coerceIn(0, 3)) { which ->
-            prefs.edit().putInt(UiTweaks.K_MOTION_LEVEL, which).apply()
+            UiTweaks.getInt(this@MainActivity, UiTweaks.K_MOTION_LEVEL, UiTweaks.DEF_MOTION_LEVEL).coerceIn(0, 3)) { which ->
+            UiTweaks.putInt(this@MainActivity, UiTweaks.K_MOTION_LEVEL, which)
         }
         tweakSwitch(motion, preview, "卡面立体感", UiTweaks.K_CARD_3D, true)
         tweakSwitch(motion, preview, "卡面光泽", UiTweaks.K_CARD_GLOSS, true)
@@ -3845,33 +3864,18 @@ class MainActivity : AppCompatActivity() {
         // ============ F · 昼夜两套 ============
         val nightBox = tweakGroupBox("昼夜两套")
         tweakSwitch(nightBox, preview, "夜间单独微调", UiTweaks.K_NIGHT, false)
-        tweakHint(nightBox, "打开后，黑夜 / 跟随系统夜间会读另一套视觉微调（tw_night_*）；没单独设过的项沿用白天。主题色 / 背景预设仍共用。")
-        if (prefs.getBoolean(UiTweaks.K_NIGHT, false)) {
-            tweakButton(nightBox, "把当前这套微调存为夜间套") {
+        tweakHint(
+            nightBox,
+            if (UiTweaks.nightOn) "当前是夜间主题：视觉类参数（卡片与胶囊 / 光晕与纹理 / 动效）改的是夜间套；主题色、自定义底色、排版、形态仍白天夜间共用。切回白天后编辑的是白天套。"
+            else "打开后，夜间使用另一套视觉微调，没单独设过的项沿用白天。切到夜间主题后，在微调页改视觉类滑杆会写进夜间套；主题色、自定义底色、排版、形态仍共用。"
+        )
+        if (UiTweaks.getBool(this@MainActivity, UiTweaks.K_NIGHT, false)) {
+            tweakButton(nightBox, "把白天这套微调复制为夜间套") {
                 UiTweaks.saveNightCopy(this)
                 rebuildTweaksKeepScroll()
-                Toast.makeText(this, "已存为夜间套", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "已把白天套复制为夜间套", Toast.LENGTH_SHORT).show()
             }
         }
-
-        // 恢复默认
-        val reset = TextView(this).apply {
-            text = "恢复默认外观"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTextColor(palette.accent)
-            background = roundedGlass(palette.accentSoft, 16f)
-            setPadding(dpToPx(14f), dpToPx(12f), dpToPx(14f), dpToPx(12f))
-            setOnClickListener {
-                UiTweaks.reset(this@MainActivity)
-                tweaksDirty = true
-                buildTweaksPage()
-                Toast.makeText(this@MainActivity, "已恢复默认外观", Toast.LENGTH_SHORT).show()
-            }
-        }
-        tweaksPage.addView(reset, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dpToPx(20f) })
 
         tweaksPage.addView(TextView(this).apply {
             text = "外观微调只随本机配置保存，不影响打开记录；「触感反馈」即原来设置里的点击震动；配方存在本机（tw_recipes），导出配置时一并带走。"
