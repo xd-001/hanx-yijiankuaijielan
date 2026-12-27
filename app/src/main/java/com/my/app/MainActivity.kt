@@ -276,6 +276,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         CrashLog.install(this)
+        ExitLog.collect(this)
         // 打开 App 也是一次唤醒机会：杀掉后用户点进来，顺手把服务拉起来
         runCatching { NotifyCore.ensureRunning(this) }
         super.onCreate(savedInstanceState)
@@ -2353,7 +2354,11 @@ class MainActivity : AppCompatActivity() {
         }
         val fmt = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
         val names = list.map { f ->
-            val kind = if (f.name.startsWith("crash")) "崩溃" else "异常"
+            val kind = when {
+                f.name.startsWith("crash") -> "崩溃"
+                f.name.startsWith("kill") -> "被杀"
+                else -> "异常"
+            }
             "$kind · ${fmt.format(java.util.Date(f.lastModified()))}"
         }.toTypedArray()
 
@@ -7194,6 +7199,8 @@ class QuickService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 进程刚被 STICKY / 看门狗 / 开机拉起：先补记上一条被杀记录
+        ExitLog.collect(this)
         // 【P0】用户显式关过就不再重建（防止看门狗/STICKY 把它拉回来）
         if (NotifyCore.isStoppedByUser(this)) {
             stopSelf()
