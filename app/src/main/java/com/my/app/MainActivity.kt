@@ -76,6 +76,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settingsPage: LinearLayout
     private lateinit var aboutPage: LinearLayout
     private lateinit var guidePage: LinearLayout
+    private lateinit var tweaksPage: LinearLayout
+    private var tweaksDirty = false
     private lateinit var tvStatus: TextView
     private lateinit var tvStatusSub: TextView
     private lateinit var btnPower: TextView
@@ -85,6 +87,8 @@ class MainActivity : AppCompatActivity() {
     /** 统计页的档位条与来源切换：果冻滑块分段控件（JellySegments） */
     private lateinit var segRanges: JellySegments
     private lateinit var segSource: JellySegments
+    /** 第二屏顶部也放一份来源筛选（合计/通知栏/桌面），和首屏 segSource 双向同步 */
+    private lateinit var segSource2: JellySegments
     /** 第二屏折线图上的时间档（和首屏档位条同款、双向同步） */
     private lateinit var segChartRange: JellySegments
     private lateinit var rankContainer: LinearLayout
@@ -277,8 +281,14 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         CrashLog.install(this)
         ExitLog.collect(this)
+        // 自动清理低频应用（开了才跑，内部每天最多一次）。放在读 selected_apps 之前，读到的就是清理后的列表
+        val autoPruned = runCatching { AutoPrune.maybeRun(this) }.getOrDefault(emptyList())
         // 打开 App 也是一次唤醒机会：杀掉后用户点进来，顺手把服务拉起来
         runCatching { NotifyCore.ensureRunning(this) }
+        if (autoPruned.isNotEmpty()) {
+            runCatching { NotifyCore.refreshNotification(this) }
+            runCatching { WidgetUpdater.refreshAll(this) }
+        }
         super.onCreate(savedInstanceState)
         // 进程被系统回收后重建：恢复目标从 Bundle 读，不只依赖进程内静态字段
         if (savedInstanceState != null) {
@@ -286,7 +296,14 @@ class MainActivity : AppCompatActivity() {
             restoreScrollY = savedInstanceState.getInt("dsh_restore_scroll", 0)
             restoreHomeItem = savedInstanceState.getInt("dsh_restore_home_item", -1)
         }
+        // 从外观微调离开触发的重建：强制落到目标页且不沿用微调页的滚动位置
+        if (UiTweaks.forcePage >= 0) {
+            restorePageIndex = UiTweaks.forcePage
+            restoreScrollY = UiTweaks.forceScrollY
+            UiTweaks.forcePage = -1
+        }
         // glassify：卡片改半透明，透出底层的渐变底板和光斑（毛玻璃观感）
+        UiTweaks.reload(this)
         palette = AppTheme.current(this).glassify()
         // recreate 的空窗期露出的是窗口底色 —— 默认白，切夜间时会"白→突然黑"。
         // 把底色染成当前主题的背景色，空窗就是平滑的。
@@ -411,6 +428,7 @@ class MainActivity : AppCompatActivity() {
         desktopPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, pageBottomPad) }
         aboutPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, 110) }
         guidePage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, 110) }
+        tweaksPage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 32, 40, pageBottomPad) }
 
         // 【2.0】每页各自一条滚动，重叠摆放：
         // 拖动时相邻页能真正并排出现，而不是被纵向堆叠挤成一片黑
@@ -424,6 +442,7 @@ class MainActivity : AppCompatActivity() {
         pageScrolls[settingsPage] = attachPage(settingsPage, visible = false)
         pageScrolls[aboutPage] = attachPage(aboutPage, visible = false)
         pageScrolls[guidePage] = attachPage(guidePage, visible = false)
+        pageScrolls[tweaksPage] = attachPage(tweaksPage, visible = false)
         rootScroll = pageScrolls[homePage]!!
 
         rootFrame = FrameLayout(this)
@@ -676,6 +695,10 @@ class MainActivity : AppCompatActivity() {
     /** 重建 Activity 后回到原来的页面与滚动位置；不这么做，改个主题就被弹回主页 */
     /** 主题切换专用：截旧屏盖住 → 重建（空窗被盖住）→ 新界面就绪后旧屏淡出 */
     private fun fadeRecreate() {
+        if (UiTweaks.motionScale <= 0.01f) {
+            recreateKeepingPage()
+            return
+        }
         ThemeCrossfade.capture(this)
         recreateKeepingPage()
     }
@@ -687,10 +710,28 @@ class MainActivity : AppCompatActivity() {
         recreate()
     }
 
+    private fun pageIndexFor(page: View): Int = when (page) {
+        appsPage -> 1
+        settingsPage, tweaksPage -> 2
+        aboutPage -> 3
+        guidePage -> 4
+        desktopPage -> 5
+        else -> 0
+    }
+
     private fun showPage(page: View) {
+        // 从外观微调离开时如果动过滑杆：重建一次让全局（背景/卡片/导航）都按新参数重画，
+        // 并把目标页带给重建后的 Activity，观感上就是直接切过去了。
+        if (currentPageView === tweaksPage && page !== tweaksPage && tweaksDirty) {
+            tweaksDirty = false
+            UiTweaks.forcePage = pageIndexFor(page)
+            UiTweaks.forceScrollY = 0
+            fadeRecreate()
+            return
+        }
         currentPageIndex = when (page) {
             appsPage -> 1
-            settingsPage -> 2
+            settingsPage, tweaksPage -> 2
             aboutPage -> 3
             guidePage -> 4
             desktopPage -> 5
@@ -715,6 +756,7 @@ class MainActivity : AppCompatActivity() {
         if (page === desktopPage) buildDesktopPage()
         if (page === aboutPage) buildAboutPage()
         if (page === guidePage) buildGuidePage()
+        if (page === tweaksPage) buildTweaksPage()
         if (::statusFloat.isInitialized) {
             val mainPages = page === homePage || page === appsPage ||
                 page === desktopPage || page === settingsPage
@@ -995,8 +1037,8 @@ class MainActivity : AppCompatActivity() {
         val fromIdx = if (from == null) -1 else pages.indexOf(from)
         val toIdx = pages.indexOf(target)
 
-        // 二级页、同页、找不到索引：不折腾，直接切
-        if (from == null || fromIdx < 0 || toIdx < 0 || fromIdx == toIdx) {
+        // 二级页、同页、找不到索引：不折腾，直接切；关闭动画时也直接切
+        if (from == null || fromIdx < 0 || toIdx < 0 || fromIdx == toIdx || UiTweaks.motionScale <= 0.01f) {
             showPage(target)
             return
         }
@@ -1020,8 +1062,9 @@ class MainActivity : AppCompatActivity() {
         toScroll.translationX = dir * w
         toScroll.alpha = if (isClearFamily) 1f else 0.7f
 
-        toScroll.animate().translationX(0f).alpha(1f).setDuration(220).start()
-        fromScroll.animate().translationX(-dir * w).alpha(0f).setDuration(220)
+        val dur = (220f * UiTweaks.motionScale).toLong().coerceAtLeast(60L)
+        toScroll.animate().translationX(0f).alpha(1f).setDuration(dur).start()
+        fromScroll.animate().translationX(-dir * w).alpha(0f).setDuration(dur)
             .withEndAction {
                 fromScroll.visibility = View.GONE
                 fromScroll.translationX = 0f
@@ -1161,7 +1204,7 @@ class MainActivity : AppCompatActivity() {
         // 只能用 currentPageView 判断，否则永远命中第一个分支，返回键就再也退不出去了
         val cur = currentPageView
         when (cur) {
-            aboutPage, guidePage, appsPage -> showPage(settingsPage)
+            aboutPage, guidePage, appsPage, tweaksPage -> showPage(settingsPage)
             desktopPage -> showPage(homePage)
             settingsPage -> showPage(homePage)
             else -> super.onBackPressed()
@@ -1349,7 +1392,7 @@ class MainActivity : AppCompatActivity() {
         val base = palette.bg
         // app-craft-pro V3：四极光学散景。先让玻璃背后有光可折，再谈通透。
         if (isProStyle) {
-            return object : View(this) {
+            return attachBgLive(object : View(this) {
                 override fun onDraw(canvas: Canvas) {
                     val w = width.toFloat()
                     val h = height.toFloat()
@@ -1357,7 +1400,14 @@ class MainActivity : AppCompatActivity() {
                     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
                     val proDark = palette.isDark
                     canvas.drawColor(Color.parseColor(if (proDark) "#0A0D12" else "#DCE7F5"))
-                    fun field(cx: Float, cy: Float, rx: Float, ry: Float, color: Int, peak: Int) {
+                    val ph = UiTweaks.bgPhase * Math.PI.toFloat() * 2f
+                    val dx = kotlin.math.sin(ph) * w * 0.05f
+                    val dy = kotlin.math.cos(ph) * h * 0.04f
+                    fun field(cx0: Float, cy0: Float, rx: Float, ry: Float, color: Int, peak0: Int) {
+                        val peak = (peak0 * UiTweaks.bgGlowScale).toInt().coerceIn(0, 255)
+                        if (peak <= 0) return
+                        val cx = cx0 + dx
+                        val cy = cy0 + dy
                         canvas.save()
                         canvas.scale(1f, ry / rx, cx, cy)
                         paint.shader = RadialGradient(
@@ -1383,18 +1433,20 @@ class MainActivity : AppCompatActivity() {
                         field(w * 0.52f, h * 0.86f, w * 0.58f, h * 0.60f, proAlt, 0x44)
                         field(w * 0.88f, h * 0.82f, w * 0.46f, h * 0.52f, 0x8A7AF8, 0x24)
                     }
-                    paint.shader = android.graphics.BitmapShader(
-                        grainBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT
-                    )
-                    paint.alpha = if (proDark) 3 else 4
-                    canvas.drawRect(0f, 0f, w, h, paint)
+                    if (UiTweaks.bgDecor) {
+                        paint.shader = android.graphics.BitmapShader(
+                            grainBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT
+                        )
+                        paint.alpha = if (proDark) 3 else 4
+                        canvas.drawRect(0f, 0f, w, h, paint)
+                    }
                 }
-            }
+            })
         }
         // app-craft-clear V5C 自然天光底：不跟强调色走，固定极淡蓝/暖象牙/海玻璃青。
         // 这是 Z0，只做空气感；内容卡保持中性安静，不再让彩色光团透过每张卡片。
         if (isClearFamily) {
-            return object : View(this) {
+            return attachBgLive(object : View(this) {
                 override fun onDraw(canvas: Canvas) {
                     val w = width.toFloat()
                     val h = height.toFloat()
@@ -1407,7 +1459,14 @@ class MainActivity : AppCompatActivity() {
                         if (clearDark) Color.parseColor("#0C1016")
                         else if (clearDay) Color.parseColor("#EEF3F8") else palette.bg
                     )
-                    fun sky(cx: Float, cy: Float, rx: Float, ry: Float, color: Int, peak: Int) {
+                    val ph = UiTweaks.bgPhase * Math.PI.toFloat() * 2f
+                    val dx = kotlin.math.sin(ph) * w * 0.05f
+                    val dy = kotlin.math.cos(ph) * h * 0.04f
+                    fun sky(cx0: Float, cy0: Float, rx: Float, ry: Float, color: Int, peak0: Int) {
+                        val peak = (peak0 * UiTweaks.bgGlowScale).toInt().coerceIn(0, 255)
+                        if (peak <= 0) return
+                        val cx = cx0 + dx
+                        val cy = cy0 + dy
                         canvas.save()
                         canvas.scale(1f, ry / rx, cx, cy)
                         paint.shader = RadialGradient(
@@ -1434,13 +1493,15 @@ class MainActivity : AppCompatActivity() {
                         sky(w * 0.84f, h * 0.92f, w * 0.68f, h * 0.40f, 0x70AEEA, (0x45 * k).toInt())
                     }
                     // V5C：1.8% 细纸纹颗粒，消掉纯渐变的塑料平滑感
-                    paint.shader = android.graphics.BitmapShader(
-                        grainBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT
-                    )
-                    paint.alpha = if (clearDark) 3 else 5
-                    canvas.drawRect(0f, 0f, w, h, paint)
+                    if (UiTweaks.bgDecor) {
+                        paint.shader = android.graphics.BitmapShader(
+                            grainBitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT
+                        )
+                        paint.alpha = if (clearDark) 3 else 5
+                        canvas.drawRect(0f, 0f, w, h, paint)
+                    }
                 }
-            }
+            })
         }
         // ── 主题色光团（「玻璃背后的光」，app-craft-pro 干货 1）──
         // 参考图那种「通透柔雾」的本质是 backdrop blur 把光团模糊了。
@@ -1459,15 +1520,20 @@ class MainActivity : AppCompatActivity() {
         )
         val bg = object : View(this) {
             // 三层叠加画一团柔光：cx,cy 中心；r 最大半径；color 光色；peak 中心峰值 alpha
-            fun glow(canvas: Canvas, paint: Paint, cx: Float, cy: Float, r: Float, color: Int, peak: Int) {
+            fun glow(canvas: Canvas, paint: Paint, cx: Float, cy: Float, r: Float, color: Int, peak0: Int) {
+                val peak = (peak0 * UiTweaks.bgGlowScale).toInt().coerceIn(0, 255)
+                if (peak <= 0) return
+                val ph = UiTweaks.bgPhase * Math.PI.toFloat() * 2f
+                val gx = cx + kotlin.math.sin(ph) * width * 0.05f
+                val gy = cy + kotlin.math.cos(ph) * height * 0.04f
                 // 内层：小半径、亮（中心）
-                paint.shader = RadialGradient(cx, cy, r * 0.30f, alphaOf(color, peak), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                paint.shader = RadialGradient(gx, gy, r * 0.30f, alphaOf(color, peak), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
                 // 中层：中半径、半亮
-                paint.shader = RadialGradient(cx, cy, r * 0.62f, alphaOf(color, (peak * 0.55f).toInt()), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                paint.shader = RadialGradient(gx, gy, r * 0.62f, alphaOf(color, (peak * 0.55f).toInt()), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
                 // 外层：大半径、极淡（柔雾的「尾巴」）
-                paint.shader = RadialGradient(cx, cy, r, alphaOf(color, (peak * 0.22f).toInt()), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+                paint.shader = RadialGradient(gx, gy, r, alphaOf(color, (peak * 0.22f).toInt()), Color.TRANSPARENT, Shader.TileMode.CLAMP)
                 canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
             }
             override fun onDraw(canvas: Canvas) {
@@ -1489,7 +1555,30 @@ class MainActivity : AppCompatActivity() {
                 glow(canvas, paint, w * 0.50f, h * 1.00f, diag * 0.78f, glowCool, if (dark) 0x30 else 0x46)
             }
         }
-        return bg
+        return attachBgLive(bg)
+    }
+
+    /** 动态背景：低帧率（约 12fps）缓慢漂移光斑；不可见/离窗即停，省电 */
+    private fun attachBgLive(v: View): View {
+        if (!UiTweaks.bgLive) return v
+        val tick = object : Runnable {
+            override fun run() {
+                if (!v.isAttachedToWindow) return
+                UiTweaks.bgPhase = (UiTweaks.bgPhase + 0.012f) % 1f
+                v.invalidate()
+                v.postDelayed(this, 80)
+            }
+        }
+        v.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+                view.removeCallbacks(tick)
+                view.postDelayed(tick, 80)
+            }
+            override fun onViewDetachedFromWindow(view: View) {
+                view.removeCallbacks(tick)
+            }
+        })
+        return v
     }
 
     /**
@@ -1498,27 +1587,42 @@ class MainActivity : AppCompatActivity() {
      * 浓度压在很低的水位 —— 彩色影调浓会显脏，这里只求"浮"不求"重"。
      */
     private fun applyCardShadow(v: View, elevationDp: Float = 6f, tint: Int? = null) {
-        v.elevation = dpToPx(elevationDp).toFloat()
+        val s = UiTweaks.cardShadowScale
+        if (s <= 0.001f) {
+            v.elevation = 0f
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                v.outlineAmbientShadowColor = Color.TRANSPARENT
+                v.outlineSpotShadowColor = Color.TRANSPARENT
+            }
+            return
+        }
+        v.elevation = dpToPx(elevationDp * s).toFloat()
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             // 彩色焦散底影（app-craft-pro 的 --glass-caustic-*）：
             // 阴影核里透出一抹与强调色同色系的淡彩光，替代死灰阴影，卡片像水晶一样浮起来。
             // 主阴影(ambient)染 accent 色，副阴影(spot)染 accentSoft 同色系，浓度压在很轻的水位。
             val c = tint ?: palette.accent
-            v.outlineAmbientShadowColor = alphaOf(c, 0x2E)   // 淡彩主影
-            v.outlineSpotShadowColor = alphaOf(c, 0x20)      // 淡彩副影
+            v.outlineAmbientShadowColor = alphaOf(c, (0x2E * s).toInt().coerceIn(0, 255))   // 淡彩主影
+            v.outlineSpotShadowColor = alphaOf(c, (0x20 * s).toInt().coerceIn(0, 255))      // 淡彩副影
         }
     }
 
     private fun roundedBg(color: Int, radiusDp: Float, strokeColor: Int? = null): android.graphics.drawable.GradientDrawable =
         android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = dpToPx(radiusDp).toFloat()
+            cornerRadius = dpToPx(UiTweaks.radiusFor(radiusDp)).toFloat()
             setColor(color)
             // Z1 阅读卡要求「微暗边」而非均匀亮边：暗边在浅底上像纸片的投影缝，
             // 亮边只会让卡片像反光塑料。深色下微亮边保一点分隔。
-            setStroke(dpToPx(1f), strokeColor ?: alphaOf(
-                if (palette.isDark) Color.WHITE else Color.parseColor("#102844"),
-                if (palette.isDark) 0x14 else 0x12
-            ))
+            val strokePx = UiTweaks.cardStrokePx
+            if (strokePx > 0.01f) {
+                setStroke(
+                    kotlin.math.max(1, kotlin.math.round(strokePx).toInt()),
+                    strokeColor ?: alphaOf(
+                        if (palette.isDark) Color.WHITE else Color.parseColor("#102844"),
+                        if (palette.isDark) 0x14 else 0x12
+                    )
+                )
+            }
         }
 
     /**
@@ -1531,11 +1635,17 @@ class MainActivity : AppCompatActivity() {
         rimTop: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x30 else 0xF0),
         rimLeft: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x1E else 0xD0)
     ): android.graphics.drawable.Drawable {
+        val rad = UiTweaks.capsuleRadiusFor(radiusDp)
+        val fill = UiTweaks.scaleAlpha(
+            UiTweaks.frostColor(color, palette.isDark, UiTweaks.capsuleFrost),
+            UiTweaks.capsuleAlpha
+        )
         val base = android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = dpToPx(radiusDp).toFloat()
-            setColor(color)
+            cornerRadius = dpToPx(rad).toFloat()
+            setColor(fill)
         }
-        val rim = LiquidRim(dpToPx(radiusDp).toFloat(), dpToPx(1f).toFloat(), rimTop, rimLeft)
+        if (!UiTweaks.card3d || !UiTweaks.cardGloss) return base
+        val rim = LiquidRim(dpToPx(rad).toFloat(), dpToPx(1f).toFloat(), rimTop, rimLeft)
         return android.graphics.drawable.LayerDrawable(arrayOf(base, rim))
     }
 
@@ -1553,31 +1663,41 @@ class MainActivity : AppCompatActivity() {
         rimTop: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x30 else 0xFF),
         rimLeft: Int = alphaOf(Color.WHITE, if (palette.isDark) 0x1E else 0xD8)
     ): android.graphics.drawable.Drawable {
+        val tweakRadPx = dpToPx(UiTweaks.radiusFor(radiusDp)).toFloat()
+        val strokePx = UiTweaks.cardStrokePx
         if (isProStyle) {
             // Pro：清透棱镜玻璃（浅色 68→32→56%，Obsidian Mica 深色），不是 Clear 的安静纸面
-            return ProGlassDrawable(dpToPx(radiusDp).toFloat(), palette.isDark, strokePx = dpToPx(1.4f).toFloat())
+            return ProGlassDrawable(tweakRadPx, palette.isDark, strokePx = strokePx)
         }
         if (isClearFamily) {
             // Z1 安静阅读卡：半透明纸面 + 与 Hero 同源但更克制的主题色内光
-            return ClearCardDrawable(dpToPx(radiusDp).toFloat(), palette.accent, palette.isDark, palette.card)
+            return ClearCardDrawable(tweakRadPx, palette.accent, palette.isDark, palette.card, strokePx)
         }
         // 玻璃底：半透明（浅色 ~86%），让背景的主题色光团透出来——这才是「通透」的关键。
         // 之前用不透明 0xFF，把背后的光团全挡死了，玻璃就死板、发白。
         // 中段/右下用「主题色混白」的玻璃色，光团颜色透进来后和玻璃色融合，不再发灰。
         val glassMid = mixColor(palette.accent, Color.WHITE, if (palette.isDark) 0.82f else 0.88f)
         val glassDark = mixColor(palette.accent, Color.WHITE, if (palette.isDark) 0.90f else 0.94f)
-        val base = android.graphics.drawable.GradientDrawable(
-            android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-            intArrayOf(
-                // 左上：亮白（受光面，半透明）
-                alphaOf(Color.WHITE, if (palette.isDark) 0x16 else 0xE6),
-                // 中段：主题色混白的玻璃色（半透明）
-                alphaOf(glassMid, if (palette.isDark) 0xB0 else 0xD8),
-                // 右下：更浅的玻璃色（背光面，半透明）
-                alphaOf(glassDark, if (palette.isDark) 0xC8 else 0xE6)
-            )
-        ).apply { cornerRadius = dpToPx(radiusDp).toFloat() }
-        val rim = LiquidRim(dpToPx(radiusDp).toFloat(), dpToPx(1f).toFloat(), rimTop, rimLeft)
+        val base = if (UiTweaks.card3d) {
+            android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    // 左上：亮白（受光面，半透明）
+                    alphaOf(Color.WHITE, if (palette.isDark) 0x16 else 0xE6),
+                    // 中段：主题色混白的玻璃色（半透明）
+                    alphaOf(glassMid, if (palette.isDark) 0xB0 else 0xD8),
+                    // 右下：更浅的玻璃色（背光面，半透明）
+                    alphaOf(glassDark, if (palette.isDark) 0xC8 else 0xE6)
+                )
+            ).apply { cornerRadius = tweakRadPx }
+        } else {
+            android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = tweakRadPx
+                setColor(alphaOf(glassMid, if (palette.isDark) 0xB0 else 0xD8))
+            }
+        }
+        if (!UiTweaks.card3d || !UiTweaks.cardGloss) return base
+        val rim = LiquidRim(tweakRadPx, dpToPx(1f).toFloat(), rimTop, rimLeft)
         return android.graphics.drawable.LayerDrawable(arrayOf(base, rim))
     }
 
@@ -1586,14 +1706,17 @@ class MainActivity : AppCompatActivity() {
      * V5C 无色切割版近透明，不再把内容卡的彩色渐变拿来当导航底。
      */
     private fun liquidChrome(radiusDp: Float): android.graphics.drawable.Drawable {
+        val rad = UiTweaks.capsuleRadiusFor(radiusDp)
         if (isProStyle) {
-            return ProGlassDrawable(dpToPx(radiusDp).toFloat(), palette.isDark, strokePx = dpToPx(1.25f).toFloat())
+            return ProGlassDrawable(dpToPx(rad).toFloat(), palette.isDark,
+                strokePx = UiTweaks.cardStrokePx)
         }
         if (!isClearFamily) return glassCard(radiusDp)
         // 表镜里只调一点主题色：浅色约 11%、深色约 16%，保留玻璃的通透
         val tinted = if (palette.isDark) mixColor(palette.bg, palette.accent, 0.11f)
             else mixColor(Color.WHITE, palette.accent, 0.075f)
         val fill = alphaOf(tinted, if (palette.isDark) 0xB8 else 0xBA)
+        // roundedGlass 内统一处理胶囊圆角 / 磨砂 / 透明度
         return roundedGlass(
             fill,
             radiusDp,
@@ -1721,6 +1844,8 @@ class MainActivity : AppCompatActivity() {
     private fun buildBottomNav(): View {
         val craftClear = isClearFamily
         val nav = JellySegments(this).apply {
+            val capA = UiTweaks.capsuleAlpha
+            val frost = UiTweaks.capsuleFrost
             labels = listOf("统计", "通知", "桌面", "设置")
             equalWeights = true
             outerPadDp = 5f
@@ -1728,15 +1853,23 @@ class MainActivity : AppCompatActivity() {
             vPadDp = 12f
             textSizeSp = 12.5f
             boldOn = true
-            trackColor = if (craftClear) Color.TRANSPARENT else alphaOf(palette.card, 217)
-            trackRadiusDp = 24f
-            thumbColor = if (craftClear) {
-                if (palette.isDark) Color.argb(0x1C, 255, 255, 255) else Color.argb(0xC7, 255, 255, 255)
-            } else palette.accentSoft
-            thumbRadiusDp = 20f
+            trackColor = if (craftClear) Color.TRANSPARENT else UiTweaks.scaleAlpha(
+                UiTweaks.frostColor(alphaOf(palette.card, 217), palette.isDark, frost), capA
+            )
+            trackRadiusDp = UiTweaks.capsuleRadiusFor(24f)
+            thumbColor = UiTweaks.scaleAlpha(
+                UiTweaks.frostColor(
+                    if (craftClear) {
+                        if (palette.isDark) Color.argb(0x1C, 255, 255, 255) else Color.argb(0xC7, 255, 255, 255)
+                    } else palette.accentSoft,
+                    palette.isDark, frost
+                ),
+                capA
+            )
+            thumbRadiusDp = UiTweaks.capsuleRadiusFor(20f)
             textColorOn = if (craftClear && !palette.isDark) ensureReadable(palette.accent) else palette.accent
             textColorOff = palette.textSecondary
-            rimLightAlpha = if (palette.isDark) 0 else 1
+            rimLightAlpha = if (palette.isDark || !UiTweaks.card3d || !UiTweaks.cardGloss) 0 else 1
             setSelectionImmediate(0)
             onPickChanged = { i ->
                 val page = listOf(homePage, appsPage, desktopPage, settingsPage)
@@ -2279,7 +2412,13 @@ class MainActivity : AppCompatActivity() {
     /** 等果冻滑完（230ms）再干活：重建界面/截屏要是抢在动画中间，动画就被拆了。
      *  Activity 没有 View.postDelayed，这里统一走主线程 Handler。 */
     private fun afterJelly(block: () -> Unit) {
-        uiHandler.postDelayed(block, 260)
+        val s = UiTweaks.motionScale
+        if (s <= 0.01f) {
+            // 减少动画 / 系统关闭动画：不等待过场，直接执行（保留点击反馈）
+            uiHandler.post(block)
+            return
+        }
+        uiHandler.postDelayed(block, (260f * s).toLong().coerceIn(80L, 600L))
     }
 
     /** 分段控件：两个选项就用它，别再做二级菜单（滑块带果冻滑动，见 JellySegments） */
@@ -2302,11 +2441,18 @@ class MainActivity : AppCompatActivity() {
         return JellySegments(this).apply {
             // 全胶囊：外壳圆角 = 高度的一半，滑块跟着减掉内边距，
             // 曲率天然对齐 —— 之前外壳 10、内层 8，两端会露出两道细弧
-            trackColor = palette.cardSoft
-            trackRadiusDp = 20f
-            thumbColor = palette.card
-            thumbRadiusDp = 17f
-            thumbStrokeColor = palette.divider
+            val capA = UiTweaks.capsuleAlpha
+            val frost = UiTweaks.capsuleFrost
+            trackColor = UiTweaks.scaleAlpha(
+                UiTweaks.frostColor(palette.cardSoft, palette.isDark, frost), capA
+            )
+            trackRadiusDp = UiTweaks.capsuleRadiusFor(20f)
+            thumbColor = UiTweaks.scaleAlpha(
+                UiTweaks.frostColor(palette.card, palette.isDark, frost), capA
+            )
+            thumbRadiusDp = UiTweaks.capsuleRadiusFor(17f)
+            thumbStrokeColor = if (UiTweaks.card3d) palette.divider else 0
+            rimLightAlpha = if (UiTweaks.card3d && UiTweaks.cardGloss) 1 else 0
             textColorOn = palette.textPrimary
             textColorOff = palette.textSecondary
             this.labels = texts
@@ -2731,6 +2877,286 @@ class MainActivity : AppCompatActivity() {
             .onFailure { Toast.makeText(this, "没有可用的相册", Toast.LENGTH_SHORT).show() }
     }
 
+    // ---------- 外观微调页：顶部实时预览卡 + 滑杆/开关/分段 ----------
+
+    private fun tweakGroupBox(title: String): LinearLayout {
+        tweaksPage.addView(TextView(this).apply {
+            text = title
+            textSize = 11f
+            setTextColor(palette.textSecondary)
+            setPadding(dpToPx(4f), dpToPx(16f), 0, dpToPx(6f))
+        })
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = if (isProStyle) glassCard(24f) else roundedBg(palette.card, 16f)
+            setPadding(dpToPx(14f), dpToPx(4f), dpToPx(14f), dpToPx(4f))
+        }
+        applyCardShadow(box, if (isProStyle) 7f else 3f, palette.accent)
+        tweaksPage.addView(box, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        return box
+    }
+
+    private fun tweakDivider(box: LinearLayout) {
+        if (box.childCount > 0) {
+            box.addView(View(this).apply { setBackgroundColor(palette.divider) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
+        }
+    }
+
+    private fun tweakSlider(
+        box: LinearLayout,
+        preview: TweakPreviewView,
+        title: String,
+        min: Int,
+        max: Int,
+        current: Int,
+        fmt: (Int) -> String,
+        onValue: (Int) -> Unit
+    ) {
+        tweakDivider(box)
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dpToPx(10f), 0, dpToPx(2f))
+        }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        top.addView(TextView(this).apply {
+            text = title
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val valueTv = TextView(this).apply {
+            text = fmt(current)
+            textSize = 12f
+            setTextColor(palette.textSecondary)
+        }
+        top.addView(valueTv)
+        wrap.addView(top)
+        val bar = SeekBar(this).apply {
+            this.max = (max - min).coerceAtLeast(1)
+            progress = (current - min).coerceIn(0, this.max)
+            progressTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            thumbTintList = android.content.res.ColorStateList.valueOf(palette.accent)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(palette.track)
+            splitTrack = false
+            setPadding(0, dpToPx(2f), 0, 0)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    val v = progress + min
+                    valueTv.text = fmt(v)
+                    if (fromUser) {
+                        onValue(v)
+                        UiTweaks.reload(this@MainActivity)
+                        preview.invalidate()
+                        tweaksDirty = true
+                    }
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                    tweaksDirty = true
+                }
+            })
+        }
+        wrap.addView(bar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        box.addView(wrap)
+    }
+
+    private fun tweakSwitch(
+        box: LinearLayout,
+        preview: TweakPreviewView,
+        title: String,
+        key: String,
+        default: Boolean
+    ) {
+        tweakDivider(box)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dpToPx(10f), 0, dpToPx(10f))
+        }
+        row.addView(TextView(this).apply {
+            text = title
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val sw = JellySwitch(this).apply {
+            trackOffColor = alphaOf(palette.textPrimary, 0x33)
+            trackOnColor = palette.accent
+            setCheckedImmediate(UiTweaks.prefs(this@MainActivity).getBoolean(key, default))
+            onCheckedChange = { on ->
+                UiTweaks.prefs(this@MainActivity).edit().putBoolean(key, on).apply()
+                UiTweaks.reload(this@MainActivity)
+                tweaksDirty = true
+                // 减少动画 / 动态背景会影响本页后续交互与预览，重建一下本页即可
+                preview.invalidate()
+            }
+        }
+        row.addView(sw)
+        box.addView(row)
+    }
+
+    private fun tweakSegment(
+        box: LinearLayout,
+        preview: TweakPreviewView,
+        title: String,
+        labels: List<String>,
+        current: Int,
+        onPick: (Int) -> Unit
+    ) {
+        tweakDivider(box)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dpToPx(8f), 0, dpToPx(8f))
+        }
+        row.addView(TextView(this).apply {
+            text = title
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(segmentControl(labels, current) { which ->
+            onPick(which)
+            UiTweaks.reload(this@MainActivity)
+            preview.invalidate()
+            tweaksDirty = true
+        })
+        box.addView(row)
+    }
+
+    private fun buildTweaksPage() {
+        tweaksPage.removeAllViews()
+        tweaksPage.addView(pageBack("设置") { showPage(settingsPage) })
+        tweaksPage.addView(TextView(this).apply {
+            text = "外观微调"
+            textSize = 18f
+            setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL), android.graphics.Typeface.NORMAL)
+            setTextColor(palette.textPrimary)
+        })
+        tweaksPage.addView(TextView(this).apply {
+            text = "拖一下就能在下面的卡片上看到效果；调完返回设置即全局生效。"
+            textSize = 11f
+            setTextColor(palette.textSecondary)
+            setPadding(0, dpToPx(4f), 0, 0)
+        })
+
+        val prefs = UiTweaks.prefs(this)
+        val preview = TweakPreviewView(this, palette).apply {
+            contentDescription = "外观微调实时预览"
+        }
+        tweaksPage.addView(preview, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(218f)
+        ).apply { topMargin = dpToPx(12f) })
+
+        // ---- 形状与层次 ----
+        val shape = tweakGroupBox("形状与层次")
+        tweakSlider(shape, preview, "卡片圆角", 6, 32,
+            prefs.getInt(UiTweaks.K_CARD_RADIUS, UiTweaks.DEF_CARD_RADIUS.toInt()),
+            { "$it dp" }) { v -> prefs.edit().putInt(UiTweaks.K_CARD_RADIUS, v).apply() }
+        tweakSlider(shape, preview, "卡片阴影", 0, 180,
+            prefs.getInt(UiTweaks.K_CARD_SHADOW, UiTweaks.DEF_CARD_SHADOW),
+            { if (it == 0) "无" else "$it%" }) { v -> prefs.edit().putInt(UiTweaks.K_CARD_SHADOW, v).apply() }
+        tweakSlider(shape, preview, "卡片描边", 0, 30,
+            prefs.getInt(UiTweaks.K_CARD_STROKE, UiTweaks.DEF_CARD_STROKE),
+            { if (it == 0) "无" else String.format(java.util.Locale.US, "%.1f px", it / 10f) }) { v ->
+            prefs.edit().putInt(UiTweaks.K_CARD_STROKE, v).apply()
+        }
+
+        // ---- 背景与胶囊 ----
+        val bgBox = tweakGroupBox("背景与胶囊")
+        tweakSlider(bgBox, preview, "背景光晕", 0, 160,
+            prefs.getInt(UiTweaks.K_BG_GLOW, UiTweaks.DEF_BG_GLOW),
+            { if (it == 0) "关闭" else "$it%" }) { v -> prefs.edit().putInt(UiTweaks.K_BG_GLOW, v).apply() }
+        tweakSwitch(bgBox, preview, "背景装饰", UiTweaks.K_BG_DECOR, true)
+        tweakSlider(bgBox, preview, "胶囊模糊", 0, 100,
+            prefs.getInt(UiTweaks.K_CAPSULE_BLUR, UiTweaks.DEF_CAPSULE_BLUR),
+            { if (it == 0) "通透" else "磨砂 $it%" }) { v -> prefs.edit().putInt(UiTweaks.K_CAPSULE_BLUR, v).apply() }
+        tweakSlider(bgBox, preview, "胶囊圆角", 6, 34,
+            prefs.getInt(UiTweaks.K_CAPSULE_RADIUS, UiTweaks.DEF_CAPSULE_RADIUS.toInt()),
+            { "$it dp" }) { v -> prefs.edit().putInt(UiTweaks.K_CAPSULE_RADIUS, v).apply() }
+        tweakSlider(bgBox, preview, "胶囊透明度", 40, 100,
+            prefs.getInt(UiTweaks.K_CAPSULE_ALPHA, UiTweaks.DEF_CAPSULE_ALPHA),
+            { "$it%" }) { v -> prefs.edit().putInt(UiTweaks.K_CAPSULE_ALPHA, v).apply() }
+
+        // ---- 阅读与动效 ----
+        val read = tweakGroupBox("阅读与动效")
+        tweakSegment(read, preview, "数字字体", listOf("系统", "等宽"),
+            if (prefs.getBoolean(UiTweaks.K_DIGITS_MONO, false)) 1 else 0) { which ->
+            prefs.edit().putBoolean(UiTweaks.K_DIGITS_MONO, which == 1).apply()
+        }
+        tweakSwitch(read, preview, "减少动画", UiTweaks.K_REDUCE_MOTION, false)
+
+        // ---- 动效与触感 ----
+        val motion = tweakGroupBox("动效与触感")
+        tweakSegment(motion, preview, "卡面纹理", listOf("无", "光束"),
+            prefs.getInt(UiTweaks.K_CARD_LENS, 0).coerceIn(0, 1)) { which ->
+            prefs.edit().putInt(UiTweaks.K_CARD_LENS, which).apply()
+        }
+        tweakSegment(motion, preview, "动效强度", listOf("跟随系统", "精简", "标准", "丰富"),
+            prefs.getInt(UiTweaks.K_MOTION_LEVEL, UiTweaks.DEF_MOTION_LEVEL).coerceIn(0, 3)) { which ->
+            prefs.edit().putInt(UiTweaks.K_MOTION_LEVEL, which).apply()
+        }
+        tweakSwitch(motion, preview, "卡面立体感", UiTweaks.K_CARD_3D, true)
+        tweakSwitch(motion, preview, "卡面光泽", UiTweaks.K_CARD_GLOSS, true)
+        tweakSwitch(motion, preview, "动态背景", UiTweaks.K_BG_LIVE, false)
+        tweakDivider(motion)
+        val vibRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dpToPx(14f), 0, dpToPx(14f))
+            setOnClickListener { showVibrateDialog() }
+        }
+        vibRow.addView(TextView(this).apply {
+            text = "触感反馈"
+            textSize = 13f
+            setTextColor(palette.textPrimary)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        vibRow.addView(TextView(this).apply {
+            text = vibrateLabel()
+            textSize = 12f
+            setTextColor(palette.textSecondary)
+            setPadding(0, 0, dpToPx(8f), 0)
+        })
+        vibRow.addView(TextView(this).apply {
+            text = "›"
+            textSize = 15f
+            setTextColor(palette.textTertiary)
+        })
+        motion.addView(vibRow)
+
+        // 恢复默认
+        val reset = TextView(this).apply {
+            text = "恢复默认外观"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(palette.accent)
+            background = roundedGlass(palette.accentSoft, 16f)
+            setPadding(dpToPx(14f), dpToPx(12f), dpToPx(14f), dpToPx(12f))
+            setOnClickListener {
+                UiTweaks.reset(this@MainActivity)
+                tweaksDirty = true
+                buildTweaksPage()
+                Toast.makeText(this@MainActivity, "已恢复默认外观", Toast.LENGTH_SHORT).show()
+            }
+        }
+        tweaksPage.addView(reset, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dpToPx(20f) })
+
+        tweaksPage.addView(TextView(this).apply {
+            text = "外观微调只随本机配置保存，不影响打开记录；「触感反馈」即原来设置里的点击震动。"
+            textSize = 11f
+            setLineSpacing(dpToPx(3f).toFloat(), 1f)
+            setTextColor(palette.textSecondary)
+            setPadding(dpToPx(4f), dpToPx(12f), dpToPx(4f), 0)
+        })
+    }
+
     private fun buildSettingsPage() {
         settingsPage.removeAllViews()
         settingsGroupBox = null
@@ -2780,6 +3206,9 @@ class MainActivity : AppCompatActivity() {
             ) { showAppearanceDialog() }
         }
         settingsRow("主题色", AppTheme.accentLabels[palette.accentId]) { showAccentDialog() }
+        settingsRow("外观微调", if (UiTweaks.isDefault(this)) "圆角 · 阴影 · 光晕 · 动效" else "已自定义 · 可恢复默认") {
+            showPage(tweaksPage)
+        }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
         settingsRow("图标收藏夹", "${AppIcons.favorites(this).size} 张 · 可导入相册图") { showFavoritesDialog(null) }
         // 跟随系统夜间：直接给开关，不再点进菜单（和上面几行共用一大块卡片）
@@ -2813,8 +3242,9 @@ class MainActivity : AppCompatActivity() {
         ))
         settingsGroup("运行")
         settingsRow("掉线自检", watchdogLabel()) { showWatchdogDialog() }
-        // 点击震动是全局行为（通知栏/桌面点图标都震），从图标页挪过来归口到设置
-        settingsRow("点击震动", vibrateLabel()) { showVibrateDialog() }
+        settingsRow("自动清理低频应用", autoPruneLabel()) { showAutoPruneDialog() }
+        settingsRow("自动清理记录", AutoPrune.logEntryCount(this).let { if (it == 0) "暂无" else "$it 条" }) { showAutoPruneLogDialog() }
+        // 点击震动已归口到「外观微调 → 动效与触感 → 触感反馈」，不在这里重复摆一份
 
         settingsGroup("启动页")
         settingsRow("打开时进入", when (startPage) {
@@ -3045,7 +3475,7 @@ class MainActivity : AppCompatActivity() {
             background = if (isProStyle) glassCard(24f) else roundedBg(palette.card, 16f)
             setPadding(dpToPx(14f), dpToPx(2f), dpToPx(14f), dpToPx(2f))
         }
-        if (isProStyle) applyCardShadow(box, 7f, palette.accent)
+        applyCardShadow(box, if (isProStyle) 7f else 3f, palette.accent)
         settingsPage.addView(
             box,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -3408,6 +3838,79 @@ class MainActivity : AppCompatActivity() {
             ).show()
             buildSettingsPage()
         }
+    }
+
+    private fun autoPruneLabel(): String {
+        val t = AutoPrune.getThreshold(this)
+        return if (t == 0) "关闭" else "7 天少于 $t 次就清"
+    }
+
+    /** 自动清理低频应用：最近 7 天打开少于 1 / 3 / 5 / 7 / 14 次就清（关闭=0） */
+    private fun showAutoPruneDialog() {
+        val cur = AutoPrune.THRESHOLDS.indexOf(AutoPrune.getThreshold(this)).coerceAtLeast(0)
+        showChoiceDialog(
+            "自动清理低频应用", AutoPrune.THRESHOLD_LABELS, cur,
+            hint = "按最近 7 天的打开次数判断，低于所选阈值就从已选队列和桌面槽位移除，不会卸载 App。置顶的、刚加入不满 7 天的、系统动作都不动。每天最多自动检查一次，清理结果记在「自动清理记录」。"
+        ) { which ->
+            val min7 = AutoPrune.THRESHOLDS[which]
+            AutoPrune.setThreshold(this, min7)
+            if (min7 == 0) {
+                Toast.makeText(this, "已关闭自动清理", Toast.LENGTH_SHORT).show()
+            } else {
+                val removed = AutoPrune.runNow(this)
+                if (removed.isNotEmpty()) syncAfterAutoPrune()
+                Toast.makeText(
+                    this,
+                    if (removed.isEmpty()) "已开启（7 天少于 $min7 次）· 目前没有需要清理的应用"
+                    else "已清理 ${removed.size} 个低频应用 · 见「自动清理记录」",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            buildSettingsPage()
+        }
+    }
+
+    /** AutoPrune 删完后：把内存里的已选/槽位重新读一遍，刷新界面 + 通知栏 + 插件 */
+    private fun syncAfterAutoPrune() {
+        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        fun splitPref(key: String) = (prefs.getString(key, "") ?: "").split(",").filter { it.isNotEmpty() }
+        selectedApps.clear(); selectedApps.addAll(splitPref("selected_apps"))
+        hiddenApps.clear(); hiddenApps.addAll(splitPref("hidden_apps"))
+        loadWidgetSlots()
+        refreshUI()
+        NotifyCore.scheduleRefresh(this)
+        WidgetUpdater.refreshAll(this)
+    }
+
+    private fun showAutoPruneLogDialog() {
+        val text = AutoPrune.logText(this)
+        if (text.isBlank()) {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("自动清理记录")
+                .setMessage("还没有清理记录。\n\n在「自动清理低频应用」里开启后，每次移除了什么都会记在这里（只存本机）。")
+                .setPositiveButton("好", null)
+                .show()
+            return
+        }
+        val box = ScrollView(this).apply {
+            addView(TextView(this@MainActivity).apply {
+                this.text = text
+                textSize = 11.5f
+                setTextIsSelectable(true)
+                setTextColor(palette.textSecondary)
+                setPadding(dpToPx(16f), dpToPx(10f), dpToPx(16f), dpToPx(10f))
+            })
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("自动清理记录（${AutoPrune.logEntryCount(this)} 批）")
+            .setView(box)
+            .setNegativeButton("清空") { _, _ ->
+                AutoPrune.clearLog(this)
+                buildSettingsPage()
+                Toast.makeText(this, "已清空清理记录", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("关闭", null)
+            .show()
     }
 
     /**
@@ -5356,6 +5859,29 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
                 statSource = which
                 barsLimit = 8
                 setSelection(which)
+                if (::segSource2.isInitialized) segSource2.setSelection(which)
+                updateDashboard()
+            }
+        }
+        // 第二屏顶部同一份来源筛选：滑到趋势/排行时不用再划回首屏去换「合计/通知栏/桌面」
+        segSource2 = JellySegments(this).apply {
+            labels = listOf("合计", "通知栏", "桌面")
+            equalWeights = true
+            outerPadDp = 4f
+            textSizeSp = 12.5f
+            trackColor = controlTrack
+            trackRadiusDp = 17f
+            thumbColor = controlThumb
+            thumbRadiusDp = 13f
+            textColorOn = palette.textPrimary
+            textColorOff = palette.textSecondary
+            boldOn = true
+            setSelectionImmediate(statSource)
+            onPickChanged = { which ->
+                statSource = which
+                barsLimit = 8
+                setSelection(which)
+                if (::segSource.isInitialized) segSource.setSelection(which)
                 updateDashboard()
             }
         }
@@ -5418,17 +5944,17 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             setPadding(dpToPx(20f), dpToPx(18f), dpToPx(20f), dpToPx(18f))
             background = when {
                 isProStyle -> ProGlassDrawable(
-                    dpToPx(26f).toFloat(), palette.isDark,
-                    heroTint = palette.accent, strokePx = dpToPx(1.6f).toFloat()
+                    dpToPx(UiTweaks.radiusFor(26f)).toFloat(), palette.isDark,
+                    heroTint = palette.accent, strokePx = UiTweaks.cardStrokePx
                 )
-                isClearFamily -> ClearHeroDrawable(dpToPx(24f).toFloat(), palette.isDark, palette.accent)
+                isClearFamily -> ClearHeroDrawable(
+                    dpToPx(UiTweaks.radiusFor(24f)).toFloat(), palette.isDark, palette.accent, UiTweaks.cardStrokePx
+                )
                 else -> glassCard(24f)
-            }
-            if (isClearFamily && !isProStyle) {
-                elevation = dpToPx(2f).toFloat()
             }
         }
         if (isProStyle) applyCardShadow(heroCard, 14f, palette.accent)
+        else if (isClearFamily) applyCardShadow(heroCard, 4f, palette.accent)
 
         tvHeroLabel = TextView(this).apply {
             text = UsageStats.heroLabelOf(chartRange)
@@ -5447,6 +5973,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             textSize = 62f
             setTypeface(android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL))
             fontFeatureSettings = "tnum"
+            if (UiTweaks.digitsMono) setTypeface(android.graphics.Typeface.MONOSPACE)
             letterSpacing = -0.04f
             translationX = -dpToPx(2f).toFloat() // V5C：大数字左拉 2px 抵消字形侧边留白
             setTextColor(palette.textPrimary)
@@ -5518,6 +6045,10 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             text = ""
             textSize = 12f
             setTextColor(palette.textSecondary)
+            if (UiTweaks.digitsMono) {
+                setTypeface(android.graphics.Typeface.MONOSPACE)
+                fontFeatureSettings = "tnum"
+            }
         }
         topHead.addView(tvTopTotal)
         topCard.addView(topHead)
@@ -5532,7 +6063,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             setOnClickListener { homePager.setCurrentItem(1, true) }
         }
         topCard.addView(tvTopMore)
-        if (isProStyle) applyCardShadow(topCard, 9f, palette.accent)
+        applyCardShadow(topCard, if (isProStyle) 9f else 4f, palette.accent)
         hero.addView(
             topCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -5545,7 +6076,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             setPadding(dpToPx(18f), dpToPx(16f), dpToPx(18f), dpToPx(12f))
             background = glassCard(20f)
         }
-        if (isProStyle) applyCardShadow(chartCard, 8f, palette.accent)
+        applyCardShadow(chartCard, if (isProStyle) 8f else 4f, palette.accent)
         val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -5617,6 +6148,12 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         )
         barCard = barCardLocal
 
+        // 第二屏顶部：来源筛选（合计 / 通知栏 / 桌面），与首屏双向同步
+        homeSlotViews[1].addView(
+            segSource2,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(42f))
+                .apply { bottomMargin = dpToPx(12f) }
+        )
         homeSlotViews[1].addView(
             chartCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -5727,6 +6264,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         if (::segRanges.isInitialized) segRanges.setSelection(rangeToSegIndex(chartRange))
         if (::segChartRange.isInitialized) segChartRange.setSelection(rangeToSegIndex(chartRange))
         if (::segSource.isInitialized) segSource.setSelection(statSource.coerceIn(0, 2))
+        if (::segSource2.isInitialized) segSource2.setSelection(statSource.coerceIn(0, 2))
     }
 
     private fun updateNav(page: View) {
@@ -5735,7 +6273,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             homePage -> 0
             appsPage -> 1
             desktopPage -> 2
-            settingsPage, aboutPage, guidePage -> 3
+            settingsPage, aboutPage, guidePage, tweaksPage -> 3
             else -> 0
         }
         // 用带滑块动画的 setSelection：页面在横滑，导航上的滑块也要滑过去才有呼应。
@@ -6890,7 +7428,10 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
     }
 
     private fun saveData() {
-        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+        val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+        // 新加入队列的 App 记下加入时间：自动清理低频应用时，新加入不满 N 天的先不动
+        AutoPrune.recordAddedTimes(prefs, selectedApps)
+        prefs.edit()
             // 【P2】icon_type 不再写入新值；旧值原样保留，兼容老备份
             .putString("selected_apps", selectedApps.joinToString(","))
             .putString("hidden_apps", hiddenApps.joinToString(","))

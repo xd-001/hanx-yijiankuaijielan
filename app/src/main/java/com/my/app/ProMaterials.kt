@@ -65,14 +65,14 @@ class ProGlassDrawable(
             paint.shader = LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(
-                    Color.argb(0x1C, 255, 255, 255),
+                    Color.argb(if (UiTweaks.card3d) 0x1C else 0x0A, 255, 255, 255),
                     Color.argb(0x9C, 20, 26, 38),
-                    Color.argb(0x1A, 255, 255, 255)
+                    Color.argb(if (UiTweaks.card3d) 0x1A else 0x0A, 255, 255, 255)
                 ),
                 floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
             )
         } else {
-            paint.shader = LinearGradient(
+            paint.shader = if (UiTweaks.card3d) LinearGradient(
                 rect.left, rect.top, rect.right, rect.bottom,
                 intArrayOf(
                     Color.argb(0xAD, 255, 255, 255),
@@ -80,12 +80,16 @@ class ProGlassDrawable(
                     Color.argb(0x8F, 255, 255, 255)
                 ),
                 floatArrayOf(0f, 0.52f, 1f), Shader.TileMode.CLAMP
+            ) else LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                intArrayOf(Color.argb(0x6A, 255, 255, 255), Color.argb(0x6A, 240, 248, 255)),
+                floatArrayOf(0f, 1f), Shader.TileMode.CLAMP
             )
         }
         canvas.drawRect(rect, paint)
 
         // 只有 1–2 张核心卡：内部从左上透一团翡翠/暖橙光；仅占约 20% 的视觉面积
-        heroTint?.let { tint ->
+        if (UiTweaks.cardGloss) heroTint?.let { tint ->
             ellipticalGlow(
                 canvas,
                 rect.left + w * 0.20f, rect.top + h * 0.24f,
@@ -104,9 +108,19 @@ class ProGlassDrawable(
                 canvas.restore()
             }
         }
+        if (UiTweaks.lensBeam) {
+            val bw = w * 0.42f
+            paint.shader = LinearGradient(
+                rect.left + bw * 0.55f, rect.top, rect.left + bw * 1.95f, rect.bottom,
+                intArrayOf(Color.TRANSPARENT, Color.argb(if (dark) 0x34 else 0x5A, 255, 255, 255), Color.TRANSPARENT),
+                floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(rect, paint)
+        }
         canvas.restore()
 
-        // 顶左镜面亮棱：1.4dp 的细边，左上接近纯白，右下自然退下
+        // 顶左镜面亮棱：1.4dp 的细边，左上接近纯白，右下自然退下（描边关闭/无立体感时不画）
+        if (strokePx <= 0.01f || (!UiTweaks.card3d && !UiTweaks.cardGloss)) return
         val inset = strokePx / 2f
         val br = RectF(rect.left + inset, rect.top + inset, rect.right - inset, rect.bottom - inset)
         paint.style = Paint.Style.STROKE

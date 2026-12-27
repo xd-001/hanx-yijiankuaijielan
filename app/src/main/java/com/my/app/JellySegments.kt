@@ -125,9 +125,17 @@ class JellySegments(context: Context) : View(context) {
             invalidate()
             return
         }
+        val ms = UiTweaks.motionScale
+        if (ms <= 0.01f) {
+            // 关闭动画：直接落位，不滑不弹
+            pos = target.toFloat()
+            stretch = 0f
+            invalidate()
+            return
+        }
         val overshoot = OvershootInterpolator(1.1f)
         val anim = ValueAnimator.ofFloat(0f, 1f)
-        anim.duration = 230L
+        anim.duration = (230f * ms).toLong().coerceIn(60L, 480L)
         // 底层必须是匀速：再叠一层加减速，中段就变成「顿一下再冲」
         anim.interpolator = LinearInterpolator()
         anim.addUpdateListener { a ->

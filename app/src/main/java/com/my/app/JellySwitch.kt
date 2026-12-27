@@ -75,9 +75,17 @@ class JellySwitch(context: Context) : View(context) {
         running = null
         old?.cancel()
         val start = pos
+        val ms = UiTweaks.motionScale
+        if (ms <= 0.01f) {
+            // 关闭动画：直接跳到位
+            pos = target
+            stretch = 0f
+            invalidate()
+            return
+        }
         val overshoot = OvershootInterpolator(1.2f)
         val anim = ValueAnimator.ofFloat(0f, 1f)
-        anim.duration = 230L
+        anim.duration = (230f * ms).toLong().coerceIn(60L, 480L)
         // 底层必须匀速：默认插值是加减速，再套一层过冲就成了「先顿一下再冲」
         anim.interpolator = LinearInterpolator()
         anim.addUpdateListener { a ->

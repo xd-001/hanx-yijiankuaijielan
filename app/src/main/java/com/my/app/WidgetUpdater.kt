@@ -191,6 +191,38 @@ object WidgetUpdater {
             if (id != 0) rv.setViewVisibility(id, View.GONE)
         }
 
+        // 图标位图尺寸：按格子实际显示像素反推。图标少时行/列的 weight 会把格子撑大，
+        // 固定小位图被 fitCenter 放大就成马赛克；所以跟着格子像素走，同时受 Binder 预算约束：
+        // RemoteViews 走 Binder，总量碰 1MB 会整包更新失败，按 600KB 分给 filled 张。
+        val iconSize = run {
+            val density = res.displayMetrics.density
+            val wDp = grid[2]
+            val hDp = grid[3]
+            val perRowIcon = if (hasHoles) {
+                // 手动摆位：每行可见格子数可能不同，取最少的一行（那一行格子最宽）
+                val counts = HashMap<Int, Int>()
+                for ((_, pos) in placed) counts[pos.first] = (counts[pos.first] ?: 0) + 1
+                counts.values.minOrNull() ?: cols
+            } else {
+                ((filled + usedRows - 1) / usedRows).coerceAtLeast(1)
+            }
+            val padDp = if (wide) 10f else 8f          // 横版 padding 5dp×2 / 竖版 4dp×2
+            val rowGapDp = if (wide) 0f else (usedRows - 1).coerceAtLeast(0).toFloat()  // 竖版行间 1dp
+            val cellW = if (wDp > 0 && perRowIcon > 0) (wDp - padDp) / perRowIcon * density else 0f
+            val cellH = if (hDp > 0) (hDp - padDp - rowGapDp) / usedRows * density else 0f
+            val shownPx = minOf(cellW, cellH) - 4f * density   // 格子内边距 2dp×2
+            if (shownPx > 0f) {
+                val budgetPx = kotlin.math.sqrt(600.0 * 1024.0 / filled.coerceAtLeast(1) / 4.0).toInt()
+                minOf(shownPx.toInt(), budgetPx, 384).coerceAtLeast(64)
+            } else when {
+                // 拿不到插件实测尺寸时退回旧档位
+                capacity <= 12 -> 88
+                capacity <= 18 -> 76
+                capacity <= 21 -> 72
+                capacity <= 24 -> 64
+                else -> 56
+            }
+        }
         for ((pkg, pos) in placed) {
             val row = pos.first
             val col = pos.second
@@ -200,24 +232,6 @@ object WidgetUpdater {
             val slotIndex = row * stride + col
             val id = res.getIdentifier("$prefix$slotIndex", "id", pkgName)
             if (id == 0) continue
-            // RemoteViews 走 Binder，总量上限 1MB。按槽位数反推单张尺寸，
-            // 超了会整个更新静默失败、插件只剩白底
-            // 清晰度与 1MB 上限的平衡点：
-            // 一加 13 上 10 列 ≈ 118px/格，20 列 ≈ 59px/格。
-            // 图标像素尽量贴近格子像素；总量控制在 700KB 以内留余量。
-            // 保守一档：ColorOS 的 launcher 会在切页/重启时反复 forceUpdate，
-            // 传输量必须留足余量，否则偶发丢包就退化成白块
-            // 清晰度优先：30 个 × 72px × 4 字节 ≈ 620KB，离 1MB 还有余量。
-            // 之前 56px 放大到 34dp（约 100px）会糊，现在基本 1:1。
-            // 内存优先：实测 30 个 64px 会让传输量冲到 622KB（离 1MB 太近），
-            // launcher 吃紧时可能被连坐。数量越多，单张越小。
-            val iconSize = when {
-                capacity <= 12 -> 88      // 竖版 2×6：371KB
-                capacity <= 18 -> 76
-                capacity <= 21 -> 72      // 横版 7×3：435KB
-                capacity <= 24 -> 64
-                else -> 56                // 横版 10×3：376KB
-            }
             // 槽位里可能是「动作」而不是应用
             val bmp = if (QuickActions.isAction(pkg)) {
                 QuickActions.bitmap(context, pkg, iconSize)

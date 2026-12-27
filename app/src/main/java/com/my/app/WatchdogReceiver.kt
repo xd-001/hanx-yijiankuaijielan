@@ -20,9 +20,15 @@ class WatchdogReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         when (intent.action) {
             NotifyCore.ACTION_WATCHDOG -> {
-                // 【新增】顺手清理已卸载应用（内部限流每小时一次，开销可忽略）
+                // 顺手清理已卸载应用（内部限流每小时一次，开销可忽略）
                 NotifyCore.pruneUninstalledApps(app)
+                // 自动清理低频应用（默认关；开着时内部每天最多真正跑一次）
+                val pruned = runCatching { AutoPrune.maybeRun(app) }.getOrDefault(emptyList())
                 NotifyCore.ensureRunning(app)
+                if (pruned.isNotEmpty()) {
+                    NotifyCore.refreshNotification(app)
+                    runCatching { WidgetUpdater.refreshAll(app) }
+                }
                 // 链式：每次收到 tick 都重新排下一次（间隔可在设置里改）
                 NotifyCore.scheduleWatchdog(app)
             }
