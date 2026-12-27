@@ -29,8 +29,10 @@ class ProGlassDrawable(
     private val path = Path()
 
     private fun ellipticalGlow(canvas: Canvas, cx: Float, cy: Float, rx: Float, ry: Float, color: Int) {
-        val a0 = if (dark) 0x42 else 0x4D
-        val a1 = if (dark) 0x15 else 0x18
+        val gk = if (UiTweaks.cardGloss) UiTweaks.cardGlossPct else 0f
+        if (gk <= 0.01f) return
+        val a0 = ((if (dark) 0x42 else 0x4D) * gk).toInt().coerceIn(0, 255)
+        val a1 = ((if (dark) 0x15 else 0x18) * gk).toInt().coerceIn(0, 255)
         canvas.save()
         canvas.scale(1f, ry / rx, cx, cy)
         paint.shader = RadialGradient(

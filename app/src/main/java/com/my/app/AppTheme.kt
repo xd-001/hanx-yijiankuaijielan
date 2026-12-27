@@ -43,8 +43,8 @@ data class AppTheme(
      * 这里浅色提到 0x82(~51%→实际视觉近实心 0.78+ 区间靠明度差兜底)，深色保持近实心。
      */
     fun glassify(): AppTheme = if (isPro) this else copy(
-        // Clear 的 Z1 纸面留出可见的底光
-        card = card.withAlpha(if (isDark) 0xC2 else 0x99),
+        // Clear 的 Z1 纸面留出可见的底光（卡片透明度滑杆按比例缩放）
+        card = card.withAlpha((((if (isDark) 0xC2 else 0x99) * UiTweaks.cardAlphaPct).toInt()).coerceIn(0x33, 0xFF)),
         cardSoft = cardSoft.withAlpha(if (isDark) 0xF5 else 0xE6)
     )
 
@@ -99,7 +99,8 @@ data class AppTheme(
         )
         val accentLabels = arrayOf(
             "紫（默认）", "海盐蓝", "蔷薇", "青柠", "落日", "鸢尾",
-            "护眼暖纸", "简洁白", "少女粉", "高能红", "咸蛋黄", "草苗绿", "宝石蓝", "罗兰紫"
+            "护眼暖纸", "简洁白", "少女粉", "高能红", "咸蛋黄", "草苗绿", "宝石蓝", "罗兰紫",
+            "莫兰迪", "奶油杏", "薄荷", "赛博青", "纸墨", "玫瑰灰"
         )
 
         /** 强调色：(亮色系, 暗色系) */
@@ -117,7 +118,14 @@ data class AppTheme(
             intArrayOf(Color.parseColor("#F2B705"), Color.parseColor("#FFD24A")),
             intArrayOf(Color.parseColor("#7CB342"), Color.parseColor("#A5D66A")),
             intArrayOf(Color.parseColor("#1565C0"), Color.parseColor("#5B9BE8")),
-            intArrayOf(Color.parseColor("#7B1FA2"), Color.parseColor("#C77BE8"))
+            intArrayOf(Color.parseColor("#7B1FA2"), Color.parseColor("#C77BE8")),
+            // 2.0 新增 6 套
+            intArrayOf(Color.parseColor("#6B7C93"), Color.parseColor("#93A5BC")),
+            intArrayOf(Color.parseColor("#D9923B"), Color.parseColor("#F2B96E")),
+            intArrayOf(Color.parseColor("#2FA898"), Color.parseColor("#5FD6C4")),
+            intArrayOf(Color.parseColor("#00A6C8"), Color.parseColor("#4DD9EE")),
+            intArrayOf(Color.parseColor("#4A443C"), Color.parseColor("#A39A8E")),
+            intArrayOf(Color.parseColor("#B76E79"), Color.parseColor("#D99AA3"))
         )
 
         /** 强调色浅底：(亮色系, 暗色系) */
@@ -135,7 +143,13 @@ data class AppTheme(
             intArrayOf(Color.parseColor("#FFF6DA"), Color.parseColor("#3A3010")),
             intArrayOf(Color.parseColor("#F0F7E6"), Color.parseColor("#24300F")),
             intArrayOf(Color.parseColor("#E7F0FB"), Color.parseColor("#12273D")),
-            intArrayOf(Color.parseColor("#F5E9FA"), Color.parseColor("#2E1535"))
+            intArrayOf(Color.parseColor("#F5E9FA"), Color.parseColor("#2E1535")),
+            intArrayOf(Color.parseColor("#EDF0F4"), Color.parseColor("#232B3A")),
+            intArrayOf(Color.parseColor("#FBF0E2"), Color.parseColor("#3A2A14")),
+            intArrayOf(Color.parseColor("#E4F5F1"), Color.parseColor("#12332E")),
+            intArrayOf(Color.parseColor("#E2F5FA"), Color.parseColor("#0F2C33")),
+            intArrayOf(Color.parseColor("#F0EDE8"), Color.parseColor("#2B2823")),
+            intArrayOf(Color.parseColor("#F8ECEE"), Color.parseColor("#3A2126"))
         )
 
         // ---- 明暗模式三档：白天 / 黑夜 / 跟随系统 ----
@@ -252,7 +266,42 @@ data class AppTheme(
                 .putInt(KEY_STYLE, style.coerceIn(STYLE_CLEAR, STYLE_PRO)).apply()
         }
 
-        fun current(context: Context): AppTheme {
+        fun current(context: Context): AppTheme = applyTweaks(context, currentBase(context))
+
+        /** 2.0：在基础主题上叠「自定义主题色 / 自定义底色·渐变 / 卡片底色倾向」 */
+        private fun applyTweaks(context: Context, t: AppTheme): AppTheme {
+            var accent = t.accent
+            var accentSoft = t.accentSoft
+            if (UiTweaks.customAccent.isNotBlank()) {
+                val c = UiTweaks.parseHex(UiTweaks.customAccent, 0)
+                if (c != 0) {
+                    accent = c
+                    accentSoft = UiTweaks.softFromAccent(c, t.isDark)
+                }
+            }
+            var bg = t.bg
+            ThemeColors.customBg = 0
+            if (UiTweaks.bgGradOn) {
+                val c1 = UiTweaks.bgForDark(UiTweaks.parseHex(UiTweaks.bgGrad1, bg), t.isDark)
+                val c2 = UiTweaks.bgForDark(UiTweaks.parseHex(UiTweaks.bgGrad2, bg), t.isDark)
+                bg = UiTweaks.mixColor(c1, c2, 0.5f)
+                ThemeColors.customBg = bg
+            } else if (UiTweaks.bgCustom.isNotBlank()) {
+                val c = UiTweaks.parseHex(UiTweaks.bgCustom, 0)
+                if (c != 0) {
+                    bg = UiTweaks.bgForDark(c, t.isDark)
+                    ThemeColors.customBg = bg
+                }
+            }
+            var card = t.card
+            when (UiTweaks.cardTint) {
+                1 -> card = UiTweaks.mixColor(card, bg, 0.35f)
+                2 -> card = UiTweaks.mixColor(card, accent, 0.12f)
+            }
+            return t.copy(accent = accent, accentSoft = accentSoft, bg = bg, card = card)
+        }
+
+        private fun currentBase(context: Context): AppTheme {
             val accent = readAccent(context)
             val saved = readAppearance(context)
             val style = readStyle(context)

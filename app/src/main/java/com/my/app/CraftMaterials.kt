@@ -34,6 +34,10 @@ private fun glowAccent(color: Int, amount: Float): Int {
     return Color.HSVToColor(hsv)
 }
 
+/** 内光强度倍率（tw_card_gloss_pct），并受总开关 cardGloss 控制 */
+private fun glossK(): Float = if (UiTweaks.cardGloss) UiTweaks.cardGlossPct else 0f
+private fun gA(base: Int, k: Float): Int = (base * k).toInt().coerceIn(0, 255)
+
 /** 卡面纹理 · 光束：一道斜向柔光带，clip 到卡片圆角之后调用 */
 private fun drawBeam(canvas: Canvas, rect: RectF, paint: Paint) {
     if (!UiTweaks.lensBeam) return
@@ -98,9 +102,10 @@ class ClearHeroDrawable(
                 floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP
             )
             canvas.drawRect(rect, paint)
-            if (UiTweaks.cardGloss) {
-                bloom(canvas, rect.left + w * 0.16f, rect.top + h * 0.94f, w * 0.52f, sideGlow, 0x52, 0x1C)
-                bloom(canvas, rect.left + w * 0.86f, rect.top + h * 0.10f, w * 0.52f, mainGlow, 0x5A, 0x20)
+            val gk = glossK()
+            if (gk > 0.01f) {
+                bloom(canvas, rect.left + w * 0.16f, rect.top + h * 0.94f, w * 0.52f, sideGlow, gA(0x52, gk), gA(0x1C, gk))
+                bloom(canvas, rect.left + w * 0.86f, rect.top + h * 0.10f, w * 0.52f, mainGlow, gA(0x5A, gk), gA(0x20, gk))
             }
             drawBeam(canvas, rect, paint)
         } else {
@@ -112,10 +117,11 @@ class ClearHeroDrawable(
             )
             canvas.drawRect(rect, paint)
             // 左下邻近色、右上主题色、顶部一点同色柔光
-            if (UiTweaks.cardGloss) {
-                bloom(canvas, rect.left + w * 0.16f, rect.top + h * 0.94f, w * 0.52f, sideGlow, 0x66, 0x24)
-                bloom(canvas, rect.left + w * 0.86f, rect.top + h * 0.10f, w * 0.52f, mainGlow, 0x70, 0x2A)
-                bloom(canvas, rect.left + w * 0.52f, rect.top + h * 0.05f, w * 0.40f, mainGlow, 0x30, 0x10)
+            val gk = glossK()
+            if (gk > 0.01f) {
+                bloom(canvas, rect.left + w * 0.16f, rect.top + h * 0.94f, w * 0.52f, sideGlow, gA(0x66, gk), gA(0x24, gk))
+                bloom(canvas, rect.left + w * 0.86f, rect.top + h * 0.10f, w * 0.52f, mainGlow, gA(0x70, gk), gA(0x2A, gk))
+                bloom(canvas, rect.left + w * 0.52f, rect.top + h * 0.05f, w * 0.40f, mainGlow, gA(0x30, gk), gA(0x10, gk))
             }
             drawBeam(canvas, rect, paint)
         }
@@ -126,7 +132,8 @@ class ClearHeroDrawable(
         if (sw > 0.01f) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = sw
-            paint.color = if (dark) Color.argb(0x2E, 200, 226, 252) else Color.argb(0x1F, 24, 92, 164)
+            paint.color = if (UiTweaks.strokeAccent) Color.argb(0x66, Color.red(accent), Color.green(accent), Color.blue(accent))
+            else if (dark) Color.argb(0x2E, 200, 226, 252) else Color.argb(0x1F, 24, 92, 164)
             paint.shader = null
             canvas.drawRoundRect(rect, radiusPx, radiusPx, paint)
             paint.style = Paint.Style.FILL
@@ -188,11 +195,12 @@ class ClearCardDrawable(
         paint.color = baseColor
         canvas.drawRect(rect, paint)
         // 克制内光：只在框的对角各透一团，浓度约 Hero 的四成
-        if (UiTweaks.cardGloss) {
+        val gk = glossK()
+        if (gk > 0.01f) {
             bloom(canvas, rect.left + w * 0.86f, rect.top + h * 0.12f, w * 0.58f, mainGlow,
-                if (dark) 0x30 else 0x28, if (dark) 0x0F else 0x0C)
+                gA(if (dark) 0x30 else 0x28, gk), gA(if (dark) 0x0F else 0x0C, gk))
             bloom(canvas, rect.left + w * 0.14f, rect.top + h * 0.92f, w * 0.58f, sideGlow,
-                if (dark) 0x26 else 0x22, if (dark) 0x0B else 0x0A)
+                gA(if (dark) 0x26 else 0x22, gk), gA(if (dark) 0x0B else 0x0A, gk))
         }
         drawBeam(canvas, rect, paint)
         canvas.restore()
@@ -201,7 +209,8 @@ class ClearCardDrawable(
         if (sw > 0.01f) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = sw
-            paint.color = if (dark) Color.argb(0x17, 220, 234, 250) else Color.argb(0x11, 16, 36, 58)
+            paint.color = if (UiTweaks.strokeAccent) Color.argb(0x59, Color.red(accent), Color.green(accent), Color.blue(accent))
+            else if (dark) Color.argb(0x17, 220, 234, 250) else Color.argb(0x11, 16, 36, 58)
             paint.shader = null
             canvas.drawRoundRect(rect, radiusPx, radiusPx, paint)
             paint.style = Paint.Style.FILL

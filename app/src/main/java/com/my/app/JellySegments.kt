@@ -69,6 +69,8 @@ class JellySegments(context: Context) : View(context) {
     var textColorOff = 0xFF8A8A8A.toInt()
     /** 选中那格加粗（统计页原来就是加粗的） */
     var boldOn = false
+    /** 2.0：未选中的格子只画一个小圆点（底部导航「仅选中项」） */
+    var dotsForUnselected = false
 
     /** 高光棱亮边强度：>0 用亮边（浅色主题），<=0 用极弱边（深色主题） */
     var rimLightAlpha = 1
@@ -363,7 +365,15 @@ class JellySegments(context: Context) : View(context) {
             val d = abs(pos - i.toFloat()).coerceIn(0f, 1f)
             paint.color = lerpColor(textColorOn, textColorOff, d)
             paint.typeface = if (boldOn && d < 0.35f) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            canvas.drawText(labels[i], (cellLefts[i] + cellRights[i]) / 2f, base, paint)
+            val cxText = (cellLefts[i] + cellRights[i]) / 2f
+            if (dotsForUnselected && i != sel) {
+                val oldSize = paint.textSize
+                paint.textSize = oldSize * 1.5f
+                canvas.drawText("·", cxText, base, paint)
+                paint.textSize = oldSize
+            } else {
+                canvas.drawText(labels[i], cxText, base, paint)
+            }
         }
         paint.textAlign = Paint.Align.LEFT
     }
