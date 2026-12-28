@@ -12,6 +12,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.provider.Settings
 import android.view.View
+import androidx.core.graphics.ColorUtils
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -21,7 +22,8 @@ import kotlin.math.sin
  * 外观微调 2.0：独立于「风格 / 背景 / 主题色」的连续参数层。
  *
  * 所有键都有默认值且默认值 = 现状（形状、胶囊、动效、触感…），
- * 没动过的旧用户打开就是原来的样子。全局一套，Clear / Pro 共用。
+ * 没动过的旧用户打开就是原来的样子。Clear / Pro 共用一套键，
+ * 但 Pro 棱镜玻璃吃不下的参数见 PRO_INERT_REASON：界面置灰并说明，不静默失效。
  *
  * 2.0 新增（2026-12-28）：
  *  - 颜色轴：自定义主题色、副色（渐变强调）、光晕跟随主题色
@@ -244,22 +246,9 @@ object UiTweaks {
         prefs(ctx).edit().putBoolean(effKey(k), v).apply()
     }
 
-    /** 当前是否深色（和 AppTheme.current 同口径） */
-    fun isNightTheme(ctx: Context): Boolean {
-        val p = prefs(ctx)
-        val mode = p.getInt("appearance_mode", -1)
-        return when (mode) {
-            1 -> true
-            2 -> AppTheme.isSystemDark(ctx)
-            0 -> false
-            // 与 AppTheme.readMode 的老配置迁移同口径：先看旧的“跟随系统夜间”，再看背景档是否深色
-            else -> if (p.getBoolean("follow_system_night", false)) AppTheme.isSystemDark(ctx)
-            else {
-                val a = AppTheme.readAppearance(ctx)
-                a == AppTheme.APPEARANCE_DIM || a == AppTheme.APPEARANCE_DARK
-            }
-        }
-    }
+    /** 当前是否深色：与 AppTheme.current 同一口径（风格 × 明暗模式 × 背景档合成后的真实档位） */
+    fun isNightTheme(ctx: Context): Boolean =
+        AppTheme.isDarkAppearance(AppTheme.resolveAppearance(ctx))
 
     fun reload(ctx: Context) {
         val p = prefs(ctx)
@@ -369,6 +358,7 @@ object UiTweaks {
             K_MOTION_LEVEL, K_CARD_LENS, K_CARD_3D, K_CARD_GLOSS, K_BG_LIVE,
             K_ACCENT_CUSTOM, K_ACCENT2, K_GLOW_FOLLOW, K_GLOW_COUNT, K_GLOW_LAYOUT, K_GLOW_SIZE,
             K_GLOW_SPEED, K_DECOR_TYPE, K_DECOR_STRENGTH, K_VIGNETTE, K_BG_CUSTOM, K_BG_GRAD_ON,
+            K_BG_GRAD1, K_BG_GRAD2, K_BG_GRAD_ANGLE,
             K_IMG_BLUR, K_IMG_BRIGHT, K_IMG_DARKEN, K_IMG_SAT, K_IMG_SCALE, K_CARD_ALPHA,
             K_CARD_TINT, K_CARD_GLOSS_PCT, K_STROKE_SRC, K_TRACK_ALPHA, K_FONT_SCALE,
             K_DIGITS_WEIGHT, K_DENSITY, K_NAV_STYLE, K_ICON_RADIUS, K_ICON_GAP, K_STATUS_LINK,
@@ -443,6 +433,40 @@ object UiTweaks {
         hsv[2] = (0.055f + hsv[2] * 0.07f).coerceIn(0.05f, 0.155f)
         return Color.HSVToColor(hsv)
     }
+
+    /**
+     * 自定义强调色在暗色下的兜底（抄 M3 tonal 的思路：亮色取低 tone、暗色取高 tone）。
+     * 预设色本来就有亮/暗双值，自定义色以前直接用原始 hex，深色底上会糊成一团。
+     * 这里保色相、略降饱和、把明度抬到 0.72 起，再按 WCAG 对比度逐级抬到够读为止。
+     */
+    fun accentForDark(accent: Int, dark: Boolean, bg: Int): Int {
+        if (!dark) return accent
+        val hsv = FloatArray(3)
+        Color.colorToHSV(accent, hsv)
+        hsv[1] = (hsv[1] * 0.92f).coerceIn(0f, 1f)
+        hsv[2] = hsv[2].coerceAtLeast(0.72f)
+        val opaqueBg = bg or 0xFF000000.toInt()
+        var c = Color.HSVToColor(hsv)
+        var guard = 0
+        while (ColorUtils.calculateContrast(c, opaqueBg) < 3.0 && hsv[2] < 0.95f && guard++ < 12) {
+            hsv[2] = (hsv[2] + 0.04f).coerceAtMost(0.95f)
+            c = Color.HSVToColor(hsv)
+        }
+        return c
+    }
+
+    /**
+     * Pro 棱镜玻璃吃不下的参数：材质是固定的，拖了也不会有变化。
+     * 界面据此置灰 + 写明原因，而不是让用户对着没反应的滑杆猜。
+     */
+    val PRO_INERT_REASON = mapOf(
+        K_CARD_ALPHA to "Pro 棱镜玻璃的通透度是固定的，这一项只作用于 Clear 纸面。",
+        K_CARD_TINT to "Pro 卡面不吃底色倾向，要换底色用「背景轴 → 自定义底色 / 渐变背景」。",
+        K_STROKE_SRC to "Pro 的亮棱固定是镜面白，不跟主题色。",
+        K_GLOW_COUNT to "Pro 是固定四极散景，光团数量不可调。",
+        K_GLOW_LAYOUT to "Pro 的光团位置固定，布局不可调。",
+        K_GLOW_FOLLOW to "Pro 的光永远由主题色派生，关不掉。"
+    )
 
     fun parseHex(s: String, fallback: Int): Int = try {
         if (s.isBlank()) fallback else Color.parseColor(s)
@@ -804,15 +828,15 @@ class TweakPreviewView(context: Context, private val theme: AppTheme) : View(con
         canvas.save()
         canvas.clipPath(path)
 
-        // 卡面底色：透明度 / 底色倾向
+        // 卡面底色：透明度 / 底色倾向（Pro 棱镜玻璃不吃这两项，预览必须和真机一样不响应）
         val baseCard = if (dark) Color.argb(0xD0, 24, 30, 39) else Color.argb(0xE2, 255, 255, 255)
-        val tinted = when (UiTweaks.cardTint) {
+        val tinted = if (theme.isPro) baseCard else when (UiTweaks.cardTint) {
             1 -> UiTweaks.mixColor(baseCard, baseColor, 0.35f)
             2 -> UiTweaks.mixColor(baseCard, theme.accent, 0.10f)
             else -> baseCard
         }
         paint.shader = null
-        paint.color = UiTweaks.scaleAlpha(tinted, UiTweaks.cardAlphaPct)
+        paint.color = if (theme.isPro) tinted else UiTweaks.scaleAlpha(tinted, UiTweaks.cardAlphaPct)
         canvas.drawRect(rect, paint)
 
         // 内部主题色内光（光泽开关 × 强度）
@@ -890,7 +914,7 @@ class TweakPreviewView(context: Context, private val theme: AppTheme) : View(con
             val bx = padL + i * (barW + gap)
             val br = RectF(bx, chartBottom - bh, bx + barW, chartBottom)
             if (i == bars.size - 1 && UiTweaks.accent2.isNotBlank()) {
-                val c2 = UiTweaks.parseHex(UiTweaks.accent2, theme.accent)
+                val c2 = UiTweaks.accentForDark(UiTweaks.parseHex(UiTweaks.accent2, theme.accent), dark, baseColor)
                 paint.shader = LinearGradient(br.centerX(), br.top, br.centerX(), br.bottom, theme.accent, c2, Shader.TileMode.CLAMP)
                 canvas.drawRoundRect(br, dp(4f), dp(4f), paint)
                 paint.shader = null
@@ -907,13 +931,13 @@ class TweakPreviewView(context: Context, private val theme: AppTheme) : View(con
         if (strokePx > 0.01f) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = if (UiTweaks.card3d) max(strokePx, dp(0.7f)) else strokePx
-            paint.color = if (UiTweaks.strokeAccent) UiTweaks.scaleAlpha(theme.accent, 0.38f)
+            paint.color = if (UiTweaks.strokeAccent && !theme.isPro) UiTweaks.scaleAlpha(theme.accent, 0.38f)
             else if (dark) Color.argb(0x22, 220, 234, 250) else Color.argb(0x1E, 16, 36, 58)
             rect.set(left + strokePx / 2f, top + strokePx / 2f, right - strokePx / 2f, bottom - strokePx / 2f)
             canvas.drawRoundRect(rect, max(0f, radius - strokePx / 2f), max(0f, radius - strokePx / 2f), paint)
             if (UiTweaks.card3d && UiTweaks.cardGloss) {
                 paint.strokeWidth = max(strokePx, dp(1f))
-                paint.color = if (UiTweaks.strokeAccent) UiTweaks.scaleAlpha(theme.accent, 0.55f)
+                paint.color = if (UiTweaks.strokeAccent && !theme.isPro) UiTweaks.scaleAlpha(theme.accent, 0.55f)
                 else if (dark) Color.argb(0x3A, 255, 255, 255) else Color.argb(0xCC, 255, 255, 255)
                 val r2 = max(0f, radius - strokePx / 2f)
                 canvas.drawLine(left + r2, top + strokePx / 2f, right - r2, top + strokePx / 2f, paint)
@@ -972,10 +996,4 @@ class TweakPreviewView(context: Context, private val theme: AppTheme) : View(con
 
         canvas.restore()
     }
-}
-
-/** 预览卡要用的少量全局色（由 MainActivity 在 reload 后写入） */
-object ThemeColors {
-    /** 0 = 未设置；否则为自定义底色（渐变时取中间色） */
-    var customBg = 0
 }

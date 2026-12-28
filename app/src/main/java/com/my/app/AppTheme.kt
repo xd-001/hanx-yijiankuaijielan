@@ -31,9 +31,7 @@ data class AppTheme(
     val dangerBg: Int,
     val dangerText: Int
 ) {
-    val isDark: Boolean get() = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK ||
-        appearance == APPEARANCE_GRAPHITE || appearance == APPEARANCE_CLEAR_DARK ||
-        appearance == APPEARANCE_PRO_DARK
+    val isDark: Boolean get() = isDarkAppearance(appearance)
     val isPro: Boolean get() = appearance == APPEARANCE_PRO || appearance == APPEARANCE_PRO_DARK
 
     /**
@@ -179,14 +177,6 @@ data class AppTheme(
 
         fun readAppearance(context: Context): Int {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            // 本次测试在其它背景间切换过；恢复用户最喜欢的第一版「天光」一次，并把主题色留给用户自己的选择
-            if (!prefs.getBoolean("restore_first_clear_v1", false)) {
-                prefs.edit()
-                    .putInt(KEY_APPEARANCE, APPEARANCE_CLEAR)
-                    .putBoolean("restore_first_clear_v1", true)
-                    .apply()
-                return APPEARANCE_CLEAR
-            }
             val saved = prefs.getInt(KEY_APPEARANCE, APPEARANCE_LIGHT)
             // 上界要跟着 appearanceOrder 走，别再写死某个常量 ——
             // 之前写成 0..APPEARANCE_GREEN，新增的雾蓝/藕粉/淡紫都被判非法了
@@ -218,7 +208,7 @@ data class AppTheme(
                 .apply()
         }
 
-        /** 只改强调色（背景另走 save/saveNightAppearance 的场景用） */
+        /** 只改强调色（背景另走 save 的场景用） */
         fun saveAccent(context: Context, accent: Int) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                 .putInt(KEY_ACCENT, accent).apply()
@@ -231,15 +221,26 @@ data class AppTheme(
             return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES
         }
 
-        fun readNightAppearance(context: Context): Int {
-            val v = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getInt("night_appearance", APPEARANCE_DIM)
-            return normalizeAppearance(v)
-        }
+        /** 深色档判定的唯一口径：夜间温和 / 夜间激进 / 石墨 / Clear 深色 / Pro 暗夜 */
+        fun isDarkAppearance(v: Int): Boolean = v == APPEARANCE_DIM || v == APPEARANCE_DARK ||
+            v == APPEARANCE_GRAPHITE || v == APPEARANCE_CLEAR_DARK || v == APPEARANCE_PRO_DARK
 
-        fun saveNightAppearance(context: Context, appearance: Int) {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putInt("night_appearance", appearance).apply()
+        /**
+         * 风格 × 明暗模式 × 背景档 合成后真正生效的档位。
+         * 只读偏好、不碰微调快照，所以 UiTweaks 判昼夜用的是同一口径 ——
+         * 「白天模式 + 石墨背景」这种界面已是深色的情况，夜间微调也能正确生效。
+         */
+        fun resolveAppearance(context: Context): Int {
+            val saved = readAppearance(context)
+            val dark = when (readMode(context)) {
+                MODE_NIGHT -> true
+                MODE_FOLLOW -> isSystemDark(context)
+                else -> false
+            }
+            if (readStyle(context) == STYLE_PRO) return if (dark) APPEARANCE_PRO_DARK else APPEARANCE_PRO
+            if (dark) return APPEARANCE_CLEAR_DARK
+            return if (saved == APPEARANCE_DIM || saved == APPEARANCE_DARK || saved == APPEARANCE_GRAPHITE)
+                APPEARANCE_CLEAR_DARK else saved
         }
 
         /**
@@ -270,27 +271,23 @@ data class AppTheme(
 
         /** 2.0：在基础主题上叠「自定义主题色 / 自定义底色·渐变 / 卡片底色倾向」 */
         private fun applyTweaks(context: Context, t: AppTheme): AppTheme {
+            var bg = t.bg
+            if (UiTweaks.bgGradOn) {
+                val c1 = UiTweaks.bgForDark(UiTweaks.parseHex(UiTweaks.bgGrad1, bg), t.isDark)
+                val c2 = UiTweaks.bgForDark(UiTweaks.parseHex(UiTweaks.bgGrad2, bg), t.isDark)
+                bg = UiTweaks.mixColor(c1, c2, 0.5f)
+            } else if (UiTweaks.bgCustom.isNotBlank()) {
+                val c = UiTweaks.parseHex(UiTweaks.bgCustom, 0)
+                if (c != 0) bg = UiTweaks.bgForDark(c, t.isDark)
+            }
             var accent = t.accent
             var accentSoft = t.accentSoft
             if (UiTweaks.customAccent.isNotBlank()) {
                 val c = UiTweaks.parseHex(UiTweaks.customAccent, 0)
                 if (c != 0) {
-                    accent = c
-                    accentSoft = UiTweaks.softFromAccent(c, t.isDark)
-                }
-            }
-            var bg = t.bg
-            ThemeColors.customBg = 0
-            if (UiTweaks.bgGradOn) {
-                val c1 = UiTweaks.bgForDark(UiTweaks.parseHex(UiTweaks.bgGrad1, bg), t.isDark)
-                val c2 = UiTweaks.bgForDark(UiTweaks.parseHex(UiTweaks.bgGrad2, bg), t.isDark)
-                bg = UiTweaks.mixColor(c1, c2, 0.5f)
-                ThemeColors.customBg = bg
-            } else if (UiTweaks.bgCustom.isNotBlank()) {
-                val c = UiTweaks.parseHex(UiTweaks.bgCustom, 0)
-                if (c != 0) {
-                    bg = UiTweaks.bgForDark(c, t.isDark)
-                    ThemeColors.customBg = bg
+                    // 自定义色只当种子：暗色下抬到可读明度（预设色本来就有亮/暗双值，自定义色以前没有）
+                    accent = UiTweaks.accentForDark(c, t.isDark, bg)
+                    accentSoft = UiTweaks.softFromAccent(accent, t.isDark)
                 }
             }
             var card = t.card
@@ -313,39 +310,11 @@ data class AppTheme(
             )
         }
 
-        private fun currentBase(context: Context): AppTheme {
-            val accent = readAccent(context)
-            val saved = readAppearance(context)
-            val style = readStyle(context)
-            if (style == STYLE_PRO) {
-                val dark = when (readMode(context)) {
-                    MODE_NIGHT -> true
-                    MODE_FOLLOW -> isSystemDark(context)
-                    else -> false
-                }
-                return build(if (dark) APPEARANCE_PRO_DARK else APPEARANCE_PRO, accent)
-            }
-            val pro = saved == APPEARANCE_PRO || saved == APPEARANCE_PRO_DARK
-            fun dayTheme(): AppTheme {
-                // 石墨 / 夜间值一律进入 Clear 深色，而不是掉回旧暗色皮肤
-                return if (saved == APPEARANCE_DIM || saved == APPEARANCE_DARK || saved == APPEARANCE_GRAPHITE)
-                    build(APPEARANCE_CLEAR_DARK, accent)
-                else build(saved, accent)
-            }
-            return when (readMode(context)) {
-                MODE_NIGHT -> build(if (pro) APPEARANCE_PRO_DARK else APPEARANCE_CLEAR_DARK, accent)
-                MODE_FOLLOW -> if (isSystemDark(context))
-                    build(if (pro) APPEARANCE_PRO_DARK else APPEARANCE_CLEAR_DARK, accent)
-                    else dayTheme()
-                else -> dayTheme()
-            }
-        }
+        private fun currentBase(context: Context): AppTheme =
+            build(resolveAppearance(context), readAccent(context))
 
         fun build(appearance: Int, accentId: Int): AppTheme {
-            // GRAPHITE 也是深色档：漏掉它会让石墨拿到亮色系 accent/accentSoft
-            val dark = appearance == APPEARANCE_DIM || appearance == APPEARANCE_DARK ||
-                appearance == APPEARANCE_GRAPHITE || appearance == APPEARANCE_CLEAR_DARK ||
-                appearance == APPEARANCE_PRO_DARK
+            val dark = isDarkAppearance(appearance)
             val idx = if (accentId in ACCENTS.indices) accentId else 0
             // 每套外观都尊重用户选的主题色；天光不再硬编码蓝色并覆盖 accent_id
             val accent = ACCENTS[idx][if (dark) 1 else 0]
