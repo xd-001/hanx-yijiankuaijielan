@@ -93,7 +93,6 @@ object UiTweaks {
     const val K_NAV_STYLE = "tw_nav_style"         // 0 完整文字 / 1 仅选中项
     const val K_ICON_RADIUS = "tw_icon_radius"     // 0..50 (%)
     const val K_ICON_GAP = "tw_icon_gap"           // 0..12 (dp)
-    const val K_STATUS_LINK = "tw_status_link"
     const val K_NIGHT = "tw_night"
     const val K_RECIPES = "tw_recipes"
 
@@ -199,8 +198,6 @@ object UiTweaks {
     var iconRadiusPct = 0f
         private set
     var iconGapDp = 0f
-        private set
-    var statusLink = false
         private set
     var nightOn = false
         private set
@@ -311,7 +308,6 @@ object UiTweaks {
         navDots = p.getInt(K_NAV_STYLE, 0) == 1
         iconRadiusPct = p.getInt(K_ICON_RADIUS, 0).coerceIn(0, 50) / 100f
         iconGapDp = p.getInt(K_ICON_GAP, 0).coerceIn(0, 12).toFloat()
-        statusLink = p.getBoolean(K_STATUS_LINK, false)
 
         val sys = try {
             Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
@@ -340,7 +336,7 @@ object UiTweaks {
             K_BG_GRAD1, K_BG_GRAD2, K_BG_GRAD_ANGLE, K_IMG_BLUR, K_IMG_BRIGHT, K_IMG_DARKEN,
             K_IMG_SAT, K_IMG_SCALE, K_CARD_ALPHA, K_CARD_TINT, K_CARD_GLOSS_PCT, K_STROKE_SRC,
             K_TRACK_ALPHA, K_FONT_SCALE, K_DIGITS_WEIGHT, K_DENSITY, K_NAV_STYLE, K_ICON_RADIUS,
-            K_ICON_GAP, K_STATUS_LINK, K_NIGHT
+            K_ICON_GAP, K_NIGHT
         )
         for (k in keys) {
             ed.remove(k)
@@ -361,7 +357,7 @@ object UiTweaks {
             K_BG_GRAD1, K_BG_GRAD2, K_BG_GRAD_ANGLE,
             K_IMG_BLUR, K_IMG_BRIGHT, K_IMG_DARKEN, K_IMG_SAT, K_IMG_SCALE, K_CARD_ALPHA,
             K_CARD_TINT, K_CARD_GLOSS_PCT, K_STROKE_SRC, K_TRACK_ALPHA, K_FONT_SCALE,
-            K_DIGITS_WEIGHT, K_DENSITY, K_NAV_STYLE, K_ICON_RADIUS, K_ICON_GAP, K_STATUS_LINK,
+            K_DIGITS_WEIGHT, K_DENSITY, K_NAV_STYLE, K_ICON_RADIUS, K_ICON_GAP, 
             K_NIGHT
         )
         return keys.none { p.contains(it) || (it in NIGHT_VISUAL_KEYS && p.contains(nightKey(it))) }
@@ -557,7 +553,7 @@ object UiTweaks {
     )
     private val CONFIG_BOOL_BASE = listOf(
         K_BG_DECOR, K_DIGITS_MONO, K_REDUCE_MOTION, K_CARD_3D, K_CARD_GLOSS, K_BG_LIVE,
-        K_GLOW_FOLLOW, K_BG_GRAD_ON, K_STATUS_LINK, K_NIGHT
+        K_GLOW_FOLLOW, K_BG_GRAD_ON, K_NIGHT
     )
     private val CONFIG_COLOR_BASE = listOf(K_ACCENT_CUSTOM, K_ACCENT2, K_BG_CUSTOM, K_BG_GRAD1, K_BG_GRAD2)
 

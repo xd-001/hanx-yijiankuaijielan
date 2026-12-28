@@ -352,35 +352,12 @@ object WidgetUpdater {
         else 0xFFFFFFFF.toInt()
     }
 
-    /** 可选色板（名称 + 颜色） */
-    val BG_COLORS: List<Pair<String, Int>> = listOf(
-        "白" to 0xFFFFFFFF.toInt(),
-        "雾白" to 0xFFF2F4F7.toInt(),
-        "石墨" to 0xFF2C3440.toInt(),
-        "墨黑" to 0xFF000000.toInt(),
-        "雾蓝" to 0xFF3A6EA5.toInt(),
-        "藏青" to 0xFF1F3A5F.toInt(),
-        "灰蓝" to 0xFF5A7A96.toInt(),
-        "墨绿" to 0xFF3F6B52.toInt(),
-        "橄榄" to 0xFF6B7043.toInt(),
-        "暖橙" to 0xFFB5651D.toInt(),
-        "暗红" to 0xFF8B3A3A.toInt(),
-        "藕紫" to 0xFF7A5C8E.toInt(),
-        "米黄" to 0xFFC4A566.toInt(),
-        "深棕" to 0xFF4A3728.toInt()
-    )
-
     /** 这个实例属于竖版 Provider 吗（决定用 2 列骨架还是 10 列骨架） */
     private fun tallWidgetIds(context: Context): Set<Int> = runCatching {
         AppWidgetManager.getInstance(context)
             .getAppWidgetIds(ComponentName(context, QuickWidgetTallProvider::class.java))
             .toSet()
     }.getOrDefault(emptySet())
-
-    private fun selectedApps(context: Context): List<String> =
-        (context.getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
-            .getString("selected_apps", "") ?: "")
-            .split(",").filter { it.isNotEmpty() }
 
     /** 图标覆盖/图标包变动后必须调用：这个缓存不清，插件会一直显示换之前的旧位图 */
     fun invalidateIconCache() {

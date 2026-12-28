@@ -54,12 +54,6 @@ object AppIcons {
         prefs(context).edit().putString(KEY_PACK, PACK_CUSTOM).apply()
     }
 
-    /** 这个包有没有对应的猫猫图标（设置页判断能不能开、预览判断能不能用） */
-    fun hasCatIcon(context: Context, pkg: String): Boolean {
-        if (iconPackMode(context) != 1) return false
-        return runCatching { context.assets.list(CAT_ASSET_DIR)?.contains("$pkg.png") == true }.getOrDefault(false)
-    }
-
     private val catBitmaps = object : android.util.LruCache<String, Bitmap>(32) {
         override fun sizeOf(key: String, value: Bitmap): Int = 1
     }
