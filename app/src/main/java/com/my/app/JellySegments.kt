@@ -4,18 +4,24 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Build
 import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
+import android.view.VelocityTracker
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 import kotlin.math.abs
@@ -36,6 +42,7 @@ class JellySegments(context: Context) : View(context) {
         set(value) {
             // 换选项集时旧动画的目标/位置都失效了，先停掉再落位
             cancelRunning()
+            cancelPress()
             field = value
             sel = if (value.isEmpty()) 0 else sel.coerceIn(0, value.size - 1)
             pos = sel.toFloat()
@@ -75,6 +82,11 @@ class JellySegments(context: Context) : View(context) {
     /** 高光棱亮边强度：>0 用亮边（浅色主题），<=0 用极弱边（深色主题） */
     var rimLightAlpha = 1
 
+    /** 液态玻璃按压反馈（4.2.11）：仅底部导航 / 统计托盘开启（styleCapsuleBar 里置 true） */
+    var liquidPress = false
+    /** 按压进度 0..1：MainActivity 用它驱动玻璃的折射 / 色散 / 染色 / 缩放 */
+    var onPressChanged: ((Float) -> Unit)? = null
+
     /** 滑块当前位置，动画途中会短暂越界 */
     private var pos = 0f
     /** 拉长程度 0..1 */
@@ -82,6 +94,16 @@ class JellySegments(context: Context) : View(context) {
     private var running: ValueAnimator? = null
     /** 本次 ACTION_UP 命中的格子，交给 performClick() 统一完成选择与点击反馈 */
     private var pendingPickIndex = -1
+    /** 按压进度 / 拖动速度（px/ms，按压时驱动滑块挤压）/ 触点位置 */
+    private var pressP = 0f
+    private var pressVx = 0f
+    private var pressAnim: ValueAnimator? = null
+    private var pressVt: VelocityTracker? = null
+    private var touchX = 0f
+    private var touchY = 0f
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glowClip = Path()
+    private var glowShader: RadialGradient? = null
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -227,16 +249,38 @@ class JellySegments(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 isPressed = true
                 pendingPickIndex = -1
+                if (liquidPress) {
+                    touchX = event.x
+                    touchY = event.y
+                    pressVx = 0f
+                    pressVt?.recycle()
+                    pressVt = VelocityTracker.obtain().also { it.addMovement(event) }
+                    animatePress(1f)
+                }
                 return true
             }
-            MotionEvent.ACTION_MOVE -> return true
+            MotionEvent.ACTION_MOVE -> {
+                if (liquidPress && pressP > 0f) {
+                    touchX = event.x
+                    touchY = event.y
+                    pressVt?.addMovement(event)
+                    pressVt?.let {
+                        it.computeCurrentVelocity(1000)
+                        pressVx = (it.xVelocity / 1000f).coerceIn(-1.4f, 1.4f)
+                    }
+                    invalidate()
+                }
+                return true
+            }
             MotionEvent.ACTION_CANCEL -> {
                 isPressed = false
                 pendingPickIndex = -1
+                endPress()
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 isPressed = false
+                endPress()
                 val i = indexAt(event.x, event.y)
                 if (i >= 0) {
                     // 选择与 onPickChanged 都放到 performClick() 里走统一入口：
@@ -250,6 +294,55 @@ class JellySegments(context: Context) : View(context) {
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    // ---------- 液态玻璃按压进度（4.2.11，纯自研 View 动画） ----------
+
+    private fun animatePress(target: Float) {
+        pressAnim?.cancel()
+        pressAnim = null
+        val ms = UiTweaks.motionScale
+        val from = pressP
+        if (ms <= 0.01f || abs(from - target) < 0.001f) {
+            setPress(target)
+            return
+        }
+        val anim = ValueAnimator.ofFloat(from, target)
+        anim.duration = ((if (target > from) 170f else 340f) * ms).toLong().coerceIn(60L, 520L)
+        anim.interpolator = DecelerateInterpolator(if (target > from) 1.8f else 2.2f)
+        anim.addUpdateListener { a ->
+            setPress((a.animatedValue as Float).coerceIn(0f, 1f))
+        }
+        pressAnim = anim
+        anim.start()
+    }
+
+    private fun setPress(v: Float) {
+        if (v == pressP) return
+        pressP = v
+        onPressChanged?.invoke(v)
+        invalidate()
+    }
+
+    /** 松手：停掉速度跟踪并回弹归零 */
+    private fun endPress() {
+        pressVt?.recycle()
+        pressVt = null
+        pressVx = 0f
+        if (liquidPress) animatePress(0f)
+    }
+
+    /** 立刻结束按压态（换选项集 / 离窗），不播回弹 */
+    private fun cancelPress() {
+        pressAnim?.cancel()
+        pressAnim = null
+        pressVt?.recycle()
+        pressVt = null
+        pressVx = 0f
+        if (pressP != 0f) {
+            pressP = 0f
+            onPressChanged?.invoke(0f)
+        }
     }
 
     override fun performClick(): Boolean {
@@ -343,17 +436,38 @@ class JellySegments(context: Context) : View(context) {
         val squash = (stretch * 0.10f + (over / span).coerceAtMost(0.18f)).coerceAtMost(0.24f)
         val full = (h - padPx * 2f).coerceAtLeast(1f)
         val th = full * (1f - squash)
-        val top = padPx + (full - th) / 2f
+        // 液态玻璃按压（4.2.11）：按下整体微胀；拖动速度带来横向拉伸 / 纵向挤压
+        val pp = if (liquidPress) pressP else 0f
+        val dragK = if (liquidPress) abs(pressVx).coerceAtMost(1.2f) else 0f
+        val sx = 1f + 0.06f * pp + 0.22f * dragK * pp
+        val sy = 1f + 0.06f * pp - 0.14f * dragK * pp
+        val cxThumb = (left + right) / 2f
+        val hw = span * sx / 2f
+        val fLeft = (cxThumb - hw).coerceAtLeast(padPx)
+        val fRight = (cxThumb + hw).coerceAtMost(w - padPx)
+        val fTh = (th * sy).coerceIn(dp(6f), full)
+        val fTop = padPx + (full - fTh) / 2f
         paint.color = thumbColor
-        rect.set(left, top, left + span, top + th)
-        val rr = min(dp(thumbRadiusDp), th / 2f)
+        rect.set(fLeft, fTop, fRight, fTop + fTh)
+        val rr = min(dp(thumbRadiusDp), fTh / 2f)
         canvas.drawRoundRect(rect, rr, rr, paint)
-        if (thumbStrokeColor != 0) {
+        if (pp > 0.002f) {
+            // 按压时滑块外沿起一圈主题色细亮边（textColorOn 即当前强调色）
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1.4f)
+            paint.color = Color.argb((200 * pp).toInt().coerceIn(0, 255),
+                Color.red(textColorOn), Color.green(textColorOn), Color.blue(textColorOn))
+            val inset = paint.strokeWidth / 2f
+            rect.set(fLeft + inset, fTop + inset, fRight - inset, fTop + fTh - inset)
+            val rrRing = (rr - inset).coerceAtLeast(0f)
+            canvas.drawRoundRect(rect, rrRing, rrRing, paint)
+            paint.style = Paint.Style.FILL
+        } else if (thumbStrokeColor != 0) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = dp(1f)
             paint.color = thumbStrokeColor
             val inset = paint.strokeWidth / 2f
-            rect.set(left + inset, top + inset, left + span - inset, top + th - inset)
+            rect.set(fLeft + inset, fTop + inset, fRight - inset, fTop + fTh - inset)
             val rr2 = (rr - inset).coerceAtLeast(0f)
             canvas.drawRoundRect(rect, rr2, rr2, paint)
             paint.style = Paint.Style.FILL
@@ -376,10 +490,45 @@ class JellySegments(context: Context) : View(context) {
             }
         }
         paint.textAlign = Paint.Align.LEFT
+
+        if (pp > 0.002f) {
+            // 触点径向白光 + 整块提亮：裁剪在胶囊圆角内，不溢出玻璃外形
+            canvas.save()
+            glowClip.reset()
+            glowClip.addRoundRect(0f, 0f, w, h, h / 2f, h / 2f, Path.Direction.CW)
+            canvas.clipPath(glowClip)
+            if (Build.VERSION.SDK_INT >= 29) glowPaint.blendMode = BlendMode.PLUS
+            glowPaint.shader = null
+            glowPaint.color = Color.WHITE
+            glowPaint.alpha = (255f * 0.06f * pp).toInt().coerceIn(0, 255)
+            canvas.drawRect(0f, 0f, w, h, glowPaint)
+
+            val rad = (h * 1.5f).coerceAtLeast(dp(60f))
+            val sh = glowShader ?: RadialGradient(
+                0f, 0f, 1f,
+                intArrayOf(Color.WHITE, 0x99FFFFFF.toInt(), 0x00FFFFFF),
+                floatArrayOf(0f, 0.42f, 1f),
+                Shader.TileMode.CLAMP
+            ).also { glowShader = it }
+            val m = android.graphics.Matrix()
+            m.setScale(rad, rad)
+            sh.setLocalMatrix(m)
+            glowPaint.shader = sh
+            glowPaint.alpha = (255f * 0.16f * pp).toInt().coerceIn(0, 255)
+            canvas.save()
+            canvas.translate(touchX.coerceIn(0f, w), touchY.coerceIn(0f, h))
+            canvas.drawCircle(0f, 0f, rad, glowPaint)
+            canvas.restore()
+            glowPaint.shader = null
+            glowPaint.alpha = 255
+            if (Build.VERSION.SDK_INT >= 29) glowPaint.blendMode = BlendMode.SRC_OVER
+            canvas.restore()
+        }
     }
 
     override fun onDetachedFromWindow() {
         cancelRunning()
+        cancelPress()
         // 动画被打断时滑块直接落到当前选中格，别停在半路
         pos = sel.toFloat()
         stretch = 0f

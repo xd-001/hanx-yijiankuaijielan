@@ -59,6 +59,13 @@ class MainActivity : AppCompatActivity() {
     private var clearStatusPill: TextView? = null
     /** 运行状态悬浮胶囊的液态玻璃底（4.2.10 起替代旧 roundedGlass 底），空则回退旧底 */
     private var clearStatusGlass: LiquidGlassView? = null
+    /** 导航玻璃底（4.2.11 按压动效直接改它的折射 / 色散 / 染色 / 缩放） */
+    private var navGlass: LiquidGlassView? = null
+    /** 状态圆钮的触点高光层 + 当前状态色 + 按压进度（4.2.11） */
+    private var clearStatusGlow: PressGlowView? = null
+    private var statusGlassTint = 0
+    private var statusPressP = 0f
+    private var statusPressAnim: android.animation.ValueAnimator? = null
     /** 「…」启动态的时间窗口起点；超时没看到通知就按「已停止」显示 */
     private var statusWaitStartMs = 0L
     private var statusFabDownX = 0f
@@ -504,6 +511,12 @@ class MainActivity : AppCompatActivity() {
         floatingStatus.post { placeFloatingStatus(floatingStatus) }
 
         setContentView(rootFrame)
+        // 4.2.12：玻璃背景源指到整个 DecorView —— 渐变光场挂在 DecorView 底层，
+        // 而玻璃默认捕获直接父容器 rootFrame（自身透明），捕不到光场会把玻璃画成一块实心深色。
+        // 这样底部导航与状态圆钮折射/模糊的才是整页真实背景（光场 + 页面内容）。
+        val glassBackdrop = window?.decorView
+        navGlass?.backdropSource = glassBackdrop
+        clearStatusGlass?.backdropSource = glassBackdrop
         // 必须放在 setContentView 之后：之前 DecorView 还没建出来，
         // 调 window.insetsController 会 NPE（1.3.0 的崩溃就是这么来的）
         applySystemBars()
@@ -545,7 +558,8 @@ class MainActivity : AppCompatActivity() {
         appsPage.addView(
             appsPreviewCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dpToPx(4f) }
+                // 4.2.14：之前没有下边距，和下面的「排序方式」贴在一起；统一成 8dp
+                .apply { topMargin = dpToPx(4f); bottomMargin = dpToPx(8f) }
         )
 
         val optParams = LinearLayout.LayoutParams(
@@ -604,7 +618,8 @@ class MainActivity : AppCompatActivity() {
         val hideAppsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpToPx(14f), dpToPx(12f), dpToPx(12f), dpToPx(12f))
+            // 4.2.13：右侧也和其余设置卡一样 14dp（原来 12dp，箭头比别的控件贴边一点）
+            setPadding(dpToPx(14f), dpToPx(12f), dpToPx(14f), dpToPx(12f))
             background = roundedBg(palette.card, 12f)
             setOnClickListener { showHideAppsDialog() }
             addView(TextView(this@MainActivity).apply {
@@ -618,18 +633,23 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(palette.textTertiary)
             })
         }
+        // 4.2.14：撤掉 16dp 的顶边距（原来和「常用 APP」之间空出 24dp 显得太远），上下都归 8dp
         appsPage.addView(hideAppsRow, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dpToPx(16f); bottomMargin = dpToPx(10f) })
+        ).apply { bottomMargin = dpToPx(8f) })
 
         appsPage.addView(heroButton("打开网格极速多选") { showUnifiedPicker(TARGET_NOTIFY) }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dpToPx(12f) })
+        ).apply { bottomMargin = dpToPx(8f) })
 
         // 一周没怎么用的应用：日均 < 1 次（一周总数 < 7）
-        idleAppsCard()?.let { appsPage.addView(it) }
+        idleAppsCard()?.let {
+            appsPage.addView(it, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dpToPx(8f) })
+        }
 
-        appsPage.addView(TextView(this).apply { text = "已选队列"; textSize = 13f; setPadding(0, dpToPx(12f), 0, dpToPx(8f)); setTextColor(palette.textSecondary) })
+        appsPage.addView(TextView(this).apply { text = "已选队列"; textSize = 13f; setPadding(0, 0, 0, dpToPx(8f)); setTextColor(palette.textSecondary) })
 
         selectedListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         appsPage.addView(selectedListContainer)
@@ -778,10 +798,12 @@ class MainActivity : AppCompatActivity() {
             }
         )
         val statusColor = if (running || starting) palette.accent else palette.dangerText
+        statusGlassTint = statusColor
         val glass = clearStatusGlass
         if (glass != null) {
-            // 液态玻璃版：底色由玻璃自身染色，保留运行/停止的状态色提示
-            glass.setGlassTint(statusColor, 0.26f)
+            // 液态玻璃版：底色由玻璃自身染色，保留运行/停止的状态色提示；
+            // 按住期间强度随按压进度再加一点（statusPressP，4.2.11）
+            glass.setGlassTint(statusColor, 0.26f + 0.14f * statusPressP)
         } else {
             pill.background = roundedGlass(statusTintFill(statusColor), 27f)
         }
@@ -1673,6 +1695,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Z1 卡片底：Pro 走清透棱镜玻璃，其余走安静阅读纸面，圆角与描边都吃微调值。 */
+    /** 4.2.15：统计页两张卡是否用液态玻璃底（QuickPrefs.stat_glass，默认 false＝原来的卡片） */
+    private fun statGlassOn(): Boolean =
+        getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).getBoolean("stat_glass", false)
+
+    /**
+     * 4.2.14：内容卡包进液态玻璃底（QWEA0 LiquidGlassView，MIT）。
+     * 背景源和导航/圆钮一样指向整个 DecorView，才能捕到页面底层渐变光场；
+     * 关掉自适应压暗（浅底会叠黑纱发灰），关闭逐帧重绘（只在滚动/重绘时刷新）。
+     */
+    private fun glassCardWrap(content: LinearLayout, radiusDp: Float): LiquidGlassView {
+        val glass = LiquidGlassView(this).apply {
+            cornerRadius = dpToPx(UiTweaks.radiusFor(radiusDp)).toFloat()
+            material = GlassMaterial.REGULAR
+            enableAdaptiveTint = false
+            enableDynamicBackground = UiTweaks.glowAnimating()
+            collectFrameStats = false
+            // 大面板：折射/斜面给大一点，边缘才有整块玻璃的厚度感（库内部还会按短边钳一次）
+            refractionHeight = dpToPx(18f).toFloat()
+            bevelWidth = dpToPx(16f).toFloat()
+            dispersionStrength = 0.10f
+            backdropSource = window?.decorView
+        }
+        content.background = null
+        glass.addView(content, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT
+        ))
+        return glass
+    }
+
     private fun glassCard(radiusDp: Float): android.graphics.drawable.Drawable {
         val tweakRadPx = dpToPx(UiTweaks.radiusFor(radiusDp)).toFloat()
         val strokePx = UiTweaks.cardStrokePx
@@ -1827,6 +1878,7 @@ class MainActivity : AppCompatActivity() {
      */
     /** 底部浮胶囊三兄弟共用一套外形：同宽、同圆角同字号；统计页两条筛选走 compact 压矮一档 */
     private fun styleCapsuleBar(seg: JellySegments, compact: Boolean = false) {
+        seg.liquidPress = true
         val capA = UiTweaks.capsuleAlpha
         val frost = UiTweaks.capsuleFrost
         seg.equalWeights = true
@@ -1859,8 +1911,13 @@ class MainActivity : AppCompatActivity() {
     private fun newGlassPill(radiusDp: Float): LiquidGlassView = LiquidGlassView(this).apply {
         cornerRadius = dpToPx(UiTweaks.capsuleRadiusFor(radiusDp)).toFloat()
         material = GlassMaterial.REGULAR
-        enableAdaptiveTint = true
-        enableDynamicBackground = true
+        // 4.2.12：关掉「按背景亮度压暗」——浅色页面下会叠 14~22% 黑纱把玻璃染成灰板；
+        // 关掉后走 REGULAR 的白色底染（0x24 白）+ 140% 饱和，才是亮透的玻璃。
+        // 文字是深色灰/主题蓝，浅玻璃上照样可读。
+        enableAdaptiveTint = false
+        // 只在背景真的在流动（动态背景 / 光晕流速）时才开逐帧重绘；平时静止省电，
+        // 按压/滑动时由我们主动 invalidate。库内置按压走 onTouchEvent、被子 View 消费，故另行驱动（4.2.11）。
+        enableDynamicBackground = UiTweaks.glowAnimating()
         collectFrameStats = false
         // 小胶囊比例参考库内示例（96dp 高胶囊用 26dp/22dp），按 54~56dp 高度等比收一档
         refractionHeight = dpToPx(14f).toFloat()
@@ -1890,8 +1947,27 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams.MATCH_PARENT
         )
         val glass = newGlassPill(28f)
+        navGlass = glass
+        // 4.2.11：按压进度 → 玻璃折射 / 色散 / 主题染色 / 微胀（纯自研 View 动画）
+        nav.liquidPress = true
+        nav.onPressChanged = { p -> applyNavGlassPress(glass, p) }
         glass.addView(nav)
         return glass
+    }
+
+    /**
+     * 液态玻璃按压（4.2.11，纯自研）：按压进度 p(0..1) → 折射加深 + 色散增强 + 主题染色 + 微胀上浮。
+     * QWEA0 库只当渲染器用，不用它 onTouchEvent 里的内置按压（事件被自绘子 View / 触摸监听接管）。
+     */
+    private fun applyNavGlassPress(glass: LiquidGlassView, p: Float) {
+        val pp = p.coerceIn(0f, 1f)
+        glass.refractionHeight = dpToPx(14f).toFloat() * (1f + 0.5f * pp)
+        glass.dispersionStrength = 0.12f * (1f + 0.95f * pp)
+        glass.setGlassTint(palette.accent, 0.24f * pp)
+        val sc = 1f + 0.035f * pp
+        glass.scaleX = sc
+        glass.scaleY = sc
+        glass.translationY = -dpToPx(2f) * pp
     }
 
     private fun statusTintFill(baseColor: Int = palette.accent): Int {
@@ -1921,12 +1997,22 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { toggleService() }
             setOnTouchListener { v, ev -> onStatusFabTouch(v, ev) }
         }
+        // 4.2.11：触点高光层（画在符号下面、不拦触摸），按压进度同时驱动玻璃参数
+        val glow = PressGlowView(this).apply {
+            cornerRadius = dpToPx(UiTweaks.capsuleRadiusFor(27f)).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        glass.addView(glow)
         glass.addView(glyph, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
         clearStatusPill = glyph
         clearStatusGlass = glass
+        clearStatusGlow = glow
         return glass
     }
 
@@ -1941,6 +2027,8 @@ class MainActivity : AppCompatActivity() {
                 v.animate().cancel()
                 v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80).start()
                 v.isPressed = true
+                clearStatusGlow?.setTouch(e.x, e.y)
+                animateStatusPress(v, 1f)
                 return true
             }
             android.view.MotionEvent.ACTION_MOVE -> {
@@ -1958,13 +2046,24 @@ class MainActivity : AppCompatActivity() {
                     v.y = statusFabStartY + dy
                     clampFloatingStatus(v)
                 }
+                // 高光跟着手指走（触点相对圆钮的位置也同步）
+                clearStatusGlow?.setTouch(e.x, e.y)
                 return true
             }
             android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
                 v.animate().cancel()
-                v.scaleX = 1f
-                v.scaleY = 1f
+                if (!statusFabDragging) {
+                    // 松手带一点回弹地弹回原尺寸（原来是直接归位）
+                    v.animate()
+                        .scaleX(1f).scaleY(1f)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(2.2f))
+                        .setDuration(340).start()
+                } else {
+                    v.scaleX = 1f
+                    v.scaleY = 1f
+                }
                 v.isPressed = false
+                animateStatusPress(v, 0f)
                 if (e.actionMasked == android.view.MotionEvent.ACTION_UP && !statusFabDragging) {
                     v.performClick()
                 } else if (statusFabDragging) {
@@ -1977,6 +2076,41 @@ class MainActivity : AppCompatActivity() {
             }
         }
         return false
+    }
+
+    /** 状态圆钮按压进度 0..1（4.2.11）：驱动玻璃折射 / 色散 / 染色与触点高光 */
+    private fun animateStatusPress(v: View, target: Float) {
+        statusPressAnim?.cancel()
+        statusPressAnim = null
+        val glass = v as? LiquidGlassView
+        val glow = clearStatusGlow
+        val from = statusPressP
+        val ms = UiTweaks.motionScale
+        val to = target.coerceIn(0f, 1f)
+        if (ms <= 0.01f || kotlin.math.abs(from - to) < 0.001f) {
+            statusPressP = to
+            glass?.let { applyStatusGlassPress(it, to) }
+            glow?.setProgress(to)
+            return
+        }
+        val anim = android.animation.ValueAnimator.ofFloat(from, to)
+        anim.duration = ((if (to > from) 170f else 330f) * ms).toLong().coerceIn(50L, 500L)
+        anim.interpolator = android.view.animation.DecelerateInterpolator(if (to > from) 1.8f else 2.2f)
+        anim.addUpdateListener { a ->
+            val p = (a.animatedValue as Float).coerceIn(0f, 1f)
+            statusPressP = p
+            glass?.let { applyStatusGlassPress(it, p) }
+            glow?.setProgress(p)
+        }
+        statusPressAnim = anim
+        anim.start()
+    }
+
+    private fun applyStatusGlassPress(glass: LiquidGlassView, p: Float) {
+        glass.refractionHeight = dpToPx(14f).toFloat() * (1f + 0.5f * p)
+        glass.dispersionStrength = 0.12f * (1f + 0.95f * p)
+        val tintColor = if (statusGlassTint != 0) statusGlassTint else palette.accent
+        glass.setGlassTint(tintColor, 0.26f + 0.14f * p)
     }
 
     private fun clampFloatingStatus(v: View) {
@@ -3867,6 +4001,19 @@ class MainActivity : AppCompatActivity() {
             UiTweaks.putInt(this@MainActivity, UiTweaks.K_CAPSULE_ALPHA, v)
         }
         if (isProStyle) tweakHint(cardBox, "Pro 棱镜玻璃材质固定：卡片透明度 / 底色倾向 / 描边色源已隐藏（切回 Clear 自动回来）；底部导航也走棱镜玻璃，「胶囊模糊 / 透明度」只作用于按钮和分段胶囊。")
+        // 4.2.16：统计页玻璃卡（小众需求）从设置页挪进外观微调「卡片与胶囊」
+        tweakLinkRow(cardBox, "统计页玻璃卡", if (statGlassOn()) "开 · 液态玻璃" else "关 · 原来的卡片") {
+            showChoiceDialog(
+                "统计页玻璃卡",
+                arrayOf("关 · 原来的卡片（默认）", "开 · 液态玻璃"),
+                if (statGlassOn()) 1 else 0,
+                hint = "只影响统计页首屏「今日打开」总览卡和第二屏「打开次数」趋势卡的底：关＝原来的纸面 / 棱镜玻璃卡，开＝底部导航同款液态玻璃。"
+            ) { which ->
+                getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE).edit()
+                    .putBoolean("stat_glass", which == 1).apply()
+                applyTweaksRecreate()
+            }
+        }
 
         // ============ D · 排版与密度 ============
         val typeBox = tweakGroupBox("排版与密度")
@@ -4392,7 +4539,8 @@ class MainActivity : AppCompatActivity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dpToPx(10f), dpToPx(8f), dpToPx(8f), dpToPx(8f))
+            // 4.2.13：左右内边距与通知页其余设置卡统一为 14dp（原来 10/8，序号和行尾按钮比上面卡片更贴边）
+            setPadding(dpToPx(14f), dpToPx(8f), dpToPx(14f), dpToPx(8f))
             background = roundedBg(palette.card, 12f)
         }
         row.addView(TextView(this).apply {
@@ -6280,18 +6428,22 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(14f) })
+        // 4.2.15：总览卡的液态玻璃改成可设置项（默认关，保持原来的 ProGlassDrawable/ClearHeroDrawable）
+        val heroGlassOn = statGlassOn()
         val heroCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(20f), dpToPx(18f), dpToPx(20f), dpToPx(18f))
-            background = if (isProStyle) ProGlassDrawable(
+            background = if (heroGlassOn) null else if (isProStyle) ProGlassDrawable(
                 dpToPx(UiTweaks.radiusFor(26f)).toFloat(), palette.isDark,
                 heroTint = palette.accent, strokePx = UiTweaks.cardStrokePx
             ) else ClearHeroDrawable(
                 dpToPx(UiTweaks.radiusFor(24f)).toFloat(), palette.isDark, palette.accent, UiTweaks.cardStrokePx
             )
         }
-        if (isProStyle) applyCardShadow(heroCard, 14f, palette.accent)
-        else applyCardShadow(heroCard, 4f, palette.accent)
+        if (!heroGlassOn) {
+            if (isProStyle) applyCardShadow(heroCard, 14f, palette.accent)
+            else applyCardShadow(heroCard, 4f, palette.accent)
+        }
 
         tvHeroLabel = TextView(this).apply {
             text = UsageStats.heroLabelOf(chartRange)
@@ -6343,7 +6495,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         }
         heroCard.addView(tvHeroMeta)
         hero.addView(
-            heroCard,
+            if (heroGlassOn) glassCardWrap(heroCard, if (isProStyle) 26f else 24f) else heroCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
 
@@ -6395,12 +6547,14 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         )
 
         // ---------- 第二屏：趋势 + 完整排行 ----------
+        // 4.2.15：趋势卡同样按开关决定（默认关 = 原来的 glassCard 纸面卡）
+        val chartGlassOn = statGlassOn()
         val chartCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(18f), dpToPx(16f), dpToPx(18f), dpToPx(12f))
-            background = glassCard(20f)
+            background = if (chartGlassOn) null else glassCard(20f)
         }
-        applyCardShadow(chartCard, if (isProStyle) 8f else 4f, palette.accent)
+        if (!chartGlassOn) applyCardShadow(chartCard, if (isProStyle) 8f else 4f, palette.accent)
         val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -6446,7 +6600,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         )
 
         homeSlotViews[1].addView(
-            chartCard,
+            if (chartGlassOn) glassCardWrap(chartCard, 20f) else chartCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                 .apply { bottomMargin = dpToPx(12f) }
         )
@@ -7171,7 +7325,8 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             textSize = 11f
             setLineSpacing(dpToPx(3f).toFloat(), 1f)
             setTextColor(palette.textSecondary)
-            setPadding(dpToPx(12f), dpToPx(10f), dpToPx(12f), dpToPx(10f))
+            // 4.2.13：左右 14dp 与上方设置卡内文对齐（原来 12dp）
+            setPadding(dpToPx(14f), dpToPx(10f), dpToPx(14f), dpToPx(10f))
             background = roundedBg(palette.accentSoft, 12f)
         }
     }

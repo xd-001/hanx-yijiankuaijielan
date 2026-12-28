@@ -83,7 +83,7 @@ object NotifyCore {
         "columns", "sort_mode", "paging_mode", "current_page",
         "vibrate_mode", "record_limit", KEY_WATCHDOG_INTERVAL
     ) + UiTweaks.CONFIG_INT_KEYS
-    private val BOOL_CONFIG_KEYS = setOf("paging_enabled", "user_stopped") + UiTweaks.CONFIG_BOOL_KEYS
+    private val BOOL_CONFIG_KEYS = setOf("paging_enabled", "user_stopped", "stat_glass") + UiTweaks.CONFIG_BOOL_KEYS
     private val STR_CONFIG_KEYS = setOf("selected_apps", "hidden_apps", "pinned_apps")
     /** 外观颜色键："#RRGGBB" / "#AARRGGBB"，空 = 沿用风格档 */
     private val COLOR_CONFIG_KEYS = UiTweaks.CONFIG_COLOR_KEYS
