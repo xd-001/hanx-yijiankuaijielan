@@ -3228,9 +3228,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun backgroundSummary(): String = when {
+        // 摘要说的是「屏幕上真在用的底」：图片铺满时渐变/底色都不参与，别报渐变
+        photoBgActive() -> "自定义图片"
         UiTweaks.bgGradOn -> "自定义渐变"
         UiTweaks.bgCustom.isNotBlank() -> "自定义底色 ${UiTweaks.bgCustom.uppercase()}"
-        isCustomBackgroundOn() -> "自定义图片"
+        isCustomBackgroundOn() -> "自定义图片（夜里走预设底）"
         else -> AppTheme.appearanceLabels[if (AppTheme.readAppearance(this) == AppTheme.APPEARANCE_DIM) AppTheme.APPEARANCE_DARK else AppTheme.readAppearance(this)]
     }
 
