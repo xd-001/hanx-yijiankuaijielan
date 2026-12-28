@@ -23,7 +23,7 @@ import kotlin.math.sin
  *
  * 所有键都有默认值且默认值 = 现状（形状、胶囊、动效、触感…），
  * 没动过的旧用户打开就是原来的样子。Clear / Pro 共用一套键，
- * 但 Pro 棱镜玻璃吃不下的参数见 PRO_INERT_REASON：界面置灰并说明，不静默失效。
+ * 但 Pro 棱镜玻璃吃不下的参数见 PRO_INERT_KEYS：界面在 Pro 下整行隐藏，不静默失效。
  *
  * 2.0 新增（2026-12-28）：
  *  - 颜色轴：自定义主题色、副色（渐变强调）、光晕跟随主题色
@@ -456,16 +456,12 @@ object UiTweaks {
     }
 
     /**
-     * Pro 棱镜玻璃吃不下的参数：材质是固定的，拖了也不会有变化。
-     * 界面据此置灰 + 写明原因，而不是让用户对着没反应的滑杆猜。
+     * Pro 棱镜玻璃吃不下的参数：材质固定，拖了也不会有变化。
+     * 界面在 Pro 下整行隐藏这些项（切回 Clear 自动回来），不让用户对着没反应的滑杆猜。
+     * 卡片透明度 / 卡片底色倾向 / 描边色源 / 光晕数量 / 光晕布局 / 光晕跟随主题色。
      */
-    val PRO_INERT_REASON = mapOf(
-        K_CARD_ALPHA to "Pro 棱镜玻璃的通透度是固定的，这一项只作用于 Clear 纸面。",
-        K_CARD_TINT to "Pro 卡面不吃底色倾向，要换底色用「背景轴 → 自定义底色 / 渐变背景」。",
-        K_STROKE_SRC to "Pro 的亮棱固定是镜面白，不跟主题色。",
-        K_GLOW_COUNT to "Pro 是固定四极散景，光团数量不可调。",
-        K_GLOW_LAYOUT to "Pro 的光团位置固定，布局不可调。",
-        K_GLOW_FOLLOW to "Pro 的光永远由主题色派生，关不掉。"
+    val PRO_INERT_KEYS = setOf(
+        K_CARD_ALPHA, K_CARD_TINT, K_STROKE_SRC, K_GLOW_COUNT, K_GLOW_LAYOUT, K_GLOW_FOLLOW
     )
 
     fun parseHex(s: String, fallback: Int): Int = try {

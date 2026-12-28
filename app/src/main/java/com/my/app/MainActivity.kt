@@ -3052,40 +3052,9 @@ class MainActivity : AppCompatActivity() {
         return box
     }
 
-    /** 当前风格吃不下的参数：画成静态行 + 原因，控件根本不挂监听，杜绝「拖了没反应」 */
-    private fun tweakInertRow(box: LinearLayout, title: String, value: String, reason: String) {
-        tweakDivider(box)
-        val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dpToPx(10f * UiTweaks.densityScale()), 0, dpToPx(8f))
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        row.addView(TextView(this).apply {
-            text = title; textSize = 13f; setTextColor(palette.textTertiary)
-        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(TextView(this).apply {
-            text = value; textSize = 12f; setTextColor(palette.textTertiary)
-            setPadding(0, 0, dpToPx(6f), 0)
-        })
-        wrap.addView(row)
-        wrap.addView(TextView(this).apply {
-            text = reason
-            textSize = 10.5f
-            setTextColor(palette.textTertiary)
-            setLineSpacing(dpToPx(2f).toFloat(), 1f)
-            setPadding(0, dpToPx(3f), 0, 0)
-        })
-        box.addView(wrap)
-    }
-
-    /** Pro 下不适用就画说明行，否则照常画控件 */
-    private fun tweakGuard(box: LinearLayout, key: String, title: String, value: String, build: () -> Unit) {
-        val reason = if (isProStyle) UiTweaks.PRO_INERT_REASON[key] else null
-        if (reason == null) build() else tweakInertRow(box, title, value, reason)
-    }
+    /** 当前风格吃得下这个参数吗？Pro 材质固定的项整行不画，切回 Clear 自动回来 */
+    private fun tweakApplies(key: String): Boolean =
+        !(isProStyle && key in UiTweaks.PRO_INERT_KEYS)
 
     private fun tweakDivider(box: LinearLayout) {
         if (box.childCount > 0) {
@@ -3701,12 +3670,7 @@ class MainActivity : AppCompatActivity() {
         val advOpen = prefs.getBoolean("tw_adv_open", false)
         val quick = tweakGroupBox("常用")
         tweakLinkRow(quick, "主题色", accentSummary()) { showAccentDialog() }
-        if (isProStyle) {
-            tweakInertRow(quick, "背景", backgroundSummary(),
-                "Pro 用自己的画布底色，背景档不生效；换底色用「高级微调 → 背景轴」的自定义底色 / 渐变。")
-        } else {
-            tweakLinkRow(quick, "背景", backgroundSummary()) { showAppearanceDialog() }
-        }
+        if (!isProStyle) tweakLinkRow(quick, "背景", backgroundSummary()) { showAppearanceDialog() }
         tweakSlider(quick, preview, "卡片圆角", 6, 32,
             UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_RADIUS, UiTweaks.DEF_CARD_RADIUS.toInt()), { "$it dp" },
             onRelease = { rebuildTweaksKeepScroll() }) { v ->
@@ -3727,7 +3691,7 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("tw_adv_open", !advOpen).apply()
             rebuildTweaksKeepScroll()
         }
-        tweakHint(quick, "日常够用就这几项。夜间单独微调、副色、胶囊、纹理、排版、形态、动效等全部参数在「高级微调」里；当前风格吃不下的项会置灰并写明原因。")
+        tweakHint(quick, "日常够用就这几项。夜间单独微调、副色、胶囊、纹理、排版、形态、动效等全部参数在「高级微调」里；当前风格吃不下的项会自动隐藏，切回另一套风格就回来。")
 
         // 高级区整体挂进一个容器，收起时只是 GONE，参数一个不丢
         val advHost = LinearLayout(this).apply {
@@ -3743,11 +3707,10 @@ class MainActivity : AppCompatActivity() {
         val col = tweakGroupBox("颜色轴")
         tweakLinkRow(col, "主题色", accentSummary()) { showAccentDialog() }
         tweakHint(col, "预设 20 套（新增 莫兰迪 / 奶油杏 / 薄荷 / 赛博青 / 纸墨 / 玫瑰灰）；选单最后一项可自定义取色（色相 / 饱和度 / 明度）。深色下自定义色会自动抬到可读明度。")
-        tweakGuard(col, UiTweaks.K_GLOW_FOLLOW, "光晕跟随主题色",
-            if (UiTweaks.getBool(this@MainActivity, UiTweaks.K_GLOW_FOLLOW, true)) "开" else "关") {
+        if (tweakApplies(UiTweaks.K_GLOW_FOLLOW)) {
             tweakSwitch(col, preview, "光晕跟随主题色", UiTweaks.K_GLOW_FOLLOW, true)
+            tweakHint(col, "打开后背景光晕由主题色派生（同色 / +40° / -35° / 邻近）；关闭则是固定的蓝 / 橙 / 青。")
         }
-        tweakHint(col, "打开后背景光晕由主题色派生（同色 / +40° / -35° / 邻近）；关闭则是固定的蓝 / 橙 / 青。")
         tweakSwitchDynamic(col, preview, "渐变强调（双色）", (prefs.getString(UiTweaks.K_ACCENT2, "") ?: "").isNotBlank()) { on ->
             val ed = prefs.edit()
             if (on) ed.putString(UiTweaks.K_ACCENT2, String.format("#%06X", 0xFFFFFF and UiTweaks.shiftHue(palette.accent, 40f)))
@@ -3812,13 +3775,9 @@ class MainActivity : AppCompatActivity() {
 
         // ============ B · 背景轴 ============
         val bgBox = tweakGroupBox("背景轴")
-        if (isProStyle) {
-            tweakInertRow(bgBox, "背景", backgroundSummary(),
-                "Pro 用自己的画布底色，背景档不生效；换底色用下面的「自定义底色 / 渐变背景」。")
-        } else {
-            tweakLinkRow(bgBox, "背景", backgroundSummary()) { showAppearanceDialog() }
-        }
-        tweakHint(bgBox, "预设 11 种 + 自定义图片；下面还能叠自定义底色 / 渐变 / 图片增强。建议新微调都开在「深色」背景之后再看。")
+        if (!isProStyle) tweakLinkRow(bgBox, "背景", backgroundSummary()) { showAppearanceDialog() }
+        tweakHint(bgBox, if (isProStyle) "Pro 用自己的画布底色，背景档已隐藏；下面的自定义底色 / 渐变 / 图片增强照常生效。"
+            else "预设 11 种 + 自定义图片；下面还能叠自定义底色 / 渐变 / 图片增强。建议新微调都开在「深色」背景之后再看。")
         tweakSwitchDynamic(bgBox, preview, "自定义底色", (prefs.getString(UiTweaks.K_BG_CUSTOM, "") ?: "").isNotBlank()) { on ->
             val ed = prefs.edit()
             if (on) ed.putString(UiTweaks.K_BG_CUSTOM, "#F3F5F8") else ed.remove(UiTweaks.K_BG_CUSTOM)
@@ -3847,14 +3806,12 @@ class MainActivity : AppCompatActivity() {
         tweakSlider(bgBox, preview, "光晕强度（渗色）", 0, 160, UiTweaks.getInt(this@MainActivity, UiTweaks.K_BG_GLOW, UiTweaks.DEF_BG_GLOW), { if (it == 0) "关闭" else "$it%" }) { v ->
             UiTweaks.putInt(this@MainActivity, UiTweaks.K_BG_GLOW, v)
         }
-        tweakGuard(bgBox, UiTweaks.K_GLOW_COUNT, "光晕数量",
-            "${UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_COUNT, 4)} 团") {
+        if (tweakApplies(UiTweaks.K_GLOW_COUNT)) {
             tweakSlider(bgBox, preview, "光晕数量", 2, 6, UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_COUNT, 4), { "$it 团" }) { v ->
                 UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_COUNT, v)
             }
         }
-        tweakGuard(bgBox, UiTweaks.K_GLOW_LAYOUT, "光晕布局",
-            listOf("默认", "四角", "顶部", "底部", "环绕")[UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_LAYOUT, 0).coerceIn(0, 4)]) {
+        if (tweakApplies(UiTweaks.K_GLOW_LAYOUT)) {
             tweakSegmentWide(bgBox, preview, "光晕布局", listOf("默认", "四角", "顶部", "底部", "环绕"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_LAYOUT, 0)) { which ->
                 UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_LAYOUT, which)
             }
@@ -3891,14 +3848,12 @@ class MainActivity : AppCompatActivity() {
             { if (it == 0) "无" else String.format(java.util.Locale.US, "%.1f px", it / 10f) }) { v ->
             UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_STROKE, v)
         }
-        tweakGuard(cardBox, UiTweaks.K_CARD_ALPHA, "卡片透明度",
-            "${UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_ALPHA, 100)}%") {
+        if (tweakApplies(UiTweaks.K_CARD_ALPHA)) {
             tweakSlider(cardBox, preview, "卡片透明度", 50, 100, UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_ALPHA, 100), { "$it%" }) { v ->
                 UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_ALPHA, v)
             }
         }
-        tweakGuard(cardBox, UiTweaks.K_CARD_TINT, "卡片底色倾向",
-            listOf("纯白", "跟背景", "沾主题")[UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_TINT, 0).coerceIn(0, 2)]) {
+        if (tweakApplies(UiTweaks.K_CARD_TINT)) {
             tweakSegmentWide(cardBox, preview, "卡片底色倾向", listOf("纯白", "跟背景", "沾主题"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_TINT, 0)) { which ->
                 UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_TINT, which)
             }
@@ -3906,8 +3861,7 @@ class MainActivity : AppCompatActivity() {
         tweakSlider(cardBox, preview, "内光强度", 0, 150, UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_GLOSS_PCT, 100), { if (it == 0) "无" else "$it%" }) { v ->
             UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_GLOSS_PCT, v)
         }
-        tweakGuard(cardBox, UiTweaks.K_STROKE_SRC, "描边颜色来源",
-            if (UiTweaks.getInt(this@MainActivity, UiTweaks.K_STROKE_SRC, 0) == 1) "主题色" else "中性") {
+        if (tweakApplies(UiTweaks.K_STROKE_SRC)) {
             tweakSegment(cardBox, preview, "描边颜色来源", listOf("中性", "主题色"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_STROKE_SRC, 0).coerceIn(0, 1)) { which ->
                 UiTweaks.putInt(this@MainActivity, UiTweaks.K_STROKE_SRC, which)
             }
@@ -3927,7 +3881,7 @@ class MainActivity : AppCompatActivity() {
             UiTweaks.getInt(this@MainActivity, UiTweaks.K_CAPSULE_ALPHA, UiTweaks.DEF_CAPSULE_ALPHA), { "$it%" }) { v ->
             UiTweaks.putInt(this@MainActivity, UiTweaks.K_CAPSULE_ALPHA, v)
         }
-        if (isProStyle) tweakHint(cardBox, "Pro 的底部导航走棱镜玻璃，「胶囊模糊 / 胶囊透明度」只作用于按钮和分段胶囊。")
+        if (isProStyle) tweakHint(cardBox, "Pro 棱镜玻璃材质固定：卡片透明度 / 底色倾向 / 描边色源已隐藏（切回 Clear 自动回来）；底部导航也走棱镜玻璃，「胶囊模糊 / 透明度」只作用于按钮和分段胶囊。")
 
         // ============ D · 排版与密度 ============
         val typeBox = tweakGroupBox("排版与密度")
@@ -4792,8 +4746,7 @@ class MainActivity : AppCompatActivity() {
         val current = order.indexOf(activeShown).coerceAtLeast(0)
         showChoiceDialog(
             "背景", options, current,
-            hint = "自定义图片…：用自己的图当背景；选回任意档位即恢复纯色。" +
-                if (isProStyle) "Pro 风格下背景档不生效，换底色请用「外观微调 → 背景轴」的自定义底色 / 渐变。" else ""
+            hint = "自定义图片…：用自己的图当背景；选回任意档位即恢复纯色。"
         ) { which ->
             if (which == order.size) {
                 runCatching {
