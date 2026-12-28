@@ -55,6 +55,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvTopTitle: TextView
     private lateinit var tvTopTotal: TextView
     private var clearStatusPill: TextView? = null
+    /** 「…」启动态的时间窗口起点；超时没看到通知就按「已停止」显示 */
+    private var statusWaitStartMs = 0L
     private var statusFabDownX = 0f
     private var statusFabDownY = 0f
     private var statusFabStartX = 0f
@@ -81,13 +83,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chartView: UsageChartView
     private lateinit var tvChartNumber: TextView
     private lateinit var tvChartDelta: TextView
-    /** 统计页的档位条与来源切换：果冻滑块分段控件（JellySegments） */
+    /** 统计页底部固定托盘：时间档 + 来源两条分段控件挂在这里 */
+    private var homeDock: LinearLayout? = null
     private lateinit var segRanges: JellySegments
     private lateinit var segSource: JellySegments
-    /** 第二屏顶部也放一份来源筛选（合计/通知栏/桌面），和首屏 segSource 双向同步 */
-    private lateinit var segSource2: JellySegments
-    /** 第二屏折线图上的时间档（和首屏档位条同款、双向同步） */
-    private lateinit var segChartRange: JellySegments
     private lateinit var rankContainer: LinearLayout
     /** 频率排序反向：最常用的排到最右边（右手拇指好够） */
     private var freqReverse = false
@@ -216,6 +215,8 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_PICK_ICON = 4201
         /** 自定义背景图（系统文件选择器） */
         private const val REQ_BG_IMAGE = 3003
+        /** 悬浮胶囊「…」启动态最长显示多久 */
+        private const val STATUS_WAIT_MS = 3000L
     }
 
     private val STATUS_TOP = 0
@@ -392,8 +393,8 @@ class MainActivity : AppCompatActivity() {
         for (i in 0 until 2) {
             homeSlotViews.add(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                // 详情屏内容长，底部要留够：状态悬浮条 + 导航 + 余量，否则最后一行被压住
-                val bottom = 236f   // 两屏内容都长，底部统一留足悬浮条 + 导航
+                // 底部两条筛选已固定在分页外面，内容只需要留一点余量
+                val bottom = 40f
                 setPadding(40, dpToPx(24f), 40, dpToPx(bottom))
             })
         }
@@ -412,7 +413,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         homePage.addView(homePager, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
         val pageBottomPad = dpToPx(if (statusPosition == STATUS_BOTTOM) 210f else 110f)
@@ -743,6 +744,8 @@ class MainActivity : AppCompatActivity() {
             navHidden = false
             bottomNav.animate().cancel()
             bottomNav.translationY = 0f
+            homeDock?.animate()?.cancel()
+            homeDock?.translationY = 0f
         }
         // 不重置滚动：每页有自己的滚动条，切回来应该停在原处
         updateNav(page)
@@ -754,8 +757,10 @@ class MainActivity : AppCompatActivity() {
     private fun updateStatus() {
         val pill = clearStatusPill ?: return
         val running = NotifyCore.isNotificationAlive(this)
-        // 刚启动 FGS 时通知可能晚几百毫秒到一两秒，期间别闪一下红色「已停止」吓人
-        val starting = !running && !NotifyCore.isStoppedByUser(this)
+        // 「…」只在刚拉起服务的一小会儿用（通知通常几百毫秒就挂出来，最多等 3 秒）；
+        // 超时还没检测到就按「已停止」显示，避免服务被系统杀了以后一直挂着省略号
+        val starting = !running && !NotifyCore.isStoppedByUser(this) &&
+            android.os.SystemClock.elapsedRealtime() - statusWaitStartMs in 0 until STATUS_WAIT_MS
         val activeColor = if (!palette.isDark) ensureReadable(palette.accent) else palette.accent
         pill.text = when {
             running -> "Ⅱ"
@@ -811,10 +816,11 @@ class MainActivity : AppCompatActivity() {
             updateStatus()
             updateDashboard()
             val waiting = !NotifyCore.isNotificationAlive(this@MainActivity) &&
-                !NotifyCore.isStoppedByUser(this@MainActivity)
-            if (waiting && serviceStateRefreshTries < 40) {
+                !NotifyCore.isStoppedByUser(this@MainActivity) &&
+                (android.os.SystemClock.elapsedRealtime() - statusWaitStartMs) < STATUS_WAIT_MS
+            if (waiting) {
                 serviceStateRefreshTries++
-                uiHandler.postDelayed(this, if (serviceStateRefreshTries < 8) 400L else 1000L)
+                uiHandler.postDelayed(this, 300L)
             } else {
                 serviceStateRefreshTries = 0
             }
@@ -823,6 +829,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun scheduleServiceStateRefresh() {
         serviceStateRefreshTries = 0
+        statusWaitStartMs = android.os.SystemClock.elapsedRealtime()
         uiHandler.removeCallbacks(serviceStateRefreshTask)
         serviceStateRefreshTask.run()
     }
@@ -1100,6 +1107,8 @@ class MainActivity : AppCompatActivity() {
             navHidden = false
             bottomNav.animate().cancel()
             bottomNav.translationY = 0f
+            homeDock?.animate()?.cancel()
+            homeDock?.translationY = 0f
         }
         // 不重置滚动：每页有自己的滚动条，切回来应该停在原处
         updateNav(page)
@@ -1705,6 +1714,7 @@ class MainActivity : AppCompatActivity() {
                 overScrollMode = View.OVER_SCROLL_NEVER
                 isVerticalScrollBarEnabled = false
             }
+            scroll.setOnScrollChangeListener { _, _, y, _, oldY -> handleBottomFloatScroll(y, oldY) }
             return HomeSlotHolder(scroll)
         }
 
@@ -1768,17 +1778,24 @@ class MainActivity : AppCompatActivity() {
 
     /** 往下滑收导航、往回滑露导航（每页各自监听） */
     private fun attachNavAutoHide(scroll: ScrollView) {
-        scroll.setOnScrollChangeListener { _, _, y, _, oldY ->
-            if (!::bottomNav.isInitialized) return@setOnScrollChangeListener
-            val dy = y - oldY
-            if (dy > 8 && y > dpToPx(120f) && !navHidden) {
-                navHidden = true
-                val drop = (bottomNav.height + dpToPx(40f)).toFloat()
-                bottomNav.animate().translationY(drop).setDuration(180).start()
-            } else if (dy < -8 && navHidden) {
-                navHidden = false
-                bottomNav.animate().translationY(0f).setDuration(180).start()
+        scroll.setOnScrollChangeListener { _, _, y, _, oldY -> handleBottomFloatScroll(y, oldY) }
+    }
+
+    /** 底部导航和统计页的筛选托盘一起收起 / 露出 */
+    private fun handleBottomFloatScroll(y: Int, oldY: Int) {
+        if (!::bottomNav.isInitialized) return
+        val dy = y - oldY
+        if (dy > 8 && y > dpToPx(120f) && !navHidden) {
+            navHidden = true
+            val drop = (bottomNav.height + dpToPx(40f)).toFloat()
+            bottomNav.animate().translationY(drop).setDuration(180).start()
+            homeDock?.let { d ->
+                d.animate().translationY(d.height + dpToPx(20f).toFloat()).setDuration(180).start()
             }
+        } else if (dy < -8 && navHidden) {
+            navHidden = false
+            bottomNav.animate().translationY(0f).setDuration(180).start()
+            homeDock?.animate()?.translationY(0f)?.setDuration(180)?.start()
         }
     }
 
@@ -3209,14 +3226,15 @@ class MainActivity : AppCompatActivity() {
         return card
     }
 
+    /** 说明文字收进小问号：点一下才弹出来，页面只留控件本身 */
     private fun tweakHint(box: LinearLayout, msg: String) {
-        box.addView(TextView(this).apply {
-            text = msg
-            textSize = 11f
-            setTextColor(palette.textSecondary)
-            setLineSpacing(dpToPx(3f).toFloat(), 1f)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
             setPadding(0, dpToPx(2f), 0, dpToPx(8f))
-        })
+        }
+        row.addView(helpDot("说明", msg), LinearLayout.LayoutParams(dpToPx(18f), dpToPx(18f)))
+        box.addView(row)
     }
 
     private fun tweakButton(box: LinearLayout, text: String, primary: Boolean = false, onClick: () -> Unit) {
@@ -3349,7 +3367,7 @@ class MainActivity : AppCompatActivity() {
         box.addView(wrap)
     }
 
-    /** 自定义取色：色相 / 饱和度 / 明度三条滑杆 + 实时色块（不依赖外部库） */
+    /** 自定义取色：上面 HSV 圆盘，下面三条滑杆 + 实时色块（不依赖外部库） */
     private fun showColorPicker(title: String, initialHex: String, onPick: (String) -> Unit) {
         val start = UiTweaks.parseHex(initialHex, 0xFF007AFF.toInt())
         val hsv0 = FloatArray(3)
@@ -3361,34 +3379,55 @@ class MainActivity : AppCompatActivity() {
         }
         val swatch = View(this).apply {
             background = roundedBg(Color.HSVToColor(hsv), 12f)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(40f))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(34f))
         }
         box.addView(swatch)
         val hexTv = TextView(this).apply {
             textSize = 12f
             setTextColor(palette.textSecondary)
-            setPadding(dpToPx(2f), dpToPx(8f), 0, 0)
+            setPadding(dpToPx(2f), dpToPx(6f), 0, 0)
         }
         box.addView(hexTv)
         fun toHex(): String = String.format("#%06X", 0xFFFFFF and Color.HSVToColor(hsv))
+        val sliders = arrayOfNulls<SeekBar>(3)
+        var wheel: ColorWheelView? = null
+        fun syncSliders() {
+            sliders[0]?.progress = hsv[0].toInt().coerceIn(0, 360)
+            sliders[1]?.progress = (hsv[1] * 100).toInt().coerceIn(0, 100)
+            sliders[2]?.progress = (hsv[2] * 100).toInt().coerceIn(0, 100)
+            wheel?.setHsv(hsv[0], hsv[1], hsv[2])
+        }
         fun sync() {
             swatch.background = roundedBg(Color.HSVToColor(hsv), 12f)
             hexTv.text = "当前：" + toHex()
+            syncSliders()
         }
-        fun bar(label: String, max: Int, value: Int, onChange: (Int) -> Unit) {
+        wheel = ColorWheelView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(220f)
+            ).apply { topMargin = dpToPx(6f) }
+            setHsv(hsv[0], hsv[1], hsv[2])
+            onChanged = { h, s, v ->
+                hsv[0] = h; hsv[1] = s; hsv[2] = v
+                sync()
+            }
+        }
+        box.addView(wheel)
+        fun bar(label: String, max: Int, idx: Int, onChange: (Int) -> Unit) {
             box.addView(TextView(this).apply {
                 text = label; textSize = 12f; setTextColor(palette.textPrimary)
-                setPadding(0, dpToPx(8f), 0, 0)
+                setPadding(0, dpToPx(6f), 0, 0)
             })
             val sb = SeekBar(this).apply {
                 this.max = max
-                progress = value
+                progress = 0
                 progressTintList = android.content.res.ColorStateList.valueOf(palette.accent)
                 thumbTintList = android.content.res.ColorStateList.valueOf(palette.accent)
                 progressBackgroundTintList = android.content.res.ColorStateList.valueOf(palette.track)
                 splitTrack = false
                 setPadding(dpToPx(10f), dpToPx(2f), dpToPx(10f), 0)
             }
+            sliders[idx] = sb
             sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, p: Int, fromUser: Boolean) {
                     if (fromUser) { onChange(p); sync() }
@@ -3398,9 +3437,9 @@ class MainActivity : AppCompatActivity() {
             })
             box.addView(sb)
         }
-        bar("色相", 360, hsv[0].toInt()) { hsv[0] = it.toFloat() }
-        bar("饱和度", 100, (hsv[1] * 100).toInt()) { hsv[1] = it / 100f }
-        bar("明度", 100, (hsv[2] * 100).toInt()) { hsv[2] = it / 100f }
+        bar("色相", 360, 0) { hsv[0] = it.toFloat() }
+        bar("饱和度", 100, 1) { hsv[1] = it / 100f }
+        bar("明度", 100, 2) { hsv[2] = it / 100f }
         sync()
         newDialog().setTitle(title).setView(box)
             .setPositiveButton("应用") { _, _ -> onPick(toHex()) }
@@ -3416,12 +3455,22 @@ class MainActivity : AppCompatActivity() {
             setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL), android.graphics.Typeface.NORMAL)
             setTextColor(palette.textPrimary)
         })
-        tweaksPage.addView(TextView(this).apply {
-            text = "拖一下就能在下面的卡片上看到效果；离开本页时全局生效。" +
-                (if (UiTweaks.nightOn) "当前夜间：视觉项改的是夜间套。" else "日常用「常用」就够，全部参数在「高级微调」里。")
-            textSize = 11f
-            setTextColor(palette.textSecondary)
+        tweaksPage.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dpToPx(4f), 0, 0)
+        }.also { row ->
+            row.addView(TextView(this).apply {
+                text = "拖一下就能在下面的卡片上看到效果；离开本页时全局生效。"
+                textSize = 11f
+                setTextColor(palette.textSecondary)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(helpDot(
+                "外观微调",
+                (if (UiTweaks.nightOn) "当前夜间：视觉项改的是夜间套。"
+                else "日常用「常用」就够，全部参数在「高级微调」里；当前用不上的项会自动隐藏，值都留着。") +
+                    " 微调只随本机配置保存，不影响打开记录；导出配置时连同昼夜两套一起带走（桌面槽位与三家排序/星标不在导出范围内）。"
+            ), LinearLayout.LayoutParams(dpToPx(18f), dpToPx(18f)).apply { leftMargin = dpToPx(8f) })
         })
 
         val prefs = UiTweaks.prefs(this)
@@ -3821,12 +3870,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         tweakGroupHost = null
-        tweaksPage.addView(TextView(this).apply {
-            text = "外观微调只随本机配置保存，不影响打开记录；「触感反馈」即原来设置里的点击震动；配方存在本机（tw_recipes），导出配置时连同昼夜两套微调一起带走（桌面槽位与三家排序/星标不在导出范围内）。"
-            textSize = 11f
-            setLineSpacing(dpToPx(3f).toFloat(), 1f)
-            setTextColor(palette.textSecondary)
-            setPadding(dpToPx(4f), dpToPx(12f), dpToPx(4f), 0)
+        tweaksPage.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(0, dpToPx(12f), 0, 0)
+        }.also { row ->
+            row.addView(helpDot(
+                "外观微调说明",
+                "外观微调只随本机配置保存，不影响打开记录；「触感反馈」即原来设置里的点击震动；配方存在本机（tw_recipes），导出配置时连同昼夜两套微调一起带走（桌面槽位与三家排序/星标不在导出范围内）。"
+            ), LinearLayout.LayoutParams(dpToPx(18f), dpToPx(18f)))
         })
     }
 
@@ -3876,11 +3928,16 @@ class MainActivity : AppCompatActivity() {
             settingsRow("背景", backgroundSummary()) { showAppearanceDialog() }
         }
         settingsRow("主题色", if (UiTweaks.customAccent.isNotBlank()) "自定义 ${UiTweaks.customAccent.uppercase()}" else AppTheme.accentLabels[palette.accentId]) { showAccentDialog() }
-        settingsRow("外观微调", if (UiTweaks.isDefault(this)) "配方 · 颜色 · 背景 · 卡片 · 排版" else "已自定义 · 可恢复默认") {
-            showPage(tweaksPage)
-        }
+        settingsRow(
+            "外观微调",
+            if (UiTweaks.isDefault(this)) "未自定义" else "已自定义",
+            help = "配方、主题色 / 副色、背景、光晕、卡片、排版、形态、动效都能在这里调；拖一下就能预览，离开本页后全局生效。"
+        ) { showPage(tweaksPage) }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
-        settingsRow("图标收藏夹", "${AppIcons.favorites(this).size} 张 · 可导入相册图") { showFavoritesDialog(null) }
+        settingsRow(
+            "图标收藏夹", "${AppIcons.favorites(this).size} 张",
+            help = "收藏夹里存着自己收藏的图标，也能从相册导入图片当图标。"
+        ) { showFavoritesDialog(null) }
         // 跟随系统夜间：直接给开关，不再点进菜单（和上面几行共用一大块卡片）
         settingsGroupBox?.addView(View(this).apply { setBackgroundColor(palette.divider) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
@@ -3926,17 +3983,17 @@ class MainActivity : AppCompatActivity() {
 
         settingsGroup("数据")
         settingsRow("打开记录", recordLimitLabel()) { showOpenRecordsDialog() }
-        settingsRow("生成使用海报", "周报 / 月报，可保存分享") { showReportDialog() }
+        settingsRow("生成使用海报", "", help = "周报 / 月报：生成一张可直接保存或分享的图片。") { showReportDialog() }
         settingsRow("导出使用记录", usageSummary()) { showExportUsageDialog() }
-        settingsRow("导入使用记录", "合并或覆盖") { startImportUsage() }
-        settingsRow("导出配置", "文件 + 剪贴板") { exportConfig() }
-        settingsRow("导入配置", "选文件或粘贴") { showImportDialog() }
+        settingsRow("导入使用记录", "", help = "把导出的使用记录导入进来，可选合并或覆盖。") { startImportUsage() }
+        settingsRow("导出配置", "", help = "把配置导出成文件，或复制到剪贴板。") { exportConfig() }
+        settingsRow("导入配置", "", help = "从文件或剪贴板导入配置。") { showImportDialog() }
 
         settingsGroup("其他")
         settingsRow("错误日志", "${CrashLog.files(this).size} 条") { showCrashLogDialog() }
-        settingsRow("使用说明", "怎么用 / 自启 / 锁任务") { showPage(guidePage) }
-        settingsRow("桌面插件", "横版 / 竖版，自由拉伸") { showWidgetTip() }
-        settingsRow("关于", "v${appVersion()} · 更新记录") { showPage(aboutPage) }
+        settingsRow("使用说明", "", help = "怎么用、怎么自启、怎么锁后台。") { showPage(guidePage) }
+        settingsRow("桌面插件", "", help = "横版 / 竖版插件：怎么添加，怎么自由拉伸。") { showWidgetTip() }
+        settingsRow("关于", "v${appVersion()}", help = "版本号与更新记录。") { showPage(aboutPage) }
     }
 
     private fun showReportDialog() {
@@ -4153,7 +4210,21 @@ class MainActivity : AppCompatActivity() {
         settingsGroupBox = box
     }
 
-    private fun settingsRow(title: String, value: String, onClick: () -> Unit): View? {
+    /** 小问号：点开才看解释，平时不占篇幅 */
+    private fun helpDot(title: String, msg: String): TextView = TextView(this).apply {
+        text = "?"
+        textSize = 10f
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        setTextColor(palette.accent)
+        background = roundedBg(palette.accentSoft, 9f)
+        contentDescription = "查看「$title」的说明"
+        setOnClickListener {
+            newDialog().setTitle(title).setMessage(msg).setPositiveButton("知道了", null).show()
+        }
+    }
+
+    private fun settingsRow(title: String, value: String, help: String? = null, onClick: () -> Unit): View? {
         val box = settingsGroupBox ?: return null
         if (box.childCount > 0) {
             box.addView(View(this).apply { setBackgroundColor(palette.divider) },
@@ -4176,6 +4247,11 @@ class MainActivity : AppCompatActivity() {
                 textSize = 12f
                 setTextColor(palette.textSecondary)
                 setPadding(0, 0, dpToPx(8f), 0)
+            })
+        }
+        if (help != null) {
+            row.addView(helpDot(title, help), LinearLayout.LayoutParams(dpToPx(18f), dpToPx(18f)).apply {
+                rightMargin = dpToPx(8f)
             })
         }
         row.addView(TextView(this).apply {
@@ -6076,11 +6152,10 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
                 barsLimit = 8
                 rankExpanded = false
                 setSelection(which)
-                if (::segChartRange.isInitialized) segChartRange.setSelection(which)
                 updateDashboard()
             }
         }
-        // 全局唯一的一份「来源」：首屏总览、趋势、排行都跟着它走
+        // 全局唯一的一份「来源」：总览、趋势、排行都跟着它走
         segSource = JellySegments(this).apply {
             labels = listOf("合计", "通知栏", "桌面")
             equalWeights = true
@@ -6098,29 +6173,6 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
                 statSource = which
                 barsLimit = 8
                 setSelection(which)
-                if (::segSource2.isInitialized) segSource2.setSelection(which)
-                updateDashboard()
-            }
-        }
-        // 第二屏顶部同一份来源筛选：滑到趋势/排行时不用再划回首屏去换「合计/通知栏/桌面」
-        segSource2 = JellySegments(this).apply {
-            labels = listOf("合计", "通知栏", "桌面")
-            equalWeights = true
-            outerPadDp = 4f
-            textSizeSp = 12.5f
-            trackColor = controlTrack
-            trackRadiusDp = 17f
-            thumbColor = controlThumb
-            thumbRadiusDp = 13f
-            textColorOn = palette.textPrimary
-            textColorOff = palette.textSecondary
-            boldOn = true
-            setSelectionImmediate(statSource)
-            onPickChanged = { which ->
-                statSource = which
-                barsLimit = 8
-                setSelection(which)
-                if (::segSource.isInitialized) segSource.setSelection(which)
                 updateDashboard()
             }
         }
@@ -6243,18 +6295,6 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
 
-        // 筛选移到首屏可见处，不再藏到第二屏
-        hero.addView(
-            segRanges,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(46f))
-                .apply { topMargin = dpToPx(16f) }
-        )
-        hero.addView(
-            segSource,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(42f))
-                .apply { topMargin = dpToPx(8f) }
-        )
-
         // 首屏核心：最常用的 App（带图标、次数、占比条，比读环形图更快）
         val topCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -6330,32 +6370,6 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         titleRow.addView(tvChartScope)
         chartCard.addView(titleRow)
 
-        // 时间档切换：和首屏那条同款（今日/8 小时/7 天/一个月/全部），两条双向同步；
-        // 放第二屏最下面（按应用排名之后），不塞进折线图卡片里
-        segChartRange = JellySegments(this).apply {
-            labels = listOf("今日", "8 小时", "7 天", "一个月", "全部")
-            equalWeights = true
-            outerPadDp = 4f
-            vPadDp = 8f
-            textSizeSp = 12f
-            trackColor = controlTrack
-            trackRadiusDp = 18f
-            thumbColor = controlThumb
-            thumbRadiusDp = 14f
-            thumbStrokeColor = palette.divider
-            textColorOn = palette.textPrimary
-            textColorOff = palette.textSecondary
-            boldOn = true
-            setSelectionImmediate(rangeToSegIndex(chartRange))
-            onPickChanged = { which ->
-                chartRange = segIndexToRange(which)
-                barsLimit = 8
-                rankExpanded = false
-                setSelection(which)
-                if (::segRanges.isInitialized) segRanges.setSelection(which)
-                updateDashboard()
-            }
-        }
         chartView = UsageChartView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(124f))
             setColors(palette.accent, palette.accentSoft, palette.textSecondary)
@@ -6379,12 +6393,6 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             content = barCardInner
         )
 
-        // 第二屏顶部：来源筛选（合计 / 通知栏 / 桌面），与首屏双向同步
-        homeSlotViews[1].addView(
-            segSource2,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(42f))
-                .apply { bottomMargin = dpToPx(12f) }
-        )
         homeSlotViews[1].addView(
             chartCard,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -6394,12 +6402,23 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             barCardLocal,
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         )
-        // 时间档切换放到第二屏最下面（按应用排名之后），和图表卡片分开
-        homeSlotViews[1].addView(
-            segChartRange,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(42f))
-                .apply { topMargin = dpToPx(18f) }
-        )
+
+        // 统计页底部固定托盘：时间档 + 来源两条分段控件并在最下面，两屏共用一份；
+        // 右侧给悬浮胶囊留出一列位置，收起时和底部导航一起下滑
+        val dock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(40f), dpToPx(4f), dpToPx(78f), dpToPx(78f))
+        }
+        dock.addView(segRanges, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(42f)
+        ))
+        dock.addView(segSource, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(42f)
+        ).apply { topMargin = dpToPx(8f) })
+        homePage.addView(dock, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        homeDock = dock
 
         homePager.adapter?.notifyDataSetChanged()
         val targetItem = (if (restoreHomeItem >= 0) restoreHomeItem else homePager.currentItem)
@@ -6465,9 +6484,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
 
     private fun updateSegments() {
         if (::segRanges.isInitialized) segRanges.setSelection(rangeToSegIndex(chartRange))
-        if (::segChartRange.isInitialized) segChartRange.setSelection(rangeToSegIndex(chartRange))
         if (::segSource.isInitialized) segSource.setSelection(statSource.coerceIn(0, 2))
-        if (::segSource2.isInitialized) segSource2.setSelection(statSource.coerceIn(0, 2))
     }
 
     private fun updateNav(page: View) {
@@ -6490,6 +6507,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             NotifyCore.cancelWatchdog(this)
             stopService(Intent(this, QuickService::class.java))
             getSystemService(NotificationManager::class.java).cancel(NotifyCore.NOTIFICATION_ID)
+            statusWaitStartMs = 0L
             Toast.makeText(this, "通知服务已停止", Toast.LENGTH_SHORT).show()
         } else {
             NotifyCore.setStoppedByUser(this, false)
