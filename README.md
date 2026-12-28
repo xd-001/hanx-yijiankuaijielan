@@ -2,7 +2,7 @@
 
 把最常用的 App 放进通知栏，下拉就能点，不用回桌面翻页。
 
-Android 手机（适配 ColorOS / OriginOS，其它系统理论可用）。当前版本 **4.2.7**。
+Android 手机（适配 ColorOS / OriginOS，其它系统理论可用）。当前版本 **4.2.8**。
 
 ---
 

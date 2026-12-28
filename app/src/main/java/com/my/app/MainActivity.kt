@@ -171,6 +171,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var palette: AppTheme
     private val isProStyle: Boolean
         get() = palette.isPro
+    /** 液态玻璃对比版的背景采样源（铺在 decorView 最底层的光场），API<33 不会用到 */
+    private var liquidBackdrop: LiquidBackdrop? = null
 
     // 细纸纹颗粒：模拟 feTurbulence 微噪点，去掉纯渐变/纯色的「塑料平滑感」。
     // 只在 onDraw 里用，alpha 按明暗动态压到 1.8% 量级（0x0A~0x14）。
@@ -466,8 +468,10 @@ class MainActivity : AppCompatActivity() {
         // 光场挂在 decorView 最底层：铺满整屏（含状态栏区域），rootFrame 的 insets padding 影响不到它
         val decorHost = window?.decorView as? android.view.ViewGroup
         if (decorHost != null) {
+            val bgView = buildGlassBackground()
+            liquidBackdrop = LiquidBackdrop(bgView)
             decorHost.addView(
-                buildGlassBackground(),
+                bgView,
                 0,
                 android.view.ViewGroup.LayoutParams(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1669,10 +1673,26 @@ class MainActivity : AppCompatActivity() {
         val strokePx = UiTweaks.cardStrokePx
         if (isProStyle) {
             // Pro：清透棱镜玻璃（浅色 68→32→56%，Obsidian Mica 深色），不是 Clear 的安静纸面
-            return ProGlassDrawable(tweakRadPx, palette.isDark, strokePx = strokePx)
+            val fallback = ProGlassDrawable(tweakRadPx, palette.isDark, strokePx = strokePx)
+            return proLiquidGlass(tweakRadPx, fallback = fallback)
         }
         // Z1 安静阅读卡：半透明纸面 + 与 Hero 同源但更克制的主题色内光
         return ClearCardDrawable(tweakRadPx, palette.accent, palette.isDark, palette.card, strokePx)
+    }
+
+    /** 液态玻璃对比版：API 33+ 用 AGSL 镜头玻璃，低版本 / 采样源缺失时原样退回 fallback */
+    private fun proLiquidGlass(
+        radiusPx: Float,
+        heroTint: Int? = null,
+        fallback: android.graphics.drawable.Drawable,
+        panel: Boolean = false
+    ): android.graphics.drawable.Drawable {
+        if (android.os.Build.VERSION.SDK_INT < 33) return fallback
+        val bd = liquidBackdrop ?: return fallback
+        return LiquidGlassDrawable(
+            radiusPx, palette.isDark, heroTint, UiTweaks.cardStrokePx, bd, fallback, panel,
+            resources.displayMetrics.density
+        )
     }
 
     /**
@@ -1845,6 +1865,16 @@ class MainActivity : AppCompatActivity() {
     private fun buildBottomNav(): View {
         val nav = JellySegments(this).apply {
             styleCapsuleBar(this)
+            // 对比版：底部导航底板换成液态玻璃；统计页两条筛选托盘走 liquidChrome 不受影响
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                liquidBackdrop?.let { bd ->
+                    val rad = dpToPx(UiTweaks.capsuleRadiusFor(28f)).toFloat()
+                    background = LiquidGlassDrawable(
+                        rad, palette.isDark, null, UiTweaks.cardStrokePx, bd, background, true,
+                        resources.displayMetrics.density
+                    )
+                }
+            }
             labels = listOf("统计", "通知", "桌面", "设置")
             textColorOn = if (!palette.isDark) ensureReadable(palette.accent) else palette.accent
             dotsForUnselected = UiTweaks.navDots
@@ -6236,10 +6266,11 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         val heroCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(20f), dpToPx(18f), dpToPx(20f), dpToPx(18f))
-            background = if (isProStyle) ProGlassDrawable(
-                dpToPx(UiTweaks.radiusFor(26f)).toFloat(), palette.isDark,
-                heroTint = palette.accent, strokePx = UiTweaks.cardStrokePx
-            ) else ClearHeroDrawable(
+            background = if (isProStyle) {
+                val rad = dpToPx(UiTweaks.radiusFor(26f)).toFloat()
+                val fallback = ProGlassDrawable(rad, palette.isDark, heroTint = palette.accent, strokePx = UiTweaks.cardStrokePx)
+                proLiquidGlass(rad, heroTint = palette.accent, fallback = fallback)
+            } else ClearHeroDrawable(
                 dpToPx(UiTweaks.radiusFor(24f)).toFloat(), palette.isDark, palette.accent, UiTweaks.cardStrokePx
             )
         }
