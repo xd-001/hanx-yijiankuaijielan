@@ -1153,11 +1153,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 状态栏 / 导航栏跟着底色走，深色底下把图标刷亮，否则看不见 */
+    /** 状态栏 / 导航栏图标跟着底色走，深色底下把图标刷亮，否则看不见 */
     private fun applySystemBars() {
         try {
-            window.statusBarColor = palette.bg
-            window.navigationBarColor = palette.bg
+            // 沉浸：两栏底色一直透明，光场/背景图才能铺到屏幕最底，手势条区域不被涂成纯底色
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
             val lightIcons = !palette.isDark
             if (Build.VERSION.SDK_INT >= 29) {
                 // 关掉系统自带的对比度蒙层，否则暗色主题下的手势导航区会被垫成浅色
@@ -6396,17 +6397,18 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         )
 
         // 统计页底部固定托盘：时间档 + 来源两条分段控件并在最下面，两屏共用一份；
-        // 宽度和底部导航一致（左右 28dp），高度压矮到 32dp，收起时和底部导航一起下滑
+        // 宽度和底部导航一致（左右 28dp），高度压矮到 32dp；三条之间间距统一 10dp
+        // （底边距 84dp = 78dp + 2dp 原差值 + 4dp 补足到 10dp，和 topMargin 一样）
         val dock = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dpToPx(28f), dpToPx(2f), dpToPx(28f), dpToPx(78f))
+            setPadding(dpToPx(28f), dpToPx(2f), dpToPx(28f), dpToPx(84f))
         }
         dock.addView(segRanges, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(32f)
         ))
         dock.addView(segSource, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(32f)
-        ).apply { topMargin = dpToPx(8f) })
+        ).apply { topMargin = dpToPx(10f) })
         homePage.addView(dock, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ))
