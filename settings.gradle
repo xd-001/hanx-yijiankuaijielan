@@ -3,6 +3,11 @@ pluginManagement {
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories { google(); mavenCentral() }
+    repositories {
+        google()
+        mavenCentral()
+        // 4.2.10 起底部导航 / 运行状态胶囊的液态玻璃底来自 JitPack（QWEA0/Liquid-Glass-Android）
+        maven { url 'https://jitpack.io' }
+    }
 }
 include ':app'

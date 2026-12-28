@@ -32,6 +32,8 @@ import kotlin.math.abs
 import android.view.ViewGroup
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import com.example.liquidglass.GlassMaterial
+import com.example.liquidglass.LiquidGlassView
 
 class MainActivity : AppCompatActivity() {
 
@@ -55,6 +57,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvTopTitle: TextView
     private lateinit var tvTopTotal: TextView
     private var clearStatusPill: TextView? = null
+    /** 运行状态悬浮胶囊的液态玻璃底（4.2.10 起替代旧 roundedGlass 底），空则回退旧底 */
+    private var clearStatusGlass: LiquidGlassView? = null
     /** 「…」启动态的时间窗口起点；超时没看到通知就按「已停止」显示 */
     private var statusWaitStartMs = 0L
     private var statusFabDownX = 0f
@@ -494,7 +498,6 @@ class MainActivity : AppCompatActivity() {
         )
         // 可拖动悬浮状态按钮：小圆形玻璃，不放文字；所有页面、所有滚动位置都常驻
         val floatingStatus = buildFloatingStatusButton()
-        clearStatusPill = floatingStatus
         rootFrame.addView(floatingStatus, FrameLayout.LayoutParams(
             dpToPx(54f), dpToPx(54f), Gravity.TOP or Gravity.START
         ))
@@ -774,15 +777,21 @@ class MainActivity : AppCompatActivity() {
                 else -> palette.dangerText
             }
         )
-        pill.background = roundedGlass(
-            statusTintFill(if (running || starting) palette.accent else palette.dangerText),
-            27f
-        )
-        pill.contentDescription = when {
+        val statusColor = if (running || starting) palette.accent else palette.dangerText
+        val glass = clearStatusGlass
+        if (glass != null) {
+            // 液态玻璃版：底色由玻璃自身染色，保留运行/停止的状态色提示
+            glass.setGlassTint(statusColor, 0.26f)
+        } else {
+            pill.background = roundedGlass(statusTintFill(statusColor), 27f)
+        }
+        val desc = when {
             running -> "通知服务运行中，点按暂停，按住可拖动"
             starting -> "通知服务启动中，按住可拖动"
             else -> "通知服务已停止，点按开启，按住可拖动"
         }
+        pill.contentDescription = desc
+        glass?.contentDescription = desc
     }
 
     override fun onDestroy() {
@@ -1842,6 +1851,24 @@ class MainActivity : AppCompatActivity() {
         seg.background = liquidChrome(if (compact) 16f else 28f)
     }
 
+    /**
+     * 液态玻璃胶囊底（QWEA0/Liquid-Glass-Android v2.0.11，MIT）。
+     * API 33+ 走 AGSL 透镜管线（背景模糊 + 边缘折射 + 色散高光），低版本由库内部降级；
+     * 折射高度 / 斜面宽度按短边自适应，56dp 的导航与 54dp 圆钮不会整块变成边缘带。
+     */
+    private fun newGlassPill(radiusDp: Float): LiquidGlassView = LiquidGlassView(this).apply {
+        cornerRadius = dpToPx(UiTweaks.capsuleRadiusFor(radiusDp)).toFloat()
+        material = GlassMaterial.REGULAR
+        enableAdaptiveTint = true
+        enableDynamicBackground = true
+        collectFrameStats = false
+        // 小胶囊比例参考库内示例（96dp 高胶囊用 26dp/22dp），按 54~56dp 高度等比收一档
+        refractionHeight = dpToPx(14f).toFloat()
+        bevelWidth = dpToPx(12f).toFloat()
+        dispersionStrength = 0.12f
+        // 背景来源用默认的直接父容器（rootFrame）：玻璃会折射它后面正在显示的页面内容
+    }
+
     private fun buildBottomNav(): View {
         val nav = JellySegments(this).apply {
             styleCapsuleBar(this)
@@ -1856,8 +1883,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         navTabs = nav
-        nav.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(56f))
-        return nav
+        // 4.2.10：底板换成液态玻璃，JellySegments 自己只画选中滑块、文字与圆点
+        nav.background = null
+        nav.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        )
+        val glass = newGlassPill(28f)
+        glass.addView(nav)
+        return glass
     }
 
     private fun statusTintFill(baseColor: Int = palette.accent): Int {
@@ -1866,21 +1900,34 @@ class MainActivity : AppCompatActivity() {
         return alphaOf(blend, if (palette.isDark) 0xE8 else 0xE2)
     }
 
-    /** 底部 Dock 旁边的运行态文字胶囊，改成可自由拖动的 54dp 小圆钮 */
-    private fun buildFloatingStatusButton(): TextView = TextView(this).apply {
-        text = "Ⅱ"
-        textSize = 21f
-        gravity = Gravity.CENTER
-        setTypeface(null, android.graphics.Typeface.BOLD)
-        includeFontPadding = false
-        maxLines = 1
-        setTextColor(palette.accent)
-        background = roundedGlass(statusTintFill(), 27f)
-        isClickable = true
-        isFocusable = true
-        contentDescription = "通知服务运行中，点按暂停；按住可拖动"
-        setOnClickListener { toggleService() }
-        setOnTouchListener { v, ev -> onStatusFabTouch(v, ev) }
+    /** 可自由拖动的 54dp 运行态圆钮：液态玻璃底 + 中间的状态符号，触摸/拖拽挂在玻璃外层上 */
+    private fun buildFloatingStatusButton(): View {
+        val glyph = TextView(this).apply {
+            text = "Ⅱ"
+            textSize = 21f
+            gravity = Gravity.CENTER
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            includeFontPadding = false
+            maxLines = 1
+            setTextColor(palette.accent)
+            isClickable = false
+            isFocusable = false
+        }
+        val glass = newGlassPill(27f).apply {
+            setGlassTint(palette.accent, 0.26f)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "通知服务运行中，点按暂停；按住可拖动"
+            setOnClickListener { toggleService() }
+            setOnTouchListener { v, ev -> onStatusFabTouch(v, ev) }
+        }
+        glass.addView(glyph, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        clearStatusPill = glyph
+        clearStatusGlass = glass
+        return glass
     }
 
     private fun onStatusFabTouch(v: View, e: android.view.MotionEvent): Boolean {
