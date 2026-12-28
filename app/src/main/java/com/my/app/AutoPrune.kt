@@ -16,6 +16,8 @@ import java.util.Locale
  *  - 「几天没打开」的情况天然被覆盖：7 天 0 次 < 任何阈值
  *  - 置顶（星标）的不动；QuickActions 的系统动作不动
  *  - 新加入不满 7 天的不动（sel_added_at_<pkg> 记加入时间，老数据没记录视为早就加入）
+ *  - 只摆在桌面槽位、不在通知队列的应用也参与清理；没有加入时间的，第一次看到先记下，满 7 天再评判
+ *  - 次数口径是「经本 App（通知栏 / 桌面插件）打开」，从系统桌面直接打开的不计入
  *  - 已卸载的交给 NotifyCore.pruneUninstalledApps，不在这里记
  * 每次删除都写进 files/auto-prune.txt（只存本机），设置里「自动清理记录」能看、能清空。
  * 自动执行入口是看门狗 tick 和 App 冷启动，内部节流为每天最多检查一次。
@@ -110,9 +112,22 @@ object AutoPrune {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val pm = context.packageManager
         val sel = (prefs.getString("selected_apps", "") ?: "").split(",").filter { it.isNotEmpty() }
-        if (sel.isEmpty()) return emptyList()
-        val pinned = (prefs.getString("pinned_apps", "") ?: "")
-            .split(",").filter { it.isNotEmpty() }.toSet()
+        // 桌面两套槽位里可能挂着「只上桌面、不在通知队列」的应用，它们同样要参与清理
+        val slotPkgs = LinkedHashSet<String>()
+        for (wide in booleanArrayOf(true, false)) {
+            val prefix = if (wide) "wide_slot_" else "tall_slot_"
+            for (i in 0 until NotifyCore.SLOT_POOL_SIZE) {
+                val v = prefs.getString(prefix + i, null)
+                if (!v.isNullOrEmpty()) slotPkgs += v
+            }
+        }
+        val candidates = (sel + slotPkgs).distinct()
+        if (candidates.isEmpty()) return emptyList()
+        // 三家星标各自独立，任意一家标了星都不动
+        val pinned = HashSet<String>()
+        for (k in listOf("pinned_apps", "desk_pinned_wide", "desk_pinned_tall")) {
+            pinned.addAll((prefs.getString(k, "") ?: "").split(",").filter { it.isNotEmpty() })
+        }
         val cutoff = now - WINDOW_DAYS * DAY_MS
 
         // 明细记录只用来给日志补一行「上次打开」；记录功能关着/明细被裁了就显示 —
@@ -125,16 +140,28 @@ object AutoPrune {
         }
 
         val removed = ArrayList<Removed>()
-        for (pkg in sel) {
+        val firstSeen = ArrayList<String>()
+        for (pkg in candidates) {
             if (QuickActions.isAction(pkg)) continue
             if (pkg in pinned) continue
             val launchable = try { pm.getLaunchIntentForPackage(pkg) != null } catch (e: Exception) { false }
             if (!launchable) continue   // 已卸载的交给 pruneUninstalledApps
             val addedAt = prefs.getLong(KEY_ADDED_PREFIX + pkg, 0L)
+            if (addedAt <= 0L && pkg !in sel) {
+                // 只摆在桌面槽位的应用没有「加入队列」时间：第一次看到先记下，满 7 天后再评判，
+                // 免得刚摆上去就被清掉
+                firstSeen += pkg
+                continue
+            }
             if (addedAt > cutoff) continue   // 加入不满 7 天，先留着
             val count7 = NotifyCore.countSince(context, cutoff, pkg)
             if (count7 >= min7) continue
             removed.add(Removed(pkg, labelOf(context, pkg), addedAt, lastUsedMap[pkg], count7))
+        }
+        if (firstSeen.isNotEmpty()) {
+            val ed = prefs.edit()
+            for (p in firstSeen) ed.putLong(KEY_ADDED_PREFIX + p, now)
+            ed.apply()
         }
         if (removed.isEmpty()) return emptyList()
 
@@ -164,8 +191,6 @@ object AutoPrune {
 
         val ed = prefs.edit()
         ed.putString("selected_apps", kept.joinToString(","))
-        val keptPin = pinned.filter { it in kept }
-        if (keptPin.size != pinned.size) ed.putString("pinned_apps", keptPin.joinToString(","))
         for (r in removed) ed.remove(KEY_ADDED_PREFIX + r.pkg)
         ed.apply()
         for (wide in booleanArrayOf(true, false)) NotifyCore.syncSlotEmptyFlag(prefs, wide)

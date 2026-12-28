@@ -82,10 +82,15 @@ object NotifyCore {
     private val INT_CONFIG_KEYS = setOf(
         "columns", "sort_mode", "paging_mode", "current_page",
         "vibrate_mode", "record_limit", KEY_WATCHDOG_INTERVAL
-    )
-    private val BOOL_CONFIG_KEYS = setOf("paging_enabled", "user_stopped")
+    ) + UiTweaks.CONFIG_INT_KEYS
+    private val BOOL_CONFIG_KEYS = setOf("paging_enabled", "user_stopped") + UiTweaks.CONFIG_BOOL_KEYS
     private val STR_CONFIG_KEYS = setOf("selected_apps", "hidden_apps", "pinned_apps")
-    private val CONFIG_KEYS = INT_CONFIG_KEYS + BOOL_CONFIG_KEYS + STR_CONFIG_KEYS
+    /** 外观颜色键："#RRGGBB" / "#AARRGGBB"，空 = 沿用风格档 */
+    private val COLOR_CONFIG_KEYS = UiTweaks.CONFIG_COLOR_KEYS
+    /** 配方：JSON 数组字符串，单独校验 */
+    private val JSON_CONFIG_KEYS = setOf(UiTweaks.K_RECIPES)
+    private val CONFIG_KEYS = INT_CONFIG_KEYS + BOOL_CONFIG_KEYS + STR_CONFIG_KEYS +
+        COLOR_CONFIG_KEYS + JSON_CONFIG_KEYS
 
     // ---------- 桌面槽位「显式清空」标记（slot_empty_wide / slot_empty_tall） ----------
     // 标记只表示「这套槽位被用户显式清空过」，用来禁止拿通知栏顺序兜底。
@@ -1354,13 +1359,37 @@ object NotifyCore {
                         else -> n   // record_limit 允许 -1/0/任意正数
                     }
                 }
-                in BOOL_CONFIG_KEYS -> parsed[key] = value.equals("true", ignoreCase = true)
+                in BOOL_CONFIG_KEYS -> {
+                    // 没设过的键导出为空串：跳过，别把「默认 true」的开关硬写成 false
+                    if (value.isEmpty()) continue
+                    parsed[key] = value.equals("true", ignoreCase = true)
+                }
                 in STR_CONFIG_KEYS -> {
                     // 包名白名单字符，最多 200 个，拒绝注入垃圾数据
                     if (value.isNotEmpty() && !value.matches(Regex("[A-Za-z0-9_.]+(,[A-Za-z0-9_.]+)*"))) {
                         return ImportResult(false, "应用列表格式不合法，已拒绝导入")
                     }
                     parsed[key] = value.split(",").filter { it.isNotEmpty() }.take(200).joinToString(",")
+                }
+                in COLOR_CONFIG_KEYS -> {
+                    if (value.isNotEmpty() && !value.matches(Regex("#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})"))) {
+                        return ImportResult(false, "外观颜色格式不合法，已拒绝导入")
+                    }
+                    parsed[key] = value
+                }
+                in JSON_CONFIG_KEYS -> {
+                    if (value.isEmpty()) { parsed[key] = ""; continue }
+                    if (value.length > 20_000) return ImportResult(false, "配方内容过大，已拒绝导入")
+                    val arr = runCatching { org.json.JSONArray(value) }.getOrNull()
+                        ?: return ImportResult(false, "配方格式不合法，已拒绝导入")
+                    if (arr.length() > 4) return ImportResult(false, "配方最多 4 套，已拒绝导入")
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i)
+                        if (item == null || item.optJSONObject("kv") == null) {
+                            return ImportResult(false, "配方内容不完整，已拒绝导入")
+                        }
+                    }
+                    parsed[key] = arr.toString()
                 }
             }
         }

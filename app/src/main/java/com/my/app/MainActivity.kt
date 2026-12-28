@@ -278,7 +278,7 @@ class MainActivity : AppCompatActivity() {
     private var currentPageView: View? = null
     private var rankExpanded = false
 
-    /** 2.0 全局字号：attachBaseContext 时按 tw_font_scale 覆盖 fontScale（所有 sp 文字一起缩放） */
+    /** 2.0 全局字号：attachBaseContext 时在系统字体大小之上再乘 tw_font_scale（所有 sp 文字一起缩放） */
     override fun attachBaseContext(newBase: Context) {
         var ctx = newBase
         try {
@@ -286,7 +286,8 @@ class MainActivity : AppCompatActivity() {
             val pct = p.getInt(UiTweaks.K_FONT_SCALE, 100)
             if (pct != 100) {
                 val cfg = android.content.res.Configuration(newBase.resources.configuration)
-                cfg.fontScale = pct / 100f
+                // 乘而不是覆盖：用户在系统里调大的字体不能被本 App 硬拉回去
+                cfg.fontScale = newBase.resources.configuration.fontScale * pct / 100f
                 ctx = newBase.createConfigurationContext(cfg)
             }
         } catch (e: Exception) { }
@@ -880,6 +881,15 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (::selectedListContainer.isInitialized) {
+            // 后台期间看门狗可能清过低频应用：先把内存对回 prefs 再刷界面。
+            // 否则 refreshUI → copyFromNotificationTo → saveData 会把旧列表原样写回，
+            // 被清的应用当场复活（跟随开关开着时回前台那一瞬间就发生）。
+            val prefs = getSharedPreferences("QuickPrefs", Context.MODE_PRIVATE)
+            fun splitPref(key: String) = (prefs.getString(key, "") ?: "")
+                .split(",").filter { it.isNotEmpty() }
+            selectedApps.clear(); selectedApps.addAll(splitPref("selected_apps"))
+            hiddenApps.clear(); hiddenApps.addAll(splitPref("hidden_apps"))
+            loadWidgetSlots()
             refreshUI()
             // startForegroundService 是异步的：通知真正挂出来后再刷新一次，别把刚启动误显示成「已停止」
             scheduleServiceStateRefresh()
@@ -3239,11 +3249,17 @@ class MainActivity : AppCompatActivity() {
         }
         val o = org.json.JSONObject()
         o.put("name", "我的配方 ${arr.length() + 1}")
+        // 记下是在哪一套下存的，卡片上标出来，免得日后忘了这套的来历
+        o.put("night", UiTweaks.nightOn)
         o.put("kv", UiTweaks.snapshot(this))
         arr.put(o)
         UiTweaks.saveRecipes(this, arr)
         rebuildTweaksKeepScroll()
-        Toast.makeText(this, "已存为「我的配方 ${arr.length()}」，长按可删除", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            this,
+            "已存为「我的配方 ${arr.length()}」（${if (UiTweaks.nightOn) "夜间套" else "白天套"}），长按可删除",
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun rollDice() {
@@ -3590,7 +3606,8 @@ class MainActivity : AppCompatActivity() {
         for (i in 0 until customRecipes.length()) {
             val o = customRecipes.optJSONObject(i) ?: continue
             val kv = o.optJSONObject("kv") ?: continue
-            val card = recipeCard(o.optString("name", "我的配方"), "自定义", kv) { applyRecipe(kv) }
+            val src = if (o.optBoolean("night", false)) "夜间存的" else "白天存的"
+            val card = recipeCard(o.optString("name", "我的配方"), src, kv) { applyRecipe(kv) }
             card.setOnLongClickListener {
                 customRecipes.remove(i)
                 UiTweaks.saveRecipes(this, customRecipes)
@@ -3602,6 +3619,7 @@ class MainActivity : AppCompatActivity() {
         }
         hs.addView(rcRow)
         recBox.addView(hs)
+        tweakHint(recBox, "配方只改当前这一套：白天点改白天，夜间（开了「夜间单独微调」）点改夜间，另一套一个字都不动。")
         tweakButton(recBox, "🎲 配色骰子 · 随机一套和谐配色") { rollDice() }
         // 恢复默认：放在配色骰子正下方（原来沉在整页最底），点完立即重建回本页并保留滚动位置
         val resetBtn = TextView(this).apply {
@@ -3878,7 +3896,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         tweaksPage.addView(TextView(this).apply {
-            text = "外观微调只随本机配置保存，不影响打开记录；「触感反馈」即原来设置里的点击震动；配方存在本机（tw_recipes），导出配置时一并带走。"
+            text = "外观微调只随本机配置保存，不影响打开记录；「触感反馈」即原来设置里的点击震动；配方存在本机（tw_recipes），导出配置时连同昼夜两套微调一起带走（桌面槽位与三家排序/星标不在导出范围内）。"
             textSize = 11f
             setLineSpacing(dpToPx(3f).toFloat(), 1f)
             setTextColor(palette.textSecondary)
@@ -4576,7 +4594,7 @@ class MainActivity : AppCompatActivity() {
         val cur = AutoPrune.THRESHOLDS.indexOf(AutoPrune.getThreshold(this)).coerceAtLeast(0)
         showChoiceDialog(
             "自动清理低频应用", AutoPrune.THRESHOLD_LABELS, cur,
-            hint = "按最近 7 天的打开次数判断，低于所选阈值就从已选队列和桌面槽位移除，不会卸载 App。置顶的、刚加入不满 7 天的、系统动作都不动。每天最多自动检查一次，清理结果记在「自动清理记录」。"
+            hint = "按最近 7 天「经本 App（通知栏 / 桌面插件）打开」的次数判断，从系统桌面直接打开的不计入。低于所选阈值就从已选队列和桌面槽位移除，不会卸载 App。三家星标的、刚加入不满 7 天的、系统动作都不动；只摆在桌面上、没有加入时间的应用，第一次看到先记下时间，满 7 天再评判。每天最多自动检查一次，清理结果记在「自动清理记录」。"
         ) { which ->
             val min7 = AutoPrune.THRESHOLDS[which]
             AutoPrune.setThreshold(this, min7)
@@ -7803,7 +7821,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         if (names.isEmpty()) return null
 
         val msg = buildString {
-            append("一周没怎么用（日均不到 1 次）：")
+            append("一周经本 App 打开不到 7 次（从系统桌面直接打开的不算）：")
             append(names.joinToString("、"))
             if (idle.size > names.size) append(" 等 ${idle.size} 个")
             append("\n想让通知栏清爽点，可以在多选里取消勾选。")
@@ -8451,6 +8469,9 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             }
             NotifyCore.refreshNotification(this)
         }
+        // 外观微调键也在这份配置里：字号要经 attachBaseContext 才生效，重建一次并停在原页
+        UiTweaks.reload(this)
+        fadeRecreate()
     }
 
     private fun pruneNow() {
@@ -8487,6 +8508,8 @@ class QuickService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 只被服务拉起的进程也要装崩溃钩子，否则 Java 崩溃两边都没记
+        CrashLog.install(this)
         // 进程刚被 STICKY / 看门狗 / 开机拉起：先补记上一条被杀记录
         ExitLog.collect(this)
         // 【P0】用户显式关过就不再重建（防止看门狗/STICKY 把它拉回来）

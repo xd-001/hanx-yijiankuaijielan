@@ -525,6 +525,29 @@ object UiTweaks {
         K_STROKE_SRC, K_TRACK_ALPHA, K_ICON_RADIUS, K_ICON_GAP
     )
 
+    // ---------- 配置导出/导入要带走的外观键（按存储类型分三类） ----------
+    // 视觉类键同时派生 tn_*，这样夜间单独调的那套也能一起带走。
+    private val CONFIG_INT_BASE = listOf(
+        K_CARD_RADIUS, K_CARD_SHADOW, K_CARD_STROKE, K_BG_GLOW, K_CAPSULE_BLUR, K_CAPSULE_RADIUS,
+        K_CAPSULE_ALPHA, K_MOTION_LEVEL, K_CARD_LENS, K_GLOW_COUNT, K_GLOW_LAYOUT, K_GLOW_SIZE,
+        K_GLOW_SPEED, K_DECOR_TYPE, K_DECOR_STRENGTH, K_VIGNETTE, K_BG_GRAD_ANGLE,
+        K_IMG_BLUR, K_IMG_BRIGHT, K_IMG_DARKEN, K_IMG_SAT, K_IMG_SCALE,
+        K_CARD_ALPHA, K_CARD_TINT, K_CARD_GLOSS_PCT, K_STROKE_SRC, K_TRACK_ALPHA,
+        K_FONT_SCALE, K_DIGITS_WEIGHT, K_DENSITY, K_NAV_STYLE, K_ICON_RADIUS, K_ICON_GAP
+    )
+    private val CONFIG_BOOL_BASE = listOf(
+        K_BG_DECOR, K_DIGITS_MONO, K_REDUCE_MOTION, K_CARD_3D, K_CARD_GLOSS, K_BG_LIVE,
+        K_GLOW_FOLLOW, K_BG_GRAD_ON, K_STATUS_LINK, K_NIGHT
+    )
+    private val CONFIG_COLOR_BASE = listOf(K_ACCENT_CUSTOM, K_ACCENT2, K_BG_CUSTOM, K_BG_GRAD1, K_BG_GRAD2)
+
+    private fun withNight(keys: List<String>): Set<String> =
+        (keys + keys.filter { it in NIGHT_VISUAL_KEYS }.map { nightKey(it) }).toSet()
+
+    val CONFIG_INT_KEYS = withNight(CONFIG_INT_BASE)
+    val CONFIG_BOOL_KEYS = withNight(CONFIG_BOOL_BASE)
+    val CONFIG_COLOR_KEYS = withNight(CONFIG_COLOR_BASE)
+
     fun readRecipes(ctx: Context): org.json.JSONArray {
         val raw = prefs(ctx).getString(K_RECIPES, "") ?: ""
         if (raw.isBlank()) return org.json.JSONArray()
@@ -553,7 +576,10 @@ object UiTweaks {
         return o
     }
 
-    /** 应用一份配方快照：先清空微调键再写入（未包含的键回到默认） */
+    /**
+     * 应用一份配方快照：只改「当前正在编辑的那一套」，先清该套的键再写入（未包含的键回到默认）。
+     * 白天点改白天套，夜间（开了夜间单独微调）点改夜间套，另一套一个字都不动。
+     */
     fun applySnapshot(ctx: Context, o: org.json.JSONObject) {
         val ed = prefs(ctx).edit()
         val base = listOf(
@@ -566,18 +592,18 @@ object UiTweaks {
             K_STROKE_SRC, K_TRACK_ALPHA, K_ICON_RADIUS, K_ICON_GAP
         )
         for (k in base) {
-            ed.remove(k)
-            // 配方应用到白天套，同时清掉夜间覆盖，否则夜里看不到配方效果
-            if (k in NIGHT_VISUAL_KEYS) ed.remove(nightKey(k))
+            // effKey：夜间编辑时落到 tn_*，白天套保持原样
+            ed.remove(effKey(k))
         }
         for (k in o.keys()) {
             val v = o.opt(k) ?: continue
+            val ek = effKey(k)
             when (v) {
-                is Boolean -> ed.putBoolean(k, v)
-                is Int -> ed.putInt(k, v)
-                is Long -> ed.putInt(k, v.toInt())
-                is Double -> ed.putInt(k, v.toInt())
-                is String -> ed.putString(k, v)
+                is Boolean -> ed.putBoolean(ek, v)
+                is Int -> ed.putInt(ek, v)
+                is Long -> ed.putInt(ek, v.toInt())
+                is Double -> ed.putInt(ek, v.toInt())
+                is String -> ed.putString(ek, v)
             }
         }
         ed.apply()
@@ -765,7 +791,7 @@ class TweakPreviewView(context: Context, private val theme: AppTheme) : View(con
             val layers = 4
             for (k in layers downTo 1) {
                 val spread = dp(1.6f) * k * (0.6f + shadow * 0.5f)
-                paint.color = Color.argb((10 + 8 * (layers - k)) * shadow.toInt().coerceAtLeast(1) / 2, 0, 0, 0)
+                paint.color = Color.argb(((10 + 8 * (layers - k)) * shadow / 2f).toInt().coerceIn(0, 60), 0, 0, 0)
                 if (dark) paint.color = Color.argb((18 * shadow).toInt().coerceIn(0, 60), 0, 0, 0)
                 rect.set(left - spread * 0.3f, top + dp(3f) - spread * 0.2f + dp(2f) * k * 0.4f,
                     right + spread * 0.3f, bottom + dp(3f) + spread * 0.6f)

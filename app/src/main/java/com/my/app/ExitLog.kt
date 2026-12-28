@@ -21,6 +21,7 @@ import java.util.Locale
  *
  * 只在本机记录，不联网、不上传；和 CrashLog 共用 logs 目录，
  * 会一起出现在「错误日志」列表里（按「被杀」分类）。
+ * Java 崩溃由 CrashLog 记（带完整堆栈），这里不重复；Native 崩溃与 ANR 仍记在这里。
  */
 object ExitLog {
 
@@ -46,9 +47,11 @@ object ExitLog {
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val seen = (prefs.getStringSet(KEY_SEEN, null) ?: emptySet()).toMutableSet()
 
-        // 新记录排在最前；首次启用时把系统还留着的历史退出记录一并补进来
+        // 新记录排在最前；首次启用时把系统还留着的历史退出记录一并补进来。
+        // reason 4（Java 崩溃）交给 CrashLog：那边有完整堆栈，这里再记一遍只是重复。
+        // 5（Native 崩溃）/ 6（ANR）CrashLog 抓不到，保留在本文件。
         val fresh = list
-            .filter { "${it.timestamp}-${it.pid}" !in seen }
+            .filter { it.reason != 4 && "${it.timestamp}-${it.pid}" !in seen }
             .sortedByDescending { it.timestamp }
         if (fresh.isEmpty()) return
 

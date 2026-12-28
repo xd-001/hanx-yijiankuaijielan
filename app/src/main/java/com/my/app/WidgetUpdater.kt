@@ -194,7 +194,7 @@ object WidgetUpdater {
         // 图标位图尺寸：按格子实际显示像素反推。图标少时行/列的 weight 会把格子撑大，
         // 固定小位图被 fitCenter 放大就成马赛克；所以跟着格子像素走，同时受 Binder 预算约束：
         // RemoteViews 走 Binder，总量碰 1MB 会整包更新失败，按 600KB 分给 filled 张。
-        val iconSize = run {
+        val iconSizeRaw = run {
             val density = res.displayMetrics.density
             val wDp = grid[2]
             val hDp = grid[3]
@@ -223,6 +223,8 @@ object WidgetUpdater {
                 else -> 56
             }
         }
+        // 量化到 8px 一档：插件拉伸一两个像素不该生成一份新位图，否则缓存键无限增长、命中率归零
+        val iconSize = (iconSizeRaw / 8 * 8).coerceAtLeast(64)
         for ((pkg, pos) in placed) {
             val row = pos.first
             val col = pos.second
@@ -385,8 +387,14 @@ object WidgetUpdater {
         synchronized(iconCache) { iconCache.evictAll() }
     }
 
-    /** 插件图标位图缓存：build 每次重画最多 30 个格子，不缓存的话点一下高亮就全量解码一遍 */
-    private val iconCache = LruCache<String, Bitmap>(48)
+    /**
+     * 插件图标位图缓存：按字节算，上限 2MB。
+     * 尺寸现在跟着格子像素走，单张最大 384px≈590KB，按条数算的旧上限（48 条）
+     * 会让内存随尺寸档位漂移；按字节才是硬约束。
+     */
+    private val iconCache = object : LruCache<String, Bitmap>(2048) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
+    }
 
     private fun iconBitmap(context: Context, pkg: String, size: Int): Bitmap? {
         val key = "$pkg@$size"
