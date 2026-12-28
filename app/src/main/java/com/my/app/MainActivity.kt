@@ -2180,13 +2180,16 @@ class MainActivity : AppCompatActivity() {
             ).apply { bottomMargin = dpToPx(8f) }
         )
 
+        val wideTab = deskSet == 0
+        val followNow = if (wideTab) followWide else followTall
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dpToPx(6f), 0, dpToPx(10f))
         }
         // 从通知栏复制：安静白卡条目 + ›（原来是淡绿胶囊，和主按钮抢色）
-        actionRow.addView(LinearLayout(this).apply {
+        // 已经跟随通知栏时复制是空操作，整条不画
+        if (!followNow) actionRow.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = roundedBg(palette.card, 12f)
@@ -2203,8 +2206,6 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(palette.textTertiary)
             })
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dpToPx(10f) })
-        val wideTab = deskSet == 0
-        val followNow = if (wideTab) followWide else followTall
         actionRow.addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2255,9 +2256,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 极速多选：一次勾一批塞进槽位（隐藏系统/排序在多选里的工具条上）
-        desktopPage.addView(heroButton("极速多选 · ${if (deskSet == 0) "横版" else "竖版"}") { showUnifiedPicker(TARGET_WIDGET) }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dpToPx(10f) })
+        // 跟随时槽位由通知栏决定，勾完也会被覆盖 —— 入口不画，改去通知页
+        if (followNow) {
+            desktopPage.addView(TextView(this).apply {
+                text = "这一套正在跟随通知栏：放哪些 App、什么顺序都由「通知」页决定，这里的摆放入口已隐藏。要自己摆，先关掉上面的「跟随通知栏」；排序方式 / 常用方向 / 星标仍各管各的。"
+                textSize = 12f
+                setTextColor(palette.textSecondary)
+                setPadding(0, dpToPx(2f), 0, dpToPx(10f))
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        } else {
+            desktopPage.addView(heroButton("极速多选 · ${if (deskSet == 0) "横版" else "竖版"}") { showUnifiedPicker(TARGET_WIDGET) }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dpToPx(10f) })
+        }
 
         // 工具三行并进一张白卡（原来三排整宽大按钮各占一行，像横幅）
         val toolsCard = LinearLayout(this).apply {
@@ -2299,8 +2312,8 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ))
         }
-        // 有快照才显示还原入口
-        if (hasSlotsBackup()) {
+        // 有快照才显示还原入口；跟随时还原也会被覆盖，不画
+        if (!followNow && hasSlotsBackup()) {
             addToolRow(quietRow("还原上一次配置", null) {
                 androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
                     .setTitle("还原上一次配置")
@@ -2315,7 +2328,7 @@ class MainActivity : AppCompatActivity() {
             WidgetUpdater.forceRebuild(this@MainActivity)
             Toast.makeText(this@MainActivity, "已重新下发，回桌面看看", Toast.LENGTH_SHORT).show()
         })
-        addToolRow(quietRow("配置存档", "存几套布局来回切") { showPresetsDialog() })
+        if (!followNow) addToolRow(quietRow("配置存档", "存几套布局来回切") { showPresetsDialog() })
         desktopPage.addView(toolsCard, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dpToPx(10f) })
@@ -3056,6 +3069,15 @@ class MainActivity : AppCompatActivity() {
     private fun tweakApplies(key: String): Boolean =
         !(isProStyle && key in UiTweaks.PRO_INERT_KEYS)
 
+    /** 这些开关决定下面一整段子项画不画（或改的是哪一套），切完要重建本页 */
+    private val tweakRebuildKeys = setOf(
+        UiTweaks.K_NIGHT, UiTweaks.K_BG_GRAD_ON, UiTweaks.K_BG_DECOR, UiTweaks.K_REDUCE_MOTION,
+        UiTweaks.K_CARD_GLOSS
+    )
+
+    /** 自己的图片真在当背景吗？夜里不掺白天图，那时走的还是预设底 */
+    private fun photoBgActive(): Boolean = isCustomBackgroundOn() && !isNightNow()
+
     private fun tweakDivider(box: LinearLayout) {
         if (box.childCount > 0) {
             box.addView(View(this).apply { setBackgroundColor(palette.divider) },
@@ -3156,7 +3178,7 @@ class MainActivity : AppCompatActivity() {
                 tweaksDirty = true
                 preview.invalidate()
                 // 夜间单独微调开关会改变“当前编辑哪一套”及说明文字，重建本页刷新
-                if (key == UiTweaks.K_NIGHT) tweaksPage.post { rebuildTweaksKeepScroll() }
+                if (key in tweakRebuildKeys) tweaksPage.post { rebuildTweaksKeepScroll() }
             }
         }
         row.addView(sw)
@@ -3676,7 +3698,7 @@ class MainActivity : AppCompatActivity() {
             onRelease = { rebuildTweaksKeepScroll() }) { v ->
             UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_RADIUS, v)
         }
-        tweakSlider(quick, preview, "光晕强度（渗色）", 0, 160,
+        if (!photoBgActive()) tweakSlider(quick, preview, "光晕强度（渗色）", 0, 160,
             UiTweaks.getInt(this@MainActivity, UiTweaks.K_BG_GLOW, UiTweaks.DEF_BG_GLOW),
             { if (it == 0) "关闭" else "$it%" },
             onRelease = { rebuildTweaksKeepScroll() }) { v ->
@@ -3691,7 +3713,7 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("tw_adv_open", !advOpen).apply()
             rebuildTweaksKeepScroll()
         }
-        tweakHint(quick, "日常够用就这几项。夜间单独微调、副色、胶囊、纹理、排版、形态、动效等全部参数在「高级微调」里；当前风格吃不下的项会自动隐藏，切回另一套风格就回来。")
+        tweakHint(quick, "日常够用就这几项。夜间单独微调、副色、胶囊、纹理、排版、形态、动效等全部参数在「高级微调」里；当前用不上的项一律不显示（换风格、换背景、关掉父开关都会），但值都留着，条件回来就自动回来。")
 
         // 高级区整体挂进一个容器，收起时只是 GONE，参数一个不丢
         val advHost = LinearLayout(this).apply {
@@ -3707,7 +3729,7 @@ class MainActivity : AppCompatActivity() {
         val col = tweakGroupBox("颜色轴")
         tweakLinkRow(col, "主题色", accentSummary()) { showAccentDialog() }
         tweakHint(col, "预设 20 套（新增 莫兰迪 / 奶油杏 / 薄荷 / 赛博青 / 纸墨 / 玫瑰灰）；选单最后一项可自定义取色（色相 / 饱和度 / 明度）。深色下自定义色会自动抬到可读明度。")
-        if (tweakApplies(UiTweaks.K_GLOW_FOLLOW)) {
+        if (tweakApplies(UiTweaks.K_GLOW_FOLLOW) && UiTweaks.bgGlowScale > 0f && !photoBgActive()) {
             tweakSwitch(col, preview, "光晕跟随主题色", UiTweaks.K_GLOW_FOLLOW, true)
             tweakHint(col, "打开后背景光晕由主题色派生（同色 / +40° / -35° / 邻近）；关闭则是固定的蓝 / 橙 / 青。")
         }
@@ -3716,6 +3738,7 @@ class MainActivity : AppCompatActivity() {
             if (on) ed.putString(UiTweaks.K_ACCENT2, String.format("#%06X", 0xFFFFFF and UiTweaks.shiftHue(palette.accent, 40f)))
             else ed.remove(UiTweaks.K_ACCENT2)
             ed.apply()
+            tweaksPage.post { rebuildTweaksKeepScroll() }
         }
         tweakHint(col, "副色用在核心入口按钮的渐变另一端；不开就是主题色偏移 36°。")
         if ((prefs.getString(UiTweaks.K_ACCENT2, "") ?: "").isNotBlank()) {
@@ -3761,10 +3784,10 @@ class MainActivity : AppCompatActivity() {
                 tweaksDirty = true
             }
         }
-        tweakButton(col, "从背景图取主色设为主题色") {
-            val bmp = if (isCustomBackgroundOn()) loadCustomBgBitmap() else null
+        if (isCustomBackgroundOn()) tweakButton(col, "从背景图取主色设为主题色") {
+            val bmp = loadCustomBgBitmap()
             if (bmp == null) {
-                Toast.makeText(this, "先在 设置 → 背景 里选一张自定义图片", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "背景图读不出来，重新选一张试试", Toast.LENGTH_SHORT).show()
             } else {
                 val hex = String.format("#%06X", 0xFFFFFF and dominantColor(bmp))
                 prefs.edit().putString(UiTweaks.K_ACCENT_CUSTOM, hex).apply()
@@ -3775,59 +3798,82 @@ class MainActivity : AppCompatActivity() {
 
         // ============ B · 背景轴 ============
         val bgBox = tweakGroupBox("背景轴")
+        val photoBg = photoBgActive()
+        val gradOn = UiTweaks.bgGradOn
+        val glowOn = UiTweaks.bgGlowScale > 0f
         if (!isProStyle) tweakLinkRow(bgBox, "背景", backgroundSummary()) { showAppearanceDialog() }
-        tweakHint(bgBox, if (isProStyle) "Pro 用自己的画布底色，背景档已隐藏；下面的自定义底色 / 渐变 / 图片增强照常生效。"
+        tweakHint(bgBox, if (isProStyle) "Pro 用自己的画布底色，背景档已隐藏；自定义底色 / 渐变 / 图片增强照常生效（当前用不上的会自动隐藏）。"
             else "预设 11 种 + 自定义图片；下面还能叠自定义底色 / 渐变 / 图片增强。建议新微调都开在「深色」背景之后再看。")
-        tweakSwitchDynamic(bgBox, preview, "自定义底色", (prefs.getString(UiTweaks.K_BG_CUSTOM, "") ?: "").isNotBlank()) { on ->
-            val ed = prefs.edit()
-            if (on) ed.putString(UiTweaks.K_BG_CUSTOM, "#F3F5F8") else ed.remove(UiTweaks.K_BG_CUSTOM)
-            ed.apply()
-            // 底色走 AppTheme.current 的 palette，必须重建一次才会真正换底（预览卡也才跟着变）
-            tweaksPage.post { applyTweaksRecreate() }
-        }
-        tweakColorRow(bgBox, "底色", UiTweaks.K_BG_CUSTOM, "#F3F5F8", recreate = true)
-        tweakSwitch(bgBox, preview, "渐变背景", UiTweaks.K_BG_GRAD_ON, false)
-        tweakColorRow(bgBox, "渐变起色", UiTweaks.K_BG_GRAD1, "#F3F5F8", recreate = true)
-        tweakColorRow(bgBox, "渐变止色", UiTweaks.K_BG_GRAD2, "#E2EAF5", recreate = true)
-        tweakSlider(bgBox, preview, "渐变角度", 0, 360, UiTweaks.getInt(this@MainActivity, UiTweaks.K_BG_GRAD_ANGLE, 135), { "$it°" }) { v ->
-            UiTweaks.putInt(this@MainActivity, UiTweaks.K_BG_GRAD_ANGLE, v)
-        }
-        tweakHint(bgBox, "背景图片增强（先在 设置 → 背景 → 自定义图片… 选图；松开滑杆即重建预览）")
-        tweakSlider(bgBox, preview, "图片模糊", 0, 40, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_BLUR, 0), { if (it == 0) "关" else "$it px" },
-            onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_BLUR, v) }, onRelease = { applyTweaksRecreate() })
-        tweakSlider(bgBox, preview, "图片亮度", 60, 140, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_BRIGHT, 100), { "$it%" },
-            onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_BRIGHT, v) }, onRelease = { applyTweaksRecreate() })
-        tweakSlider(bgBox, preview, "图片压暗", 0, 70, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_DARKEN, 0), { "$it%" },
-            onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_DARKEN, v) }, onRelease = { applyTweaksRecreate() })
-        tweakSlider(bgBox, preview, "图片饱和度", 0, 160, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_SAT, 100), { "$it%" },
-            onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_SAT, v) }, onRelease = { applyTweaksRecreate() })
-        tweakSlider(bgBox, preview, "图片缩放", 100, 160, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_SCALE, 100), { "$it%" },
-            onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_SCALE, v) }, onRelease = { applyTweaksRecreate() })
-        tweakSlider(bgBox, preview, "光晕强度（渗色）", 0, 160, UiTweaks.getInt(this@MainActivity, UiTweaks.K_BG_GLOW, UiTweaks.DEF_BG_GLOW), { if (it == 0) "关闭" else "$it%" }) { v ->
-            UiTweaks.putInt(this@MainActivity, UiTweaks.K_BG_GLOW, v)
-        }
-        if (tweakApplies(UiTweaks.K_GLOW_COUNT)) {
-            tweakSlider(bgBox, preview, "光晕数量", 2, 6, UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_COUNT, 4), { "$it 团" }) { v ->
-                UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_COUNT, v)
+        if (photoBg) {
+            // 图片铺满整屏，底色 / 渐变 / 光晕 / 装饰这一整套都不参与绘制 —— 不画，值留着
+            tweakHint(bgBox, "现在背景是你自己的图片：底色 / 渐变 / 光晕 / 装饰都画不出来，已隐藏；在「背景」里选回任意预设档位就回来，参数一个不丢。")
+            tweakHint(bgBox, "背景图片增强（松开滑杆即重建预览）")
+            tweakSlider(bgBox, preview, "图片模糊", 0, 40, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_BLUR, 0), { if (it == 0) "关" else "$it px" },
+                onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_BLUR, v) }, onRelease = { applyTweaksRecreate() })
+            tweakSlider(bgBox, preview, "图片亮度", 60, 140, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_BRIGHT, 100), { "$it%" },
+                onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_BRIGHT, v) }, onRelease = { applyTweaksRecreate() })
+            tweakSlider(bgBox, preview, "图片压暗", 0, 70, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_DARKEN, 0), { "$it%" },
+                onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_DARKEN, v) }, onRelease = { applyTweaksRecreate() })
+            tweakSlider(bgBox, preview, "图片饱和度", 0, 160, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_SAT, 100), { "$it%" },
+                onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_SAT, v) }, onRelease = { applyTweaksRecreate() })
+            tweakSlider(bgBox, preview, "图片缩放", 100, 160, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_SCALE, 100), { "$it%" },
+                onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_SCALE, v) }, onRelease = { applyTweaksRecreate() })
+        } else {
+            if (isCustomBackgroundOn()) tweakHint(bgBox, "夜里不掺白天的背景图，图片增强那几项现在用不上，已隐藏；白天自动回来。")
+            if (gradOn) {
+                tweakHint(bgBox, "渐变背景开着，自定义底色让位（关掉渐变就回来，底色值还留着）。")
+            } else {
+                tweakSwitchDynamic(bgBox, preview, "自定义底色", (prefs.getString(UiTweaks.K_BG_CUSTOM, "") ?: "").isNotBlank()) { on ->
+                    val ed = prefs.edit()
+                    if (on) ed.putString(UiTweaks.K_BG_CUSTOM, "#F3F5F8") else ed.remove(UiTweaks.K_BG_CUSTOM)
+                    ed.apply()
+                    // 底色走 AppTheme.current 的 palette，必须重建一次才会真正换底（预览卡也才跟着变）
+                    tweaksPage.post { applyTweaksRecreate() }
+                }
+                if ((prefs.getString(UiTweaks.K_BG_CUSTOM, "") ?: "").isNotBlank()) {
+                    tweakColorRow(bgBox, "底色", UiTweaks.K_BG_CUSTOM, "#F3F5F8", recreate = true)
+                }
             }
-        }
-        if (tweakApplies(UiTweaks.K_GLOW_LAYOUT)) {
-            tweakSegmentWide(bgBox, preview, "光晕布局", listOf("默认", "四角", "顶部", "底部", "环绕"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_LAYOUT, 0)) { which ->
-                UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_LAYOUT, which)
+            tweakSwitch(bgBox, preview, "渐变背景", UiTweaks.K_BG_GRAD_ON, false)
+            if (gradOn) {
+                tweakColorRow(bgBox, "渐变起色", UiTweaks.K_BG_GRAD1, "#F3F5F8", recreate = true)
+                tweakColorRow(bgBox, "渐变止色", UiTweaks.K_BG_GRAD2, "#E2EAF5", recreate = true)
+                tweakSlider(bgBox, preview, "渐变角度", 0, 360, UiTweaks.getInt(this@MainActivity, UiTweaks.K_BG_GRAD_ANGLE, 135), { "$it°" }) { v ->
+                    UiTweaks.putInt(this@MainActivity, UiTweaks.K_BG_GRAD_ANGLE, v)
+                }
             }
-        }
-        tweakSlider(bgBox, preview, "光晕大小", 50, 150, UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_SIZE, 100), { "$it%" }) { v ->
-            UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_SIZE, v)
-        }
-        tweakSlider(bgBox, preview, "流动速度", 0, 100, UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_SPEED, 0), { if (it == 0) "静止" else "$it%" }) { v ->
-            UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_SPEED, v)
-        }
-        tweakSwitch(bgBox, preview, "背景装饰", UiTweaks.K_BG_DECOR, true)
-        tweakSegmentWide(bgBox, preview, "装饰纹理", listOf("噪点", "网格", "点阵", "布纹", "纸纹"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_DECOR_TYPE, 0)) { which ->
-            UiTweaks.putInt(this@MainActivity, UiTweaks.K_DECOR_TYPE, which)
-        }
-        tweakSlider(bgBox, preview, "纹理强度", 0, 100, UiTweaks.getInt(this@MainActivity, UiTweaks.K_DECOR_STRENGTH, 100), { "$it%" }) { v ->
-            UiTweaks.putInt(this@MainActivity, UiTweaks.K_DECOR_STRENGTH, v)
+            tweakSlider(bgBox, preview, "光晕强度（渗色）", 0, 160, UiTweaks.getInt(this@MainActivity, UiTweaks.K_BG_GLOW, UiTweaks.DEF_BG_GLOW), { if (it == 0) "关闭" else "$it%" },
+                onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_BG_GLOW, v) }, onRelease = { rebuildTweaksKeepScroll() })
+            if (glowOn) {
+                if (tweakApplies(UiTweaks.K_GLOW_COUNT)) {
+                    tweakSlider(bgBox, preview, "光晕数量", 2, 6, UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_COUNT, 4), { "$it 团" }) { v ->
+                        UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_COUNT, v)
+                    }
+                }
+                if (tweakApplies(UiTweaks.K_GLOW_LAYOUT)) {
+                    tweakSegmentWide(bgBox, preview, "光晕布局", listOf("默认", "四角", "顶部", "底部", "环绕"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_LAYOUT, 0)) { which ->
+                        UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_LAYOUT, which)
+                    }
+                }
+                tweakSlider(bgBox, preview, "光晕大小", 50, 150, UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_SIZE, 100), { "$it%" }) { v ->
+                    UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_SIZE, v)
+                }
+                if (!UiTweaks.reduceMotion) {
+                    tweakSlider(bgBox, preview, "流动速度", 0, 100, UiTweaks.getInt(this@MainActivity, UiTweaks.K_GLOW_SPEED, 0), { if (it == 0) "静止" else "$it%" }) { v ->
+                        UiTweaks.putInt(this@MainActivity, UiTweaks.K_GLOW_SPEED, v)
+                    }
+                }
+            }
+            tweakSwitch(bgBox, preview, "背景装饰", UiTweaks.K_BG_DECOR, true)
+            if (UiTweaks.bgDecor) {
+                if (UiTweaks.decorStrength > 0f) {
+                    tweakSegmentWide(bgBox, preview, "装饰纹理", listOf("噪点", "网格", "点阵", "布纹", "纸纹"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_DECOR_TYPE, 0)) { which ->
+                        UiTweaks.putInt(this@MainActivity, UiTweaks.K_DECOR_TYPE, which)
+                    }
+                }
+                tweakSlider(bgBox, preview, "纹理强度", 0, 100, UiTweaks.getInt(this@MainActivity, UiTweaks.K_DECOR_STRENGTH, 100), { if (it == 0) "看不见" else "$it%" },
+                    onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_DECOR_STRENGTH, v) }, onRelease = { rebuildTweaksKeepScroll() })
+            }
         }
         tweakSlider(bgBox, preview, "暗角", 0, 80, UiTweaks.getInt(this@MainActivity, UiTweaks.K_VIGNETTE, 0), { if (it == 0) "无" else "$it%" }) { v ->
             UiTweaks.putInt(this@MainActivity, UiTweaks.K_VIGNETTE, v)
@@ -3845,9 +3891,9 @@ class MainActivity : AppCompatActivity() {
         }
         tweakSlider(cardBox, preview, "卡片描边", 0, 30,
             UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_STROKE, UiTweaks.DEF_CARD_STROKE),
-            { if (it == 0) "无" else String.format(java.util.Locale.US, "%.1f px", it / 10f) }) { v ->
-            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_STROKE, v)
-        }
+            { if (it == 0) "无" else String.format(java.util.Locale.US, "%.1f px", it / 10f) },
+            onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_STROKE, v) },
+            onRelease = { rebuildTweaksKeepScroll() })
         if (tweakApplies(UiTweaks.K_CARD_ALPHA)) {
             tweakSlider(cardBox, preview, "卡片透明度", 50, 100, UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_ALPHA, 100), { "$it%" }) { v ->
                 UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_ALPHA, v)
@@ -3858,10 +3904,14 @@ class MainActivity : AppCompatActivity() {
                 UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_TINT, which)
             }
         }
-        tweakSlider(cardBox, preview, "内光强度", 0, 150, UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_GLOSS_PCT, 100), { if (it == 0) "无" else "$it%" }) { v ->
-            UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_GLOSS_PCT, v)
+        // 内光强度是「卡面光泽」的子项，光泽关着时它乘 0，不画
+        if (UiTweaks.cardGloss) {
+            tweakSlider(cardBox, preview, "内光强度", 0, 150, UiTweaks.getInt(this@MainActivity, UiTweaks.K_CARD_GLOSS_PCT, 100), { if (it == 0) "无" else "$it%" }) { v ->
+                UiTweaks.putInt(this@MainActivity, UiTweaks.K_CARD_GLOSS_PCT, v)
+            }
         }
-        if (tweakApplies(UiTweaks.K_STROKE_SRC)) {
+        // 描边为 0 时整条边都不画，色源自然也没得选
+        if (tweakApplies(UiTweaks.K_STROKE_SRC) && UiTweaks.cardStrokePx > 0.01f) {
             tweakSegment(cardBox, preview, "描边颜色来源", listOf("中性", "主题色"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_STROKE_SRC, 0).coerceIn(0, 1)) { which ->
                 UiTweaks.putInt(this@MainActivity, UiTweaks.K_STROKE_SRC, which)
             }
@@ -3903,7 +3953,8 @@ class MainActivity : AppCompatActivity() {
 
         // ============ E · 形态 ============
         val formBox = tweakGroupBox("形态")
-        tweakSwitch(formBox, preview, "状态卡跟随胶囊", UiTweaks.K_STATUS_LINK, false)
+        // 「状态卡跟随胶囊」不再摆出来：统计页早已改用日期 + 状态胶囊，旧状态卡两种风格都不挂载，
+        // 这个开关没有作用对象（tw_status_link 的值仍留在本机，不动）
         tweakSegmentWide(formBox, preview, "底部导航", listOf("完整文字", "仅选中项"), UiTweaks.getInt(this@MainActivity, UiTweaks.K_NAV_STYLE, 0).coerceIn(0, 1)) { which ->
             UiTweaks.putInt(this@MainActivity, UiTweaks.K_NAV_STYLE, which)
         }
@@ -3913,7 +3964,7 @@ class MainActivity : AppCompatActivity() {
         tweakSlider(formBox, preview, "图标间距", 0, 12, UiTweaks.getInt(this@MainActivity, UiTweaks.K_ICON_GAP, 0), { "$it dp" }) { v ->
             UiTweaks.putInt(this@MainActivity, UiTweaks.K_ICON_GAP, v)
         }
-        tweakHint(formBox, "状态卡 = 通知栏/桌面的状态小卡；导航「仅选中项」未选中的只剩小圆点（看预览卡底栏）；图标圆角/间距作用于 App 内应用图标（退出本页后生效）。")
+        tweakHint(formBox, "导航「仅选中项」未选中的只剩小圆点（看预览卡底栏）；图标圆角 / 间距作用于 App 内应用图标（退出本页后生效）。")
 
         // ============ 动效与触感 ============
         val motion = tweakGroupBox("动效与触感")
@@ -3928,7 +3979,13 @@ class MainActivity : AppCompatActivity() {
         tweakSwitch(motion, preview, "卡面立体感", UiTweaks.K_CARD_3D, true)
         tweakSwitch(motion, preview, "卡面光泽", UiTweaks.K_CARD_GLOSS, true)
         tweakSwitch(motion, preview, "减少动画", UiTweaks.K_REDUCE_MOTION, false)
-        tweakSwitch(motion, preview, "动态背景", UiTweaks.K_BG_LIVE, false)
+        if (UiTweaks.reduceMotion) {
+            tweakHint(motion, "「减少动画」开着：动态背景 / 流动速度已隐藏（关掉就回来，值还留着）。")
+        } else if (photoBgActive()) {
+            tweakHint(motion, "背景是自己的图片时不做动态光晕，「动态背景」已隐藏；选回预设档位就回来。")
+        } else {
+            tweakSwitch(motion, preview, "动态背景", UiTweaks.K_BG_LIVE, false)
+        }
         tweakDivider(motion)
         val vibRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -4523,6 +4580,11 @@ class MainActivity : AppCompatActivity() {
      */
     private fun editDesktopSlots(mutate: (Array<String?>) -> Unit) {
         val wideNow = deskSet == 0
+        // 跟随时每次刷新都会按通知栏重填槽位，手动摆放留不住 —— 直说，别静默回滚
+        if (if (wideNow) followWide else followTall) {
+            Toast.makeText(this, "这一套正在跟随通知栏，先关掉「跟随通知栏」再自己摆", Toast.LENGTH_SHORT).show()
+            return
+        }
         val cap = widgetDisplayCapacity()
         loadWidgetSlots()
         val shown = NotifyCore.rawDesktopSlots(this, wideNow, cap)
