@@ -1815,18 +1815,18 @@ class MainActivity : AppCompatActivity() {
      * 底部导航：用 JellySegments 画，选中格底下有块圆角滑块，点哪个字滑到哪儿。
      * 之前是四个纯 TextView，点下去除了翻页没有任何反馈。
      */
-    /** 底部浮胶囊三兄弟（导航 + 统计页两条筛选）共用一套外形：同宽、同高、同圆角同字号 */
-    private fun styleCapsuleBar(seg: JellySegments) {
+    /** 底部浮胶囊三兄弟共用一套外形：同宽、同圆角同字号；统计页两条筛选走 compact 压矮一档 */
+    private fun styleCapsuleBar(seg: JellySegments, compact: Boolean = false) {
         val capA = UiTweaks.capsuleAlpha
         val frost = UiTweaks.capsuleFrost
         seg.equalWeights = true
-        seg.outerPadDp = 5f
+        seg.outerPadDp = if (compact) 2.5f else 5f
         seg.hPadDp = 4f
-        seg.vPadDp = 12f
-        seg.textSizeSp = 12.5f
+        seg.vPadDp = if (compact) 7f else 12f
+        seg.textSizeSp = if (compact) 12f else 12.5f
         seg.boldOn = true
         seg.trackColor = Color.TRANSPARENT
-        seg.trackRadiusDp = UiTweaks.capsuleRadiusFor(24f)
+        seg.trackRadiusDp = UiTweaks.capsuleRadiusFor(if (compact) 16f else 24f)
         seg.thumbColor = UiTweaks.scaleAlpha(
             UiTweaks.frostColor(
                 if (palette.isDark) Color.argb(0x1C, 255, 255, 255) else Color.argb(0xC7, 255, 255, 255),
@@ -1834,10 +1834,11 @@ class MainActivity : AppCompatActivity() {
             ),
             capA
         )
-        seg.thumbRadiusDp = UiTweaks.capsuleRadiusFor(20f)
+        // 压矮后滑块半径会按高度自动收成半圆（JellySegments 里 min(radius, th/2)）
+        seg.thumbRadiusDp = UiTweaks.capsuleRadiusFor(if (compact) 28f else 20f)
         seg.textColorOff = palette.textSecondary
         seg.rimLightAlpha = if (palette.isDark || !UiTweaks.card3d || !UiTweaks.cardGloss) 0 else 1
-        seg.background = liquidChrome(28f)
+        seg.background = liquidChrome(if (compact) 16f else 28f)
     }
 
     private fun buildBottomNav(): View {
@@ -6142,7 +6143,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         homeSlotViews.forEach { it.removeAllViews() }
 
         segRanges = JellySegments(this).apply {
-            styleCapsuleBar(this)
+            styleCapsuleBar(this, compact = true)
             labels = listOf("今日", "8 小时", "7 天", "一个月", "全部")
             textColorOn = if (!palette.isDark) ensureReadable(palette.accent) else palette.accent
             setSelectionImmediate(rangeToSegIndex(chartRange))
@@ -6156,7 +6157,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         }
         // 全局唯一的一份「来源」：总览、趋势、排行都跟着它走
         segSource = JellySegments(this).apply {
-            styleCapsuleBar(this)
+            styleCapsuleBar(this, compact = true)
             labels = listOf("合计", "通知栏", "桌面")
             textColorOn = if (!palette.isDark) ensureReadable(palette.accent) else palette.accent
             setSelectionImmediate(statSource)
@@ -6395,16 +6396,16 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         )
 
         // 统计页底部固定托盘：时间档 + 来源两条分段控件并在最下面，两屏共用一份；
-        // 外形和底部导航完全一致（左右 28dp、高 56dp），收起时和底部导航一起下滑
+        // 宽度和底部导航一致（左右 28dp），高度压矮到 32dp，收起时和底部导航一起下滑
         val dock = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dpToPx(28f), dpToPx(2f), dpToPx(28f), dpToPx(78f))
         }
         dock.addView(segRanges, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(56f)
+            LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(32f)
         ))
         dock.addView(segSource, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(56f)
+            LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(32f)
         ).apply { topMargin = dpToPx(8f) })
         homePage.addView(dock, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
