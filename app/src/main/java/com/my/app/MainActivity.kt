@@ -814,17 +814,29 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             if (clearStatusPill == null) return
             updateStatus()
-            updateDashboard()
-            val waiting = !NotifyCore.isNotificationAlive(this@MainActivity) &&
-                !NotifyCore.isStoppedByUser(this@MainActivity) &&
+            val running = NotifyCore.isNotificationAlive(this@MainActivity)
+            val stoppedByUser = NotifyCore.isStoppedByUser(this@MainActivity)
+            val waiting = !running && !stoppedByUser &&
                 (android.os.SystemClock.elapsedRealtime() - statusWaitStartMs) < STATUS_WAIT_MS
             if (waiting) {
+                // 启动窗口内：高频轮询，抢在「…」时段把运行态刷出来
+                updateDashboard()
                 serviceStateRefreshTries++
                 uiHandler.postDelayed(this, 300L)
+            } else if (!running && !stoppedByUser) {
+                // 窗口过了仍显示「已停止」：系统拉起的粘性服务可能晚到，低频回看，起来了马上改回「Ⅱ」
+                uiHandler.postDelayed(this, 1000L)
             } else {
                 serviceStateRefreshTries = 0
+                updateDashboard()
             }
         }
+    }
+
+    override fun onStop() {
+        // 回看轮询只在界面可见时跑，退后台就停（回前台 onResume 会重新排）
+        uiHandler.removeCallbacks(serviceStateRefreshTask)
+        super.onStop()
     }
 
     private fun scheduleServiceStateRefresh() {
