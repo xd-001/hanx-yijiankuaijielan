@@ -2874,14 +2874,24 @@ class MainActivity : AppCompatActivity() {
 
     private fun tweakGroupBox(title: String): LinearLayout {
         val host = tweakGroupHost ?: tweaksPage
-        host.addView(TextView(this).apply {
+        // 分组标题行：左边标题，右边留给长说明的问号（tweakHint 往里挂），和标题对称
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dpToPx(4f), dpToPx(16f), 0, dpToPx(6f))
+            tag = title
+        }
+        header.addView(TextView(this).apply {
             text = title
             textSize = 11f
             setTextColor(palette.textSecondary)
-            setPadding(dpToPx(4f), dpToPx(16f), 0, dpToPx(6f))
-        })
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        host.addView(header, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            tag = header
             background = if (isProStyle) glassCard(24f) else roundedBg(palette.card, 16f)
             setPadding(dpToPx(14f), dpToPx(4f), dpToPx(14f), dpToPx(4f))
         }
@@ -3245,15 +3255,31 @@ class MainActivity : AppCompatActivity() {
         return card
     }
 
-    /** 说明文字收进小问号：点一下才弹出来，页面只留控件本身 */
+    /** 长说明（多句、解释一整块）才收进小问号：挂在分组标题行最右边，同一分组多条并进同一个问号 */
     private fun tweakHint(box: LinearLayout, msg: String) {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(0, dpToPx(2f), 0, dpToPx(8f))
+        val header = box.tag as? LinearLayout ?: return
+        val title = header.tag as? String ?: "说明"
+        val dot = header.getChildAt(1) as? TextView
+        if (dot != null) {
+            val cur = dot.tag as? Pair<*, *>
+            val oldMsg = cur?.second as? String ?: ""
+            dot.tag = Pair(cur?.first ?: title, if (oldMsg.isEmpty()) msg else "$oldMsg\n\n$msg")
+        } else {
+            header.addView(helpDot(title, msg), LinearLayout.LayoutParams(dpToPx(18f), dpToPx(18f)).apply {
+                leftMargin = dpToPx(8f)
+            })
         }
-        row.addView(helpDot("说明", msg), LinearLayout.LayoutParams(dpToPx(18f), dpToPx(18f)))
-        box.addView(row)
+    }
+
+    /** 一句话短说明：直接显示一行小字，不收进问号 */
+    private fun tweakNote(box: LinearLayout, msg: String) {
+        box.addView(TextView(this).apply {
+            text = msg
+            textSize = 11f
+            setTextColor(palette.textSecondary)
+            setLineSpacing(dpToPx(3f).toFloat(), 1f)
+            setPadding(0, dpToPx(2f), 0, dpToPx(8f))
+        })
     }
 
     private fun tweakButton(box: LinearLayout, text: String, primary: Boolean = false, onClick: () -> Unit) {
@@ -3468,28 +3494,29 @@ class MainActivity : AppCompatActivity() {
     private fun buildTweaksPage() {
         tweaksPage.removeAllViews()
         tweaksPage.addView(pageBack("设置") { showPage(settingsPage) })
-        tweaksPage.addView(TextView(this).apply {
+        // 标题栏：左边标题，右上角小问号与标题对称；问号里是整页范围的长说明
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(TextView(this).apply {
             text = "外观微调"
             textSize = 18f
             setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL), android.graphics.Typeface.NORMAL)
             setTextColor(palette.textPrimary)
-        })
-        tweaksPage.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        titleRow.addView(helpDot(
+            "外观微调",
+            (if (UiTweaks.nightOn) "当前夜间：视觉项改的是夜间套。"
+            else "日常用「常用」就够，全部参数在「高级微调」里；当前用不上的项会自动隐藏，值都留着。") +
+                " 微调只随本机配置保存，不影响打开记录；导出配置时连同昼夜两套一起带走（桌面槽位与三家排序/星标不在导出范围内）；「触感反馈」即原来设置里的点击震动；配方存在本机（tw_recipes）。"
+        ), LinearLayout.LayoutParams(dpToPx(18f), dpToPx(18f)))
+        tweaksPage.addView(titleRow)
+        tweaksPage.addView(TextView(this).apply {
+            text = "拖一下就能在下面的卡片上看到效果；离开本页时全局生效。"
+            textSize = 11f
+            setTextColor(palette.textSecondary)
             setPadding(0, dpToPx(4f), 0, 0)
-        }.also { row ->
-            row.addView(TextView(this).apply {
-                text = "拖一下就能在下面的卡片上看到效果；离开本页时全局生效。"
-                textSize = 11f
-                setTextColor(palette.textSecondary)
-            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            row.addView(helpDot(
-                "外观微调",
-                (if (UiTweaks.nightOn) "当前夜间：视觉项改的是夜间套。"
-                else "日常用「常用」就够，全部参数在「高级微调」里；当前用不上的项会自动隐藏，值都留着。") +
-                    " 微调只随本机配置保存，不影响打开记录；导出配置时连同昼夜两套一起带走（桌面槽位与三家排序/星标不在导出范围内）。"
-            ), LinearLayout.LayoutParams(dpToPx(18f), dpToPx(18f)).apply { leftMargin = dpToPx(8f) })
         })
 
         val prefs = UiTweaks.prefs(this)
@@ -3592,7 +3619,7 @@ class MainActivity : AppCompatActivity() {
         tweakHint(col, "预设 20 套（新增 莫兰迪 / 奶油杏 / 薄荷 / 赛博青 / 纸墨 / 玫瑰灰）；选单最后一项可自定义取色（色相 / 饱和度 / 明度）。深色下自定义色会自动抬到可读明度。")
         if (tweakApplies(UiTweaks.K_GLOW_FOLLOW) && UiTweaks.bgGlowScale > 0f && !photoBgActive()) {
             tweakSwitch(col, preview, "光晕跟随主题色", UiTweaks.K_GLOW_FOLLOW, true)
-            tweakHint(col, "打开后背景光晕由主题色派生（同色 / +40° / -35° / 邻近）；关闭则是固定的蓝 / 橙 / 青。")
+            tweakNote(col, "打开后背景光晕由主题色派生（同色 / +40° / -35° / 邻近）；关闭则是固定的蓝 / 橙 / 青。")
         }
         tweakSwitchDynamic(col, preview, "渐变强调（双色）", (prefs.getString(UiTweaks.K_ACCENT2, "") ?: "").isNotBlank()) { on ->
             val ed = prefs.edit()
@@ -3601,7 +3628,7 @@ class MainActivity : AppCompatActivity() {
             ed.apply()
             tweaksPage.post { rebuildTweaksKeepScroll() }
         }
-        tweakHint(col, "副色用在核心入口按钮的渐变另一端；不开就是主题色偏移 36°。")
+        tweakNote(col, "副色用在核心入口按钮的渐变另一端；不开就是主题色偏移 36°。")
         if ((prefs.getString(UiTweaks.K_ACCENT2, "") ?: "").isNotBlank()) {
             tweakDivider(col)
             val a2Row = LinearLayout(this).apply {
@@ -3668,7 +3695,7 @@ class MainActivity : AppCompatActivity() {
         if (photoBg) {
             // 图片铺满整屏，底色 / 渐变 / 光晕 / 装饰这一整套都不参与绘制 —— 不画，值留着
             tweakHint(bgBox, "现在背景是你自己的图片：底色 / 渐变 / 光晕 / 装饰都画不出来，已隐藏；在「背景」里选回任意预设档位就回来，参数一个不丢。")
-            tweakHint(bgBox, "背景图片增强（松开滑杆即重建预览）")
+            tweakNote(bgBox, "背景图片增强（松开滑杆即重建预览）")
             tweakSlider(bgBox, preview, "图片模糊", 0, 40, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_BLUR, 0), { if (it == 0) "关" else "$it px" },
                 onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_BLUR, v) }, onRelease = { applyTweaksRecreate() })
             tweakSlider(bgBox, preview, "图片亮度", 60, 140, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_BRIGHT, 100), { "$it%" },
@@ -3680,9 +3707,9 @@ class MainActivity : AppCompatActivity() {
             tweakSlider(bgBox, preview, "图片缩放", 100, 160, UiTweaks.getInt(this@MainActivity, UiTweaks.K_IMG_SCALE, 100), { "$it%" },
                 onValue = { v -> UiTweaks.putInt(this@MainActivity, UiTweaks.K_IMG_SCALE, v) }, onRelease = { applyTweaksRecreate() })
         } else {
-            if (isCustomBackgroundOn()) tweakHint(bgBox, "夜里不掺白天的背景图，图片增强那几项现在用不上，已隐藏；白天自动回来。")
+            if (isCustomBackgroundOn()) tweakNote(bgBox, "夜里不掺白天的背景图，图片增强那几项现在用不上，已隐藏；白天自动回来。")
             if (gradOn) {
-                tweakHint(bgBox, "渐变背景开着，自定义底色让位（关掉渐变就回来，底色值还留着）。")
+                tweakNote(bgBox, "渐变背景开着，自定义底色让位（关掉渐变就回来，底色值还留着）。")
             } else {
                 tweakSwitchDynamic(bgBox, preview, "自定义底色", (prefs.getString(UiTweaks.K_BG_CUSTOM, "") ?: "").isNotBlank()) { on ->
                     val ed = prefs.edit()
@@ -3841,9 +3868,9 @@ class MainActivity : AppCompatActivity() {
         tweakSwitch(motion, preview, "卡面光泽", UiTweaks.K_CARD_GLOSS, true)
         tweakSwitch(motion, preview, "减少动画", UiTweaks.K_REDUCE_MOTION, false)
         if (UiTweaks.reduceMotion) {
-            tweakHint(motion, "「减少动画」开着：动态背景 / 流动速度已隐藏（关掉就回来，值还留着）。")
+            tweakNote(motion, "「减少动画」开着：动态背景 / 流动速度已隐藏（关掉就回来，值还留着）。")
         } else if (photoBgActive()) {
-            tweakHint(motion, "背景是自己的图片时不做动态光晕，「动态背景」已隐藏；选回预设档位就回来。")
+            tweakNote(motion, "背景是自己的图片时不做动态光晕，「动态背景」已隐藏；选回预设档位就回来。")
         } else {
             tweakSwitch(motion, preview, "动态背景", UiTweaks.K_BG_LIVE, false)
         }
@@ -3889,16 +3916,6 @@ class MainActivity : AppCompatActivity() {
         }
 
         tweakGroupHost = null
-        tweaksPage.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(0, dpToPx(12f), 0, 0)
-        }.also { row ->
-            row.addView(helpDot(
-                "外观微调说明",
-                "外观微调只随本机配置保存，不影响打开记录；「触感反馈」即原来设置里的点击震动；配方存在本机（tw_recipes），导出配置时连同昼夜两套微调一起带走（桌面槽位与三家排序/星标不在导出范围内）。"
-            ), LinearLayout.LayoutParams(dpToPx(18f), dpToPx(18f)))
-        })
     }
 
     private fun buildSettingsPage() {
@@ -3949,14 +3966,10 @@ class MainActivity : AppCompatActivity() {
         settingsRow("主题色", if (UiTweaks.customAccent.isNotBlank()) "自定义 ${UiTweaks.customAccent.uppercase()}" else AppTheme.accentLabels[palette.accentId]) { showAccentDialog() }
         settingsRow(
             "外观微调",
-            if (UiTweaks.isDefault(this)) "未自定义" else "已自定义",
-            help = "配方、主题色 / 副色、背景、光晕、卡片、排版、形态、动效都能在这里调；拖一下就能预览，离开本页后全局生效。"
+            if (UiTweaks.isDefault(this)) "配方 · 颜色 · 背景 · 卡片 · 排版" else "已自定义 · 可恢复默认"
         ) { showPage(tweaksPage) }
         settingsRow("应用图标", AppIcon.labels[AppIcon.current(this)]) { showIconDialog() }
-        settingsRow(
-            "图标收藏夹", "${AppIcons.favorites(this).size} 张",
-            help = "收藏夹里存着自己收藏的图标，也能从相册导入图片当图标。"
-        ) { showFavoritesDialog(null) }
+        settingsRow("图标收藏夹", "${AppIcons.favorites(this).size} 张 · 可导入相册图") { showFavoritesDialog(null) }
         // 跟随系统夜间：直接给开关，不再点进菜单（和上面几行共用一大块卡片）
         settingsGroupBox?.addView(View(this).apply { setBackgroundColor(palette.divider) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
@@ -4002,17 +4015,17 @@ class MainActivity : AppCompatActivity() {
 
         settingsGroup("数据")
         settingsRow("打开记录", recordLimitLabel()) { showOpenRecordsDialog() }
-        settingsRow("生成使用海报", "", help = "周报 / 月报：生成一张可直接保存或分享的图片。") { showReportDialog() }
+        settingsRow("生成使用海报", "周报 / 月报，可保存分享") { showReportDialog() }
         settingsRow("导出使用记录", usageSummary()) { showExportUsageDialog() }
-        settingsRow("导入使用记录", "", help = "把导出的使用记录导入进来，可选合并或覆盖。") { startImportUsage() }
-        settingsRow("导出配置", "", help = "把配置导出成文件，或复制到剪贴板。") { exportConfig() }
-        settingsRow("导入配置", "", help = "从文件或剪贴板导入配置。") { showImportDialog() }
+        settingsRow("导入使用记录", "合并或覆盖") { startImportUsage() }
+        settingsRow("导出配置", "文件 + 剪贴板") { exportConfig() }
+        settingsRow("导入配置", "选文件或粘贴") { showImportDialog() }
 
         settingsGroup("其他")
         settingsRow("错误日志", "${CrashLog.files(this).size} 条") { showCrashLogDialog() }
-        settingsRow("使用说明", "", help = "怎么用、怎么自启、怎么锁后台。") { showPage(guidePage) }
-        settingsRow("桌面插件", "", help = "横版 / 竖版插件：怎么添加，怎么自由拉伸。") { showWidgetTip() }
-        settingsRow("关于", "v${appVersion()}", help = "版本号与更新记录。") { showPage(aboutPage) }
+        settingsRow("使用说明", "怎么用 / 自启 / 锁任务") { showPage(guidePage) }
+        settingsRow("桌面插件", "横版 / 竖版，自由拉伸") { showWidgetTip() }
+        settingsRow("关于", "v${appVersion()} · 更新记录") { showPage(aboutPage) }
     }
 
     private fun showReportDialog() {
@@ -4229,7 +4242,8 @@ class MainActivity : AppCompatActivity() {
         settingsGroupBox = box
     }
 
-    /** 小问号：点开才看解释，平时不占篇幅 */
+    /** 小问号：只放长说明，点开才看；摆在标题 / 分组名的同一行最右边，和左边标题对称。
+     *  文案存在 tag 里，方便 tweakHint 把同一分组的多条说明并进同一个问号 */
     private fun helpDot(title: String, msg: String): TextView = TextView(this).apply {
         text = "?"
         textSize = 10f
@@ -4237,13 +4251,16 @@ class MainActivity : AppCompatActivity() {
         includeFontPadding = false
         setTextColor(palette.accent)
         background = roundedBg(palette.accentSoft, 9f)
+        tag = Pair(title, msg)
         contentDescription = "查看「$title」的说明"
         setOnClickListener {
-            newDialog().setTitle(title).setMessage(msg).setPositiveButton("知道了", null).show()
+            val p = tag as? Pair<*, *> ?: return@setOnClickListener
+            newDialog().setTitle(p.first as String).setMessage(p.second as String)
+                .setPositiveButton("知道了", null).show()
         }
     }
 
-    private fun settingsRow(title: String, value: String, help: String? = null, onClick: () -> Unit): View? {
+    private fun settingsRow(title: String, value: String, onClick: () -> Unit): View? {
         val box = settingsGroupBox ?: return null
         if (box.childCount > 0) {
             box.addView(View(this).apply { setBackgroundColor(palette.divider) },
@@ -4266,11 +4283,6 @@ class MainActivity : AppCompatActivity() {
                 textSize = 12f
                 setTextColor(palette.textSecondary)
                 setPadding(0, 0, dpToPx(8f), 0)
-            })
-        }
-        if (help != null) {
-            row.addView(helpDot(title, help), LinearLayout.LayoutParams(dpToPx(18f), dpToPx(18f)).apply {
-                rightMargin = dpToPx(8f)
             })
         }
         row.addView(TextView(this).apply {
