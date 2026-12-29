@@ -75,7 +75,8 @@ class MainActivity : AppCompatActivity() {
     private var statusFabDragging = false
     private var topAppsBox: LinearLayout? = null
     private var tvTopMore: TextView? = null
-    private lateinit var homePager: androidx.viewpager2.widget.ViewPager2
+    /** 4.2.19：统计页竖向两屏分页容器（替换竖向 ViewPager2，解决里层滚动吃事件/慢拖划不动） */
+    private lateinit var statPager: StatPager
     /** 四个页面容器（0 总览固定，1-3 可排序） */
     private val homeSlotViews = ArrayList<LinearLayout>(4)
     /** 4.2.17：统计页两张液态玻璃卡（拖拽翻页后强制重建它们的透镜渲染器） */
@@ -411,38 +412,17 @@ class MainActivity : AppCompatActivity() {
                 setPadding(40, dpToPx(24f), 40, dpToPx(bottom))
             })
         }
-        homePager = androidx.viewpager2.widget.ViewPager2(this).apply {
-            orientation = androidx.viewpager2.widget.ViewPager2.ORIENTATION_VERTICAL
-            // 只有四屏，全部常驻，切换零延迟
-            offscreenPageLimit = 4
-            isUserInputEnabled = true
-            adapter = HomeSlotAdapter()
-            // 翻页动画：离屏的页面淡出并轻微缩小，视觉上是"切片滑走"而不是"整块平移"
-            setPageTransformer { page, position ->
-                val absPos = kotlin.math.abs(position).coerceIn(0f, 1f)
-                page.alpha = 1f - absPos * 0.55f
-                // 4.2.18：不再做 page.scaleY —— 实测它是玻璃卡变形的触发源（库的 RenderEffect 在祖先缩放期间
-                // 会把错误尺寸/位置写进 RenderNode 缓存），缩放在这里只占 0.05 观感差别很小，直接去掉；
-                // 淡出 + 上下位移的翻页手感保留。4.2.17 的落位重建保留作兜底。
-                page.translationY = position * dpToPx(18f).toFloat()
-            }
-            // 4.2.17：竖向翻页/回弹落位后重建统计页玻璃卡的渲染器，清掉拖拽期间写坏的缓存 effect
-            post {
-                (getChildAt(0) as? androidx.recyclerview.widget.RecyclerView)?.addOnScrollListener(
-                    object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
-                        override fun onScrollStateChanged(
-                            rv: androidx.recyclerview.widget.RecyclerView,
-                            newState: Int
-                        ) {
-                            if (newState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE) {
-                                homePager.post { rebuildStatGlassRenderers() }
-                            }
-                        }
-                    }
-                )
+        // 4.2.19：统计页两屏换成自研 StatPager（不再用竖向 ViewPager2）：
+        // 里层 NestedScrollView 正常滚内容，滚到边界继续拖时由 StatPager 接管跟手翻页/吸附，
+        // 解决「慢拖划不动、只有快甩才翻页」；翻页视觉仍是淡出 + 18dp 视差（无 scaleY）。
+        statPager = StatPager(this).apply {
+            // 统计页不接自动收起导航：导航和筛选托盘常驻，翻页/滚动都不会忽隐忽现
+            onPageSettled = { _ ->
+                // 4.2.17：翻页落定后重建统计页玻璃卡渲染器，清掉拖拽期间可能写坏的缓存 effect
+                rebuildStatGlassRenderers()
             }
         }
-        homePage.addView(homePager, LinearLayout.LayoutParams(
+        homePage.addView(statPager, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
@@ -730,7 +710,7 @@ class MainActivity : AppCompatActivity() {
     private fun recreateKeepingPage() {
         restorePageIndex = currentPageIndex
         restoreScrollY = if (::rootScroll.isInitialized) rootScroll.scrollY else 0
-        restoreHomeItem = if (::homePager.isInitialized) homePager.currentItem else -1
+        restoreHomeItem = if (::statPager.isInitialized) statPager.currentPage else -1
         recreate()
     }
 
@@ -945,6 +925,16 @@ class MainActivity : AppCompatActivity() {
                         if (beginDrag(if (dx < 0) 1 else -1)) {
                             dragging = true
                             swipeConsumed = true
+                            // 4.2.19：横滑已被容器接管，给子视图补发 ACTION_CANCEL ——
+                            // 否则它们的按下态/长按计时（attachSlowLongPress 等）一直悬着，
+                            // 横滑后约 0.8s 仍会触发「置顶（★）」，看着像左右划误收藏/置顶 App。
+                            val cancel = MotionEvent.obtain(ev)
+                            cancel.action = MotionEvent.ACTION_CANCEL
+                            try {
+                                super.dispatchTouchEvent(cancel)
+                            } finally {
+                                cancel.recycle()
+                            }
                         }
                     }
                     if (dragging) {
@@ -1189,7 +1179,7 @@ class MainActivity : AppCompatActivity() {
         // 系统深浅色切换会重建 Activity，这里把页面位置带上
         restorePageIndex = currentPageIndex
         restoreScrollY = if (::rootScroll.isInitialized) rootScroll.scrollY else 0
-        restoreHomeItem = if (::homePager.isInitialized) homePager.currentItem else -1
+        restoreHomeItem = if (::statPager.isInitialized) statPager.currentPage else -1
         outState.putInt("dsh_restore_page", restorePageIndex)
         outState.putInt("dsh_restore_scroll", restoreScrollY)
         outState.putInt("dsh_restore_home_item", restoreHomeItem)
@@ -1810,46 +1800,6 @@ class MainActivity : AppCompatActivity() {
     )
 
     /** 把一页内容包进独立 ScrollView，叠进 pageStack */
-    /**
-     * 统计页分页适配器。每页套一层 NestedScrollView：
-     * 页高固定等于 ViewPager2 高度（吸附锚点永远落在页边界），
-     * 内容超出一屏时由内层滚动接管，不会把 item 撑高导致位置漂移。
-     */
-    private inner class HomeSlotAdapter :
-        androidx.recyclerview.widget.RecyclerView.Adapter<HomeSlotHolder>() {
-
-        override fun getItemCount(): Int = homeSlotViews.size
-
-        override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): HomeSlotHolder {
-            val scroll = androidx.core.widget.NestedScrollView(this@MainActivity).apply {
-                layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(
-                    androidx.recyclerview.widget.RecyclerView.LayoutParams.MATCH_PARENT,
-                    androidx.recyclerview.widget.RecyclerView.LayoutParams.MATCH_PARENT
-                )
-                isFillViewport = true
-                overScrollMode = View.OVER_SCROLL_NEVER
-                isVerticalScrollBarEnabled = false
-            }
-            scroll.setOnScrollChangeListener { _, _, y, _, oldY -> handleBottomFloatScroll(y, oldY) }
-            return HomeSlotHolder(scroll)
-        }
-
-        override fun onBindViewHolder(holder: HomeSlotHolder, position: Int) {
-            val scroll = holder.itemView as androidx.core.widget.NestedScrollView
-            val slot = homeSlotViews.getOrNull(position) ?: return
-            if (slot.parent !== scroll) {
-                (slot.parent as? android.view.ViewGroup)?.removeView(slot)
-                scroll.removeAllViews()
-                scroll.addView(slot, android.view.ViewGroup.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-                ))
-            }
-        }
-    }
-
-    private class HomeSlotHolder(view: View) : androidx.recyclerview.widget.RecyclerView.ViewHolder(view)
-
     private fun attachPage(page: View, visible: Boolean): ViewGroup {
         // 统计页内部是分页 RecyclerView（自己管竖向滑动），外面不能再套一层 ScrollView，
         // 否则两层竖向滚动打架，返工过一次的东西，这里直接分叉。
@@ -1897,9 +1847,10 @@ class MainActivity : AppCompatActivity() {
         scroll.setOnScrollChangeListener { _, _, y, _, oldY -> handleBottomFloatScroll(y, oldY) }
     }
 
-    /** 底部导航和统计页的筛选托盘一起收起 / 露出 */
+    /** 底部导航收起 / 露出（只在非统计页的滚动里触发；统计页的导航与筛选托盘常驻） */
     private fun handleBottomFloatScroll(y: Int, oldY: Int) {
         if (!::bottomNav.isInitialized) return
+        if (currentPageView === homePage) return
         val dy = y - oldY
         if (dy > 8 && y > dpToPx(120f) && !navHidden) {
             navHidden = true
@@ -6390,9 +6341,12 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
     }
 
     private fun buildHomeDashboard() {
-        // 只清两页容器；homePage 本身装着 homePager，不能整体 removeAllViews
+        // 只清两页容器；homePage 本身装着 statPager，不能整体 removeAllViews
         homeSlotViews.forEach { it.removeAllViews() }
         statGlassViews.clear()
+        // 4.2.19：把两屏内容挂进 StatPager 的滚动容器（内容对象不变，重复调用就跳过）
+        statPager.bindSlot(0, homeSlotViews[0])
+        statPager.bindSlot(1, homeSlotViews[1])
 
         segRanges = JellySegments(this).apply {
             styleCapsuleBar(this, compact = true)
@@ -6580,7 +6534,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
             gravity = Gravity.CENTER
             setTextColor(palette.textSecondary)
             setPadding(0, dpToPx(10f), 0, dpToPx(2f))
-            setOnClickListener { homePager.setCurrentItem(1, true) }
+            setOnClickListener { statPager.setCurrentPage(1, true) }
         }
         topCard.addView(tvTopMore)
         applyCardShadow(topCard, if (isProStyle) 9f else 4f, palette.accent)
@@ -6671,11 +6625,10 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
         ))
         homeDock = dock
 
-        homePager.adapter?.notifyDataSetChanged()
-        val targetItem = (if (restoreHomeItem >= 0) restoreHomeItem else homePager.currentItem)
+        val targetItem = (if (restoreHomeItem >= 0) restoreHomeItem else statPager.currentPage)
             .coerceIn(0, homeSlotViews.lastIndex)
-        homePager.post {
-            homePager.setCurrentItem(targetItem, false)
+        statPager.post {
+            statPager.setCurrentPage(targetItem, false)
             restoreHomeItem = -1
         }
         updateSegments()
