@@ -421,7 +421,9 @@ class MainActivity : AppCompatActivity() {
             setPageTransformer { page, position ->
                 val absPos = kotlin.math.abs(position).coerceIn(0f, 1f)
                 page.alpha = 1f - absPos * 0.55f
-                page.scaleY = 1f - absPos * 0.05f
+                // 4.2.18：不再做 page.scaleY —— 实测它是玻璃卡变形的触发源（库的 RenderEffect 在祖先缩放期间
+                // 会把错误尺寸/位置写进 RenderNode 缓存），缩放在这里只占 0.05 观感差别很小，直接去掉；
+                // 淡出 + 上下位移的翻页手感保留。4.2.17 的落位重建保留作兜底。
                 page.translationY = position * dpToPx(18f).toFloat()
             }
             // 4.2.17：竖向翻页/回弹落位后重建统计页玻璃卡的渲染器，清掉拖拽期间写坏的缓存 effect
