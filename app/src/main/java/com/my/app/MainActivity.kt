@@ -78,6 +78,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var homePager: androidx.viewpager2.widget.ViewPager2
     /** 四个页面容器（0 总览固定，1-3 可排序） */
     private val homeSlotViews = ArrayList<LinearLayout>(4)
+    /** 4.2.17：统计页两张液态玻璃卡（拖拽翻页后强制重建它们的透镜渲染器） */
+    private val statGlassViews = ArrayList<LiquidGlassView>()
     private lateinit var pageStack: FrameLayout
     /** 页面内容 → 它自己的滚动容器 */
     private val pageScrolls = LinkedHashMap<View, ViewGroup>()
@@ -421,6 +423,21 @@ class MainActivity : AppCompatActivity() {
                 page.alpha = 1f - absPos * 0.55f
                 page.scaleY = 1f - absPos * 0.05f
                 page.translationY = position * dpToPx(18f).toFloat()
+            }
+            // 4.2.17：竖向翻页/回弹落位后重建统计页玻璃卡的渲染器，清掉拖拽期间写坏的缓存 effect
+            post {
+                (getChildAt(0) as? androidx.recyclerview.widget.RecyclerView)?.addOnScrollListener(
+                    object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+                        override fun onScrollStateChanged(
+                            rv: androidx.recyclerview.widget.RecyclerView,
+                            newState: Int
+                        ) {
+                            if (newState == androidx.recyclerview.widget.RecyclerView.SCROLL_STATE_IDLE) {
+                                homePager.post { rebuildStatGlassRenderers() }
+                            }
+                        }
+                    }
+                )
             }
         }
         homePage.addView(homePager, LinearLayout.LayoutParams(
@@ -774,7 +791,11 @@ class MainActivity : AppCompatActivity() {
         updateNav(page)
         // 底部状态按钮全页常驻，每次切页都刷新，别把首页的旧状态带过去
         updateStatus()
-        if (page === homePage) updateDashboard()
+        if (page === homePage) {
+            updateDashboard()
+            // 4.2.17：重新进入统计页时重建玻璃卡渲染器（拖拽变形后切走再回来即恢复）
+            rebuildStatGlassRenderers()
+        }
     }
 
     private fun updateStatus() {
@@ -1721,7 +1742,27 @@ class MainActivity : AppCompatActivity() {
         glass.addView(content, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT
         ))
+        statGlassViews.add(glass)
         return glass
+    }
+
+    /**
+     * 4.2.17：强制统计页两张液态玻璃卡重建透镜渲染器。
+     * 库的 GlassLensRenderer 把 RenderEffect 缓存在 RenderNode 里，只在尺寸 / 参数 / 边界变化时重建；
+     * 在 ViewPager2 拖拽翻页（页面带 scaleY / translationY 变换）期间写进去的错值会一直留着，
+     * 玻璃变形成一条横带且普通重绘不自愈。摘下来再原位挂回，走一遍 onDetachedFromWindow
+     * 释放 lensRenderer，下次绘制就会用全新 effect 重建。
+     */
+    private fun rebuildStatGlassRenderers() {
+        for (g in statGlassViews) {
+            if (!g.isAttachedToWindow) continue
+            val parent = g.parent as? ViewGroup ?: continue
+            val idx = parent.indexOfChild(g)
+            if (idx < 0) continue
+            val lp = g.layoutParams
+            parent.removeViewAt(idx)
+            parent.addView(g, idx, lp)
+        }
     }
 
     private fun glassCard(radiusDp: Float): android.graphics.drawable.Drawable {
@@ -6349,6 +6390,7 @@ private fun buildWidgetPreview(forTall: Int = -1): LinearLayout {
     private fun buildHomeDashboard() {
         // 只清两页容器；homePage 本身装着 homePager，不能整体 removeAllViews
         homeSlotViews.forEach { it.removeAllViews() }
+        statGlassViews.clear()
 
         segRanges = JellySegments(this).apply {
             styleCapsuleBar(this, compact = true)
